@@ -9,6 +9,18 @@ export function useSimulations(projectId: string, params?: Record<string, string
     queryKey: ['simulations', projectId, params],
     queryFn: () => simulationsApi.list(projectId, params),
     enabled: !!projectId,
+    // The list owns its refresh cadence while work is pending (#397): the
+    // query client disables refetchOnWindowFocus, so a run that finishes
+    // while the user is in another tab must still flip its row within one
+    // cadence tick. Same 2s interval the detail query uses, and it stops
+    // the moment no row is queued or running.
+    refetchInterval: (query) => {
+      const rows = query.state.data?.results
+      if (rows?.some((s) => s.status === 'queued' || s.status === 'running')) {
+        return 2000
+      }
+      return false
+    },
   })
 }
 

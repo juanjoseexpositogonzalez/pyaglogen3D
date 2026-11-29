@@ -219,6 +219,21 @@ export interface Simulation {
   error_message?: string
 }
 
+/**
+ * The metrics a LIST row carries (#397): the backend projects the stored
+ * blob down to the scalars the documented list schema publishes, so the
+ * O(N) members (`rg_evolution`, `coordination.per_particle`, `merge_trace`)
+ * exist only on the DETAIL payload. This type is what `simulationsApi.list`
+ * returns; a consumer that needs the full metrics must go through
+ * `simulationsApi.get`.
+ */
+export interface SimulationListItem extends Omit<Simulation, 'metrics'> {
+  metrics: Pick<
+    SimulationMetrics,
+    'fractal_dimension' | 'prefactor' | 'radius_of_gyration'
+  > | null
+}
+
 // Optical properties from T-Matrix or DDA calculation
 export interface OpticalResults {
   method: string  // 'tmatrix' or 'dda'
