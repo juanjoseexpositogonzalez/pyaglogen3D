@@ -1419,10 +1419,34 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 value={dpoDistribution}
                 onChange={setDpoDistribution}
               />
+              {/*
+                #344: the sync is bidirectional — the slider writes the scalar
+                (see its `onValueChange`), and the box writes it back. Without
+                this, typing 1.75 in the box and then opening the distribution
+                (`normal`/`uniform`) left the label and the scalar alias at
+                the stale 1.30 while the box held 1.75 — one number in two
+                controls only while the mode never changed. The scalar follows
+                the box only in `fixed` mode with a non-empty box: an open
+                distribution has no single number to mirror, and an empty one
+                is a refused state whose last number is exactly what the
+                slider's display fallback wants to keep.
+
+                Residual, documented (#344 JD round 1, JD-A-004/JD-B-001): the
+                slider is bounded [0.5, 2.5] and the box is not, so a typed
+                out-of-range kf pins the thumb at an end while the label, the
+                request and the gate carry the real number — and the first
+                drag then replaces it with the clamped value. Fixing it means
+                a product decision on ranges, not a form patch.
+              */}
               <DistributionSelector
                 label="target_kf"
                 value={targetKfDistribution}
-                onChange={setTargetKfDistribution}
+                onChange={(next) => {
+                  setTargetKfDistribution(next)
+                  if (next.mode === 'fixed' && next.value !== null) {
+                    updateParam('target_kf', next.value)
+                  }
+                }}
               />
             </>
           )}

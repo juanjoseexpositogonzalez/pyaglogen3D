@@ -116,3 +116,114 @@ describe('SimulationForm — kf slider and fixed distribution are one number (#3
     expect(note?.textContent ?? '').not.toMatch(/dimers/i)
   })
 })
+
+/**
+ * The prefactor's mode select — the dropdown that opens the distribution
+ * (`normal`/`uniform`) or closes it back to `fixed`.
+ */
+const kfModeSelect = () =>
+  screen.getByLabelText('target_kf: modo de distribución') as HTMLSelectElement
+
+const openKfDistribution = () =>
+  fireEvent.change(kfModeSelect(), { target: { value: 'normal' } })
+
+const closeKfDistribution = () =>
+  fireEvent.change(kfModeSelect(), { target: { value: 'fixed' } })
+
+describe('SimulationForm — the unification stops at the mode boundary (#344 JD round 1)', () => {
+  it('dragging the slider with an open distribution does not collapse it (JD-A-001)', async () => {
+    // The `fixed` guard is the only thing standing between the slider and
+    // the reader's typed μ/σ: deleting it would rewrite {mode:'normal'} to
+    // {mode:'fixed', value}, silently discarding both, and the request
+    // would change shape. This witness is what makes that deletion fail CI.
+    const { onSubmit } = renderWithAlgorithm('tunable_cc')
+
+    openKfDistribution()
+    setTargetKfSlider(1.9)
+
+    fireEvent.click(screen.getByRole('button', { name: /run simulation/i }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+
+    const payload = onSubmit.mock.calls[0][0]
+    expect(payload.parameters.target_kf_distribution.mode).toBe('normal')
+    // Inherited from the fixed 1.3 by the mode change, not touched by the
+    // drag: mean 1.3, std 10% of it — exactly what DistributionSelector
+    // builds when the reader opens the distribution.
+    expect(payload.parameters.target_kf_distribution).toEqual({
+      mode: 'normal',
+      mean: 1.3,
+      std: 0.13,
+    })
+  })
+
+  it('with an open distribution the slider keeps its legacy role: the scalar only (JD-B-003)', () => {
+    // The comment on the slider documents the open-mode role; this pins it.
+    // The scalar moves (it is the payload's legacy alias, which the worker
+    // ignores while the distribution expands), the label follows the
+    // scalar, and the distribution keeps its own numbers.
+    renderWithAlgorithm('tunable_cc')
+
+    openKfDistribution()
+    setTargetKfSlider(1.9)
+
+    expect(screen.getByText(/Target Prefactor \(kf\): 1\.90/)).toBeDefined()
+    expect(kfModeSelect().value).toBe('normal')
+  })
+
+  it('typing in the box also syncs the scalar, so opening the distribution keeps the number (JD-A-002)', async () => {
+    // The sync is bidirectional or it is not a shared number: typing 1.7 in
+    // the box and then opening the distribution must leave the label (which
+    // reads the scalar in open modes) at 1.70, not jump back to a stale 1.30,
+    // and the distribution's mean inherits the same number.
+    const { onSubmit } = renderWithAlgorithm('tunable_cc')
+
+    fireEvent.change(kfValueBox(), { target: { value: '1.7' } })
+    openKfDistribution()
+
+    expect(screen.getByText(/Target Prefactor \(kf\): 1\.70/)).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: /run simulation/i }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+
+    const payload = onSubmit.mock.calls[0][0]
+    expect(payload.parameters.target_kf).toBe(1.7)
+    expect(payload.parameters.target_kf_distribution).toEqual({
+      mode: 'normal',
+      mean: 1.7,
+      std: 0.17,
+    })
+  })
+
+  it('the mode round-trip hands the number back and forth (JD-B-003)', () => {
+    // fixed 1.7 → normal (mean 1.7) → fixed (value 1.7): the number the
+    // reader chose survives the round trip and ends up driving the slider,
+    // the box and the label — the same number, still two controls.
+    renderWithAlgorithm('tunable_cc')
+
+    fireEvent.change(kfValueBox(), { target: { value: '1.7' } })
+    openKfDistribution()
+    closeKfDistribution()
+
+    expect(kfValueBox().value).toBe('1.7')
+    expect(sliderUnder(/Target Prefactor \(kf\)/).value).toBe('1.7')
+    expect(screen.getByText(/Target Prefactor \(kf\): 1\.70/)).toBeDefined()
+  })
+
+  it('an empty box keeps the display fallback and refuses the submit (JD-A-003, #243)', () => {
+    // The one state where the shared number has no value: the box is empty
+    // (null), the submit is refused before any payload exists, and the
+    // label and thumb fall back to the stored scalar — the last number the
+    // reader had. Pinning it keeps a future refactor from turning the
+    // fallback into a crash or a phantom number.
+    const { onSubmit } = renderWithAlgorithm('tunable_cc')
+
+    setTargetKfSlider(1.9)
+    fireEvent.change(kfValueBox(), { target: { value: '' } })
+
+    expect(screen.getByText(/Target Prefactor \(kf\): 1\.90/)).toBeDefined()
+    expect(sliderUnder(/Target Prefactor \(kf\)/).value).toBe('1.9')
+
+    fireEvent.click(screen.getByRole('button', { name: /run simulation/i }))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
