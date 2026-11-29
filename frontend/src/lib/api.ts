@@ -6,6 +6,7 @@ import type {
   ProjectDetail,
   CreateProjectInput,
   Simulation,
+  SimulationListItem,
   CreateSimulationInput,
   ImageAnalysis,
   PaginatedResponse,
@@ -332,7 +333,9 @@ export const projectsApi = {
 export const simulationsApi = {
   list: (projectId: string, params?: Record<string, string>) => {
     const query = params ? `?${new URLSearchParams(params).toString()}` : ''
-    return request<PaginatedResponse<Simulation>>(
+    // LIST rows carry the scalar metrics projection (#397); the O(N)
+    // members exist only on the DETAIL payload (simulationsApi.get).
+    return request<PaginatedResponse<SimulationListItem>>(
       `/projects/${projectId}/simulations/${query}`
     )
   },

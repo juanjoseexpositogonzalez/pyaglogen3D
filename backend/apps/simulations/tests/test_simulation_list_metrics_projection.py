@@ -38,9 +38,11 @@ LIST_FORBIDDEN_METRIC_KEYS = (
     "coordination",
 )
 
-# The scalars the project page row renders (Df and Rg in nm). The list keeps
-# exactly these, so the row's rendering needs no change.
-LIST_SCALAR_METRIC_KEYS = ("fractal_dimension", "radius_of_gyration")
+# The scalars the documented list schema publishes (docs/API_SCHEMAS.md,
+# "List Simulations": Df, kf and Rg). The list keeps exactly these — the
+# assertion below is an allowlist, so a key that grows here or in the
+# serializer must be a deliberate contract change, not drift.
+LIST_SCALAR_METRIC_KEYS = ("fractal_dimension", "prefactor", "radius_of_gyration")
 
 
 def _make_user() -> User:
@@ -120,9 +122,7 @@ def _make_simulation(
 
 
 def _list_url(project_id: uuid.UUID) -> str:
-    return reverse(
-        "project-simulations-list", kwargs={"project_pk": project_id}
-    )
+    return reverse("project-simulations-list", kwargs={"project_pk": project_id})
 
 
 def _detail_url(project_id: uuid.UUID, sim_id: uuid.UUID) -> str:
@@ -135,8 +135,10 @@ def _detail_url(project_id: uuid.UUID, sim_id: uuid.UUID) -> str:
 @pytest.mark.django_db
 class TestSimulationListMetricsProjection:
     def test_list_metrics_carries_only_scalar_subset(self) -> None:
-        """The LIST payload's metrics keep the two scalars the project page
-        renders and none of the O(N) structures that froze the tab (#397)."""
+        """The LIST payload's metrics keep exactly the scalars the documented
+        list schema publishes and none of the O(N) structures that froze the
+        tab (#397). The key set is asserted by equality, not membership, so a
+        new key riding the list must be a deliberate contract change."""
         user = _make_user()
         client = APIClient()
         client.force_authenticate(user=user)
@@ -148,9 +150,9 @@ class TestSimulationListMetricsProjection:
         assert response.status_code == 200
         row = response.json()["results"][0]
         assert row["metrics"] is not None
-        for key in LIST_SCALAR_METRIC_KEYS:
-            assert key in row["metrics"], f"LIST metrics lost scalar '{key}'"
+        assert set(row["metrics"]) == set(LIST_SCALAR_METRIC_KEYS)
         assert row["metrics"]["fractal_dimension"] == pytest.approx(1.83)
+        assert row["metrics"]["prefactor"] == pytest.approx(1.42)
         assert row["metrics"]["radius_of_gyration"] == pytest.approx(45.6)
         for key in LIST_FORBIDDEN_METRIC_KEYS:
             assert key not in row["metrics"], (
@@ -165,6 +167,53 @@ class TestSimulationListMetricsProjection:
         client.force_authenticate(user=user)
         project = _make_project(user)
         _make_simulation(project, "running", None)
+
+        response = client.get(_list_url(project.id))
+
+        assert response.status_code == 200
+        row = response.json()["results"][0]
+        assert row["metrics"] is None
+
+    def test_list_metrics_is_none_for_non_mapping_blob(self) -> None:
+        """A non-mapping stored value (a JSON list written by an external
+        tool — the exact case ``_as_mapping`` exists for) reads as null, not
+        as an error or a truthy leak."""
+        user = _make_user()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        project = _make_project(user)
+        _make_simulation(project, "completed", [1, 2, 3])  # type: ignore[arg-type]
+
+        response = client.get(_list_url(project.id))
+
+        assert response.status_code == 200
+        row = response.json()["results"][0]
+        assert row["metrics"] is None
+
+    def test_list_metrics_is_none_for_empty_blob(self) -> None:
+        """An empty dict is not a reading: it must read as null so the page's
+        ``sim.metrics`` guard stays honest instead of rendering undefined."""
+        user = _make_user()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        project = _make_project(user)
+        _make_simulation(project, "completed", {})
+
+        response = client.get(_list_url(project.id))
+
+        assert response.status_code == 200
+        row = response.json()["results"][0]
+        assert row["metrics"] is None
+
+    def test_list_metrics_is_none_when_blob_holds_no_scalars(self) -> None:
+        """A blob holding none of the list scalars reads as null: an empty
+        projection is truthy and would pass the page's guard only to render
+        undefined numbers."""
+        user = _make_user()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        project = _make_project(user)
+        _make_simulation(project, "completed", {"anisotropy": 1.5})
 
         response = client.get(_list_url(project.id))
 
@@ -193,7 +242,8 @@ class TestSimulationListMetricsProjection:
 
     def test_legacy_rows_with_scalar_only_metrics_keep_working(self) -> None:
         """Older rows (or hand-written metrics) may hold any subset; the
-        projection must read them defensively, not assume full blobs."""
+        projection keeps the scalars that are present and omits the rest,
+        never assuming a full blob."""
         user = _make_user()
         client = APIClient()
         client.force_authenticate(user=user)
@@ -210,3 +260,4 @@ class TestSimulationListMetricsProjection:
         row = response.json()["results"][0]
         assert row["metrics"]["fractal_dimension"] == pytest.approx(2.1)
         assert row["metrics"]["radius_of_gyration"] == pytest.approx(30.0)
+        assert "prefactor" not in row["metrics"]

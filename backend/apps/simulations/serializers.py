@@ -347,9 +347,9 @@ class SimulationListSerializer(SimulationSerializer):
     ``rg_evolution``, ``coordination.per_particle`` and ``merge_trace``
     members grow with O(N) — a page of 20 completed big-N runs could reach
     hundreds of MB of JSON, and the frontend's synchronous ``res.json()``
-    blocked the main thread for the whole parse (#397). The project page
-    row reads exactly two scalars (``fractal_dimension`` and
-    ``radius_of_gyration``), so those are the readings the list keeps.
+    blocked the main thread for the whole parse (#397). The list keeps the
+    scalar readings the documented list schema publishes (``docs/API_SCHEMAS.md``:
+    ``fractal_dimension``, ``prefactor``, ``radius_of_gyration``).
 
     ``retrieve`` keeps ``SimulationDetailSerializer`` and the full blob: the
     scaling plot, the box-counting card and the tables all read the O(N)
@@ -364,26 +364,32 @@ class SimulationListSerializer(SimulationSerializer):
         # only ever read, and the method field is read-only by construction.
         read_only_fields = SimulationSerializer.Meta.fields
 
-    # The readings the project page row renders (Df and Rg in nm). Anything
-    # O(N) is deliberately absent: membership in the list payload is a
-    # contract decision, not an accident of what the blob holds.
-    LIST_METRIC_SCALARS = ("fractal_dimension", "radius_of_gyration")
+    # The scalars the documented list schema publishes (Df, kf and Rg —
+    # ``docs/API_SCHEMAS.md``, "List Simulations"). Anything O(N) is
+    # deliberately absent: membership in the list payload is a contract
+    # decision, not an accident of what the blob holds.
+    LIST_METRIC_SCALARS = ("fractal_dimension", "prefactor", "radius_of_gyration")
 
     def get_metrics(self, obj: Simulation) -> dict[str, Any] | None:
         """Project the stored blob down to the scalar subset.
 
         Rows written outside the serializer (the admin, the AI assistant's
         tools) may hold any subset, so the projection reads defensively:
-        a missing scalar is omitted, not invented, and a non-mapping blob
-        (or an absent one) reads as ``None`` — the same falsiness the list
-        row already uses to skip the Df/Rg summary for unmeasured runs.
+        a missing scalar is omitted, not invented, and a non-mapping blob,
+        an absent one, or one holding none of the scalars reads as ``None``
+        — the same falsiness the list row already uses to skip the Df/Rg
+        summary for unmeasured runs.
         """
         blob = _as_mapping(obj.metrics)
         if not blob:
             return None
-        return {
+        projected = {
             key: blob[key] for key in self.LIST_METRIC_SCALARS if key in blob
         }
+        # A blob that holds none of the scalars is not a reading: an empty
+        # dict is truthy and would pass the page's ``sim.metrics`` guard only
+        # to render undefined numbers. ``None`` keeps the guard honest.
+        return projected or None
 
 
 class SimulationDetailSerializer(SimulationSerializer):
