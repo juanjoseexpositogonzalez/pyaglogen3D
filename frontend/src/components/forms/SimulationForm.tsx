@@ -1303,15 +1303,43 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
               </div>
 
               <div className="space-y-2">
+                {/*
+                  #344, option A: with the distribution in `fixed`, this slider
+                  and the box below are one number in two controls. The label
+                  and the thumb read the shared number — the distribution's
+                  fixed value, with the stored scalar as the display fallback
+                  only while the box is empty (`null`, #243; the submit is
+                  refused in that state, so no request can carry a number the
+                  screen is not showing). In the open modes (`normal`/
+                  `uniform`) the slider keeps its legacy role: the scalar
+                  alias the worker ignores while the distribution expands.
+                */}
                 <Label>
-                  Target Prefactor (kf): {params.target_kf.toFixed(2)}
+                  Target Prefactor (kf):{' '}
+                  {(targetKfDistribution.mode === 'fixed'
+                    ? targetKfDistribution.value ?? params.target_kf
+                    : params.target_kf
+                  ).toFixed(2)}
                 </Label>
                 <Slider
                   min={0.5}
                   max={2.5}
                   step={0.1}
-                  value={[params.target_kf]}
-                  onValueChange={([v]) => updateParam('target_kf', v)}
+                  value={[
+                    targetKfDistribution.mode === 'fixed'
+                      ? targetKfDistribution.value ?? params.target_kf
+                      : params.target_kf,
+                  ]}
+                  onValueChange={([v]) => {
+                    // Both aliases move together: the scalar the payload's
+                    // other algorithms read, and the distribution's fixed
+                    // value that the request and the dimers gate actually
+                    // carry for tunable_cc (#342 S7, #344).
+                    updateParam('target_kf', v)
+                    if (targetKfDistribution.mode === 'fixed') {
+                      setTargetKfDistribution({ mode: 'fixed', value: v })
+                    }
+                  }}
                 />
                 <p className="text-xs text-muted-foreground">
                   Structural prefactor from N = kf × (Rg/rp)^Df
