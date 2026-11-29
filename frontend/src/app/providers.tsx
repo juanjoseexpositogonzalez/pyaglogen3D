@@ -22,6 +22,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
         defaultOptions: {
           queries: {
             staleTime: 60 * 1000,
+            // #397: a tab focus re-fires every mounted query past staleTime,
+            // which on the project page meant re-fetching — and re-parsing on
+            // the main thread — the whole simulations list. Focus is not a
+            // signal that the data went stale; mutations invalidate what they
+            // change, and the polling queries own their own refresh cadence.
+            refetchOnWindowFocus: false,
           },
         },
       })

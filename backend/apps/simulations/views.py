@@ -28,6 +28,7 @@ from .serializers import (
     BatchProjectionExportRequestSerializer,
     ParametricStudySerializer,
     SimulationDetailSerializer,
+    SimulationListSerializer,
     SimulationSerializer,
 )
 from .services.mat_parser import MatParseError, parse_mat_geometry
@@ -213,7 +214,17 @@ class SimulationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsProjectOwnerOrShared]
 
     def get_serializer_class(self):
-        """Return appropriate serializer based on action."""
+        """Return appropriate serializer based on action.
+
+        The list ships scalar metrics only (#397): the full ``metrics`` blob
+        carries O(N) members (``rg_evolution``, ``coordination.per_particle``,
+        ``merge_trace``) whose JSON for a page of 20 big-N runs reached
+        hundreds of MB and froze the tab on the frontend's synchronous parse.
+        Everything else — including ``retrieve``, where the scaling plot and
+        the tables read the O(N) members — keeps the full-blob serializers.
+        """
+        if self.action == "list":
+            return SimulationListSerializer
         if self.action == "retrieve":
             return SimulationDetailSerializer
         return SimulationSerializer
