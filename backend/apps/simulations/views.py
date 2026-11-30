@@ -254,10 +254,15 @@ class SimulationViewSet(viewsets.ModelViewSet):
         itself is deferred. Before this, the worker SELECTed and
         deserialized the whole O(N) blob per row only for the serializer to
         project it down to three scalars — the same hundreds-of-MB decode
-        per page the wire fix removed, just moved server-side. On
-        PostgreSQL, ``has_key`` on a non-mapping blob is false (``?`` does
-        not match arrays or scalars), so the defensive reads the projection
-        tests pin survive the SQL path unchanged.
+        per page the wire fix removed, just moved server-side. The
+        ``has_key`` semantics differ subtly per backend: on PostgreSQL
+        ``?`` matches object keys, array elements, and string substrings,
+        so a contrived non-mapping blob (e.g. a JSON array holding the
+        literal scalar name) reads as present there, while SQLite's
+        ``json_type`` guard matches objects only. No engine, admin, or
+        AI-tool path writes such a blob — the projection tests pin the
+        shapes real writers produce — and a mapping gate would need a
+        vendor-specific ``typeof`` check this path does not justify.
         """
         queryset = super().get_queryset()
         project_id = self.kwargs.get("project_pk")
