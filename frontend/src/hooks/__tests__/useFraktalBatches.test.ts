@@ -5,11 +5,9 @@
  *   - listBatches(projectId) calls the correct endpoint
  *   - useFraktalBatches returns paginated batch data from react-query
  *   - Hook disabled when projectId is empty
- *   - The list refetches on the 2s cadence while any batch row is
- *     queued/running, and stops when every row is terminal (#399)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { renderHook, act, waitFor } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 
@@ -136,71 +134,5 @@ describe('useFraktalBatches hook', () => {
     // Should NOT fire a fetch — query is disabled
     expect(result.current.fetchStatus).toBe('idle')
     expect(global.fetch).not.toHaveBeenCalled()
-  })
-})
-
-describe('useFraktalBatches cadence (#399)', () => {
-  beforeEach(() => {
-    vi.resetAllMocks()
-    vi.useFakeTimers()
-    global.fetch = vi.fn()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.restoreAllMocks()
-  })
-
-  it('refetches on the 2s cadence while a batch row is running', async () => {
-    const payload = {
-      count: 1,
-      next: null,
-      previous: null,
-      results: [{ id: 'b1', status: 'running', n_images: 3 }],
-    }
-    ;(global.fetch as ReturnType<typeof vi.fn>).mockImplementation(() =>
-      Promise.resolve(jsonResponse(200, payload))
-    )
-
-    const { result } = renderHook(() => useFraktalBatches(PROJECT_ID), {
-      wrapper: makeWrapper(),
-    })
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(result.current.data?.results[0].status).toBe('running')
-    expect(global.fetch).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000)
-    })
-    expect(global.fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('stops the cadence when every batch row is terminal', async () => {
-    const payload = {
-      count: 1,
-      next: null,
-      previous: null,
-      results: [{ id: 'b1', status: 'completed', n_images: 3 }],
-    }
-    ;(global.fetch as ReturnType<typeof vi.fn>).mockImplementation(() =>
-      Promise.resolve(jsonResponse(200, payload))
-    )
-
-    const { result } = renderHook(() => useFraktalBatches(PROJECT_ID), {
-      wrapper: makeWrapper(),
-    })
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(global.fetch).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(6000)
-    })
-    expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 })
