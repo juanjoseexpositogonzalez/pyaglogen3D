@@ -17,7 +17,6 @@ superseding it with different parameters. These witnesses pin the contract:
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -96,6 +95,13 @@ def _cancel_url(study: ParametricStudy) -> str:
     return reverse(
         "project-studies-bc-cancel",
         kwargs={"project_pk": study.project_id, "pk": study.id},
+    )
+
+
+def _status_url(study: ParametricStudy, task_id: str) -> str:
+    return reverse(
+        "project-studies-bc-job-status",
+        kwargs={"project_pk": study.project_id, "pk": study.id, "task_id": task_id},
     )
 
 
@@ -256,40 +262,123 @@ class TestBoxCountingCancel:
         # A refused caller never cancelled anything.
         assert study.box_counting_task_state == "dispatched"
 
-    def test_cancel_matches_only_the_live_lease_it_read(self) -> None:
-        """The tombstone is matching-only: a worker that claimed between the
-        cancel's read and its update always refreshes the lease, so the
-        cancel loses the race and reports the claim still in flight — it
-        never clobbers a claim it did not read (single authority, R2)."""
-        from django.utils import timezone
+    def test_cancel_losing_the_lease_race_reports_in_flight(self) -> None:
+        """The race the matching-only tombstone exists for, exercised through
+        the HTTP endpoint (JD-A-003 of ledger 3d5d3698): a worker that
+        claimed between the cancel's read and its update always refreshes
+        the lease, the matching retirement updates zero rows, and the
+        cancel answers the same 409 in-flight shape the run endpoint uses —
+        never clobbering a claim it did not read, and never scheduling a
+        revoke for a task it did not retire."""
+        user = _make_user()
+        project = _make_project(user)
+        study = _make_study(project)
+        _claim(study, task_id="task-race-1", state="dispatched")
+
+        with (
+            patch(
+                "apps.simulations.views._release_bc_db_dispatch",
+                return_value=False,
+            ),
+            patch(
+                "apps.simulations.views.AsyncResult", create=True
+            ) as mock_ar,
+            _capture_on_commit(execute=True),
+        ):
+            response = _authed_client(user).post(_cancel_url(study))
+
+        assert response.status_code == 409
+        body = response.json()
+        assert body["task_id"] == "task-race-1"
+        assert "in flight" in body["detail"]
+        # The losing branch schedules nothing: no revoke was issued for a
+        # task the cancel did not retire (the capture context would have
+        # executed it).
+        mock_ar.assert_not_called()
+        # And the claim it lost to is intact.
+        study.refresh_from_db()
+        assert study.box_counting_task_state == "dispatched"
+        assert study.box_counting_task_reserved_at is not None
+
+    def test_fenced_success_write_cannot_resurrect_a_cancelled_tombstone(
+        self,
+    ) -> None:
+        """JD-A-001/JD-B-002 (ledger 3d5d3698): a run whose body completes
+        after a cancel must not flip the user-visible `cancelled` tombstone
+        back to `finished`. The worker's success write
+        (`_finish_box_counting_claim`, the seam the task itself calls) is
+        fenced on live states — against a cancelled row it is a no-op, and
+        the API that answered 200 cancelled keeps reporting a cancelled
+        study."""
+        from apps.simulations.tasks import _finish_box_counting_claim
 
         user = _make_user()
         project = _make_project(user)
         study = _make_study(project)
-        _claim(
-            study,
-            task_id="task-race-1",
-            state="running",
-            # A lease the row no longer carries: the worker refreshed it
-            # between the read and the matching update.
-            reserved_at=timezone.now() - timedelta(seconds=1),
+        _claim(study, task_id="task-fence-1", state="running")
+        client = _authed_client(user)
+        assert client.post(_cancel_url(study)).status_code == 200
+        study.refresh_from_db()
+        assert study.box_counting_task_state == "cancelled"
+
+        # The worker's post-run success write, the real seam the task calls.
+        _finish_box_counting_claim(str(study.id), "task-fence-1")
+
+        study.refresh_from_db()
+        assert study.box_counting_task_state == "cancelled"
+        assert study.box_counting_task_reserved_at is None
+
+    def test_cancel_clears_retired_records_and_the_status_goes_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """JD-A-002/JD-B-001 (ledger 3d5d3698): without the cleanup, the
+        retired id's PROGRESS stub kept the status poller answering
+        `processing` forever (or `failed`/REVOKED if the revoke landed) for
+        a run the user cancelled. The cancel defers the same best-effort
+        release the supersede path uses, so polling the retired id goes
+        terminal: the cleared owner record fails the status route's
+        ownership check closed → 404 — the contract the frontend slice
+        consumes (a 404 after a cancel is the confirmation, not an error
+        to retry)."""
+        from unittest.mock import MagicMock
+
+        from apps.simulations.tests.test_box_counting_async import (
+            _fake_async_result_factory,
         )
-        fresh = timezone.now()
-        study.box_counting_task_reserved_at = fresh
-        study.save(update_fields=["box_counting_task_reserved_at"])
 
-        with patch("apps.simulations.views.AsyncResult", create=True) as mock_ar:
-            # The endpoint reads the stale lease by construction is not
-            # simulatable without threads; the matching helper is the seam.
-            from apps.simulations.views import _release_bc_db_dispatch
+        user = _make_user()
+        project = _make_project(user)
+        study = _make_study(project)
+        _claim(study, task_id="task-poll-1", state="dispatched")
+        client = _authed_client(user)
 
-            # Simulate the loss: the helper with the stale lease updates
-            # zero rows because the row now carries `fresh`.
-            updated = _release_bc_db_dispatch(
-                str(study.id),
-                "task-race-1",
-                timezone.now() - timedelta(seconds=2),
-                expected_state="running",
-            )
-            assert updated is False
-            mock_ar.return_value.revoke.assert_not_called()
+        backend = MagicMock()
+        monkeypatch.setattr(
+            "apps.simulations.views._bc_result_backend", lambda: backend
+        )
+        monkeypatch.setattr(
+            "apps.simulations.views.AsyncResult",
+            _fake_async_result_factory({}),
+        )
+
+        with _capture_on_commit(execute=True):
+            response = client.post(_cancel_url(study))
+        assert response.status_code == 200
+
+        # The deferred release cleared both reservation records: the
+        # progress stub and the owner record (the same pair the supersede
+        # path releases).
+        cleared = {
+            call.args[0]
+            for call in backend.store_result.call_args_list
+            if call.kwargs.get("state") == "SUCCESS"
+        }
+        assert cleared == {"bc-owner-task-poll-1", "task-poll-1"}
+
+        # Polling the retired id goes terminal: the owner record no longer
+        # names a live delivery, so the status route's ownership gate
+        # fails closed → 404, never `processing`.
+        status_response = client.get(_status_url(study, "task-poll-1"))
+        assert status_response.status_code == 404
+        study.refresh_from_db()
+        assert study.box_counting_task_state == "cancelled"

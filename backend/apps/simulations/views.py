@@ -3085,6 +3085,15 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
           run endpoint's in-flight answer uses.
         - Ownership keeps the viewset's existing generic semantics via
           `get_object()`; cancel adds no new ownership surface.
+
+        Residual, documented (JD-A-004 of ledger 3d5d3698): the cancel's
+        in-flight predicate is deliberately narrower than admission's —
+        admission also bridges legacy ``bc-inflight-<study_id>`` marker
+        claims (pre-T15 deploy window, rows with no usable lease), and
+        those are NOT cancellable here: their marker is usually undatable,
+        so a cancel cannot know what to retire. A study in that window
+        answers 409 in-flight to a run and 409 nothing-in-flight to a
+        cancel; the lease (or an operator) resolves it.
         """
         study = self.get_object()
 
@@ -3124,6 +3133,20 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                 tid: str = durable_task_id,
                 terminate: bool = durable_state == "running",
             ) -> None:
+                # Revoke first (best-effort): a running claim gets the
+                # terminate signal, a queued one is discarded at the
+                # worker's claim gate. Then clear the retired id's
+                # result-backend records — the same release the supersede
+                # path defers (JD-A-002/JD-B-001 of ledger 3d5d3698):
+                # `_reserve_bc_dispatch` stamped a PROGRESS stub for this
+                # id, and a stub that survives the cancel would keep the
+                # status poller answering `processing` (or `failed`/REVOKED
+                # if the revoke landed) for a run the user cancelled. With
+                # the records gone, the status read maps the bare PENDING
+                # to the terminal `failed` union the poller already stops
+                # on. Both steps are best-effort for the same reason as the
+                # supersede release: admission already released the study,
+                # and no decision depends on them.
                 try:
                     result = AsyncResult(tid)
                     result.revoke(terminate=terminate)
@@ -3131,6 +3154,13 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     logger.warning(
                         "box-counting cancel revoke failed for task %s",
                         tid,
+                        exc_info=True,
+                    )
+                try:
+                    _clear_bc_dispatch_reservation(_bc_result_backend(), tid)
+                except Exception:  # noqa: BLE001 — cleanup is best-effort
+                    logger.debug(
+                        "box-counting cancel reservation cleanup skipped",
                         exc_info=True,
                     )
 
