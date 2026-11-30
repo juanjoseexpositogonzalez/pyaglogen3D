@@ -14,6 +14,9 @@ import { buildModelOptions, isModelStale } from '@/lib/model-picker-utils'
 import { formatDistanceToNow } from '@/lib/utils'
 import { Loader2, RefreshCw } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
+
 export interface ModelPickerSectionProps {
   availableModels: ModelInfo[]
   currentModelName: string
@@ -46,7 +49,7 @@ export function ModelPickerSection({
   if (options.length === 0) {
     return (
       <div className="mt-2">
-        <p className="text-sm text-yellow-400">
+        <p className="text-sm text-warning">
           Test connection to load available models
         </p>
       </div>
@@ -57,43 +60,45 @@ export function ModelPickerSection({
     <div className="mt-2 space-y-2">
       {/* Model select dropdown */}
       <div className="flex items-center gap-2">
-        <select
+        <Select
           value={currentModelName}
           onChange={(e) => onModelChange(e.target.value)}
-          className="flex h-9 w-full appearance-none rounded-md border border-gray-600 bg-gray-700 px-3 py-1 text-sm text-white"
-        >
-          {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.isRecommended ? `⭐ ${opt.label}` : opt.label}
-              {opt.isStale ? ' (stale)' : ''}
-            </option>
-          ))}
-        </select>
-        <button
+          className="h-9"
+          aria-label="Model"
+          options={options.map((opt) => ({
+            value: opt.value,
+            label: `${opt.isRecommended ? `⭐ ${opt.label}` : opt.label}${
+              opt.isStale ? ' (stale)' : ''
+            }`,
+          }))}
+        />
+        <Button
           type="button"
+          variant="outline"
+          size="icon"
           onClick={handleRefresh}
           disabled={isRefreshing}
           aria-label="Refresh models"
-          className="inline-flex items-center justify-center rounded-md border border-gray-600 p-2 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+          className="h-9 w-9"
         >
           {isRefreshing ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <RefreshCw className="h-4 w-4" />
           )}
-        </button>
+        </Button>
       </div>
 
       {/* Stale model warning */}
       {stale && (
-        <p className="text-xs text-yellow-400">
+        <p className="text-xs text-warning">
           Not in latest catalog — consider refreshing
         </p>
       )}
 
       {/* Refresh timestamp */}
       {modelsRefreshedAt && (
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-ink-faint">
           Refreshed {formatDistanceToNow(modelsRefreshedAt)}
         </p>
       )}
