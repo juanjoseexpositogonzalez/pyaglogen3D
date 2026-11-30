@@ -419,13 +419,18 @@ export default function AISettingsPage() {
                   </div>
                 }
               >
-                {/* Dynamic model picker (T4.3–T4.8) */}
+                {/* Dynamic model picker (T4.3–T4.8). The accessible name
+                    mirrors the panel title, so each provider's combobox is
+                    uniquely named for screen-reader users (JD2-B-001). */}
                 <ModelPickerSection
                   availableModels={provider.available_models ?? []}
                   currentModelName={provider.model_name}
                   modelsRefreshedAt={provider.models_refreshed_at ?? null}
                   onModelChange={(modelId) => handleModelChange(provider.id, modelId)}
                   onRefreshModels={() => handleRefreshModels(provider.id)}
+                  selectAriaLabel={`Model for ${
+                    PROVIDERS.find(p => p.value === provider.provider)?.label || provider.provider
+                  }`}
                 />
               </Panel>
             ))}

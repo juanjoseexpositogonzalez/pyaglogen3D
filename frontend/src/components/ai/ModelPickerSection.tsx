@@ -23,6 +23,14 @@ export interface ModelPickerSectionProps {
   modelsRefreshedAt: string | null
   onModelChange: (modelId: string) => void
   onRefreshModels: () => Promise<void>
+  /** Accessible name for the model combobox, supplied by the host screen.
+   *
+   * Naming is the host's decision (JD2-B-001): this component renders once
+   * per provider, so a constant label here would give every picker on the
+   * page the same accessible name. The host passes a per-provider name; when
+   * it does not, the control stays unnamed — silence over duplication.
+   */
+  selectAriaLabel?: string
 }
 
 export function ModelPickerSection({
@@ -31,6 +39,7 @@ export function ModelPickerSection({
   modelsRefreshedAt,
   onModelChange,
   onRefreshModels,
+  selectAriaLabel,
 }: ModelPickerSectionProps) {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const options = buildModelOptions(availableModels, currentModelName)
@@ -67,6 +76,7 @@ export function ModelPickerSection({
           <Select
             value={currentModelName}
             onChange={(e) => onModelChange(e.target.value)}
+            aria-label={selectAriaLabel}
             options={options.map((opt) => ({
               value: opt.value,
               label: `${opt.isRecommended ? `⭐ ${opt.label}` : opt.label}${

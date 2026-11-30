@@ -56,7 +56,7 @@ describe('ModelPickerSection kit migration (#401)', () => {
       ''
     )
     const rawPalette =
-      /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(?:text|bg|border|ring|divide|from|to|via|outline|decoration|accent|caret|fill|stroke)-(?:gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d+)?\b|\b(?:bg|text)-(?:white|black)\b/
+      /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(?:text|bg|border|ring|divide|from|to|via|outline|decoration|accent|caret|fill|stroke)-(?:gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d+)?\b|\b(?:text|bg|border|ring|divide|from|to|via|outline|decoration|accent|caret|fill|stroke)-(?:white|black)\b/
     const offenders = withoutComments
       .split('\n')
       .map((line, i) => [i + 1, line] as const)
@@ -64,14 +64,19 @@ describe('ModelPickerSection kit migration (#401)', () => {
     expect(offenders).toEqual([])
   })
 
-  it('sizes the dropdown to fill the row: the kit wrapper is flexed', () => {
+  it('sizes the dropdown to fill the row and keeps the kit affordance', () => {
     render(<ModelPickerSection {...PROPS} />)
     const combobox = screen.getByRole('combobox')
-    // The kit Select renders <div class="relative"> around the control;
-    // in a flex row that wrapper must be the flexed item (flex-1 min-w-0),
-    // or it shrink-to-fits to the longest option label (JD-A-001).
+    // The kit Select renders <div class="relative"> around the control with
+    // its ChevronDown affordance — the migration's distinguishing criterion
+    // (JD2-A-002); in a flex row that wrapper must sit inside a flexed sizer
+    // (flex-1 min-w-0) or it shrink-to-fits to the longest option label
+    // (JD-A-001).
     const wrapper = combobox.parentElement
     expect(wrapper?.className).toContain('relative')
+    expect(
+      wrapper?.querySelector('svg.lucide-chevron-down')
+    ).not.toBeNull()
     const sizer = wrapper?.parentElement
     expect(sizer?.className).toMatch(/flex-1/)
     expect(sizer?.className).toMatch(/min-w-0/)
@@ -80,17 +85,20 @@ describe('ModelPickerSection kit migration (#401)', () => {
     expect(combobox.className).not.toMatch(/h-9|h-7|h-8/)
   })
 
-  it('exposes no aria-label of its own: the host screen owns naming', () => {
-    // One ModelPickerSection renders per provider on /ai/settings, and
-    // the add-provider form's select is also named Model — a constant
-    // aria-label here would give several comboboxes the same accessible
-    // name (JD-A-003). The host labels; the picker stays silent.
+  it('names the combobox only when the host supplies the name', () => {
+    // Naming is the host's decision (JD-A-003/JD2-B-001): one picker renders
+    // per provider on /ai/settings, so a constant label here would duplicate
+    // the accessible name. Without a host label the control stays unnamed;
+    // with one, it is exactly the host's string.
     const { container } = render(<ModelPickerSection {...PROPS} />)
-    const selects = container.querySelectorAll('select')
-    expect(selects).toHaveLength(1)
-    expect(
-      selects[0].hasAttribute('aria-label') || selects[0].hasAttribute('id')
-    ).toBe(false)
+    const unnamed = container.querySelector('select')
+    expect(unnamed?.hasAttribute('aria-label')).toBe(false)
+
+    render(
+      <ModelPickerSection {...PROPS} selectAriaLabel="Model for Groq" />
+    )
+    const named = screen.getAllByRole('combobox').at(-1)
+    expect(named?.getAttribute('aria-label')).toBe('Model for Groq')
   })
 
   it('renders the refresh affordance as the kit Button (outline, icon size)', () => {
