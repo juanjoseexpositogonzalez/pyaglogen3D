@@ -58,20 +58,23 @@ export function ModelPickerSection({
 
   return (
     <div className="mt-2 space-y-2">
-      {/* Model select dropdown */}
+      {/* Model select dropdown. The kit Select's wrapper carries no
+          width of its own, so a flex row must size it: flex-1 fills the
+          row the way the old select's w-full did, and the control keeps
+          the kit's default h-10 — the chevron's offset is tuned for it. */}
       <div className="flex items-center gap-2">
-        <Select
-          value={currentModelName}
-          onChange={(e) => onModelChange(e.target.value)}
-          className="h-9"
-          aria-label="Model"
-          options={options.map((opt) => ({
-            value: opt.value,
-            label: `${opt.isRecommended ? `⭐ ${opt.label}` : opt.label}${
-              opt.isStale ? ' (stale)' : ''
-            }`,
-          }))}
-        />
+        <div className="flex-1 min-w-0">
+          <Select
+            value={currentModelName}
+            onChange={(e) => onModelChange(e.target.value)}
+            options={options.map((opt) => ({
+              value: opt.value,
+              label: `${opt.isRecommended ? `⭐ ${opt.label}` : opt.label}${
+                opt.isStale ? ' (stale)' : ''
+              }`,
+            }))}
+          />
+        </div>
         <Button
           type="button"
           variant="outline"
@@ -79,7 +82,6 @@ export function ModelPickerSection({
           onClick={handleRefresh}
           disabled={isRefreshing}
           aria-label="Refresh models"
-          className="h-9 w-9"
         >
           {isRefreshing ? (
             <Loader2 className="h-4 w-4 animate-spin" />

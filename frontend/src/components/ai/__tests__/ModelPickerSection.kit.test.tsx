@@ -46,34 +46,64 @@ const SOURCE = readFileSync(
 
 describe('ModelPickerSection kit migration (#401)', () => {
   it('carries no raw palette literals', () => {
-    // The strict scan the issue names: no hex colors, no gray-*/yellow-*
-    // palette utilities. Semantic tokens (ink, warning) and structural
-    // utilities (borders from the theme, spacing) are what remain.
-    const rawPalette = /#[0-9a-fA-F]{3,8}\b|\b(?:text|bg|border)-(?:gray|yellow)-\d+/
-    const offenders = SOURCE.split('\n').map((line, i) => [i + 1, line] as const)
+    // The strict scan, at the strength the sibling AI screens use
+    // (ai/__tests__/page.test.tsx): every Tailwind color family, every
+    // color-property prefix, plus function-notation and hex literals.
+    // Doc comments are stripped first so prose naming a retired class
+    // does not trip the guard.
+    const withoutComments = SOURCE.replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+      ''
+    )
+    const rawPalette =
+      /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(?:text|bg|border|ring|divide|from|to|via|outline|decoration|accent|caret|fill|stroke)-(?:gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d+)?\b|\b(?:bg|text)-(?:white|black)\b/
+    const offenders = withoutComments
+      .split('\n')
+      .map((line, i) => [i + 1, line] as const)
       .filter(([, line]) => rawPalette.test(line))
     expect(offenders).toEqual([])
   })
 
-  it('renders the kit Select chevron affordance for the model dropdown', () => {
+  it('sizes the dropdown to fill the row: the kit wrapper is flexed', () => {
     render(<ModelPickerSection {...PROPS} />)
-    // The ui/select component renders a ChevronDown icon next to the
-    // combobox; the old hand-rolled <select> had none.
     const combobox = screen.getByRole('combobox')
-    const wrapper = combobox.closest('div.relative')
-    expect(wrapper).not.toBeNull()
-    expect(wrapper?.querySelector('svg.lucide-chevron-down')).not.toBeNull()
+    // The kit Select renders <div class="relative"> around the control;
+    // in a flex row that wrapper must be the flexed item (flex-1 min-w-0),
+    // or it shrink-to-fits to the longest option label (JD-A-001).
+    const wrapper = combobox.parentElement
+    expect(wrapper?.className).toContain('relative')
+    const sizer = wrapper?.parentElement
+    expect(sizer?.className).toMatch(/flex-1/)
+    expect(sizer?.className).toMatch(/min-w-0/)
+    // And the control keeps the kit's default height — the chevron's
+    // offset is tuned for h-10, so no compact override (JD-A-006).
+    expect(combobox.className).not.toMatch(/h-9|h-7|h-8/)
+  })
+
+  it('exposes no aria-label of its own: the host screen owns naming', () => {
+    // One ModelPickerSection renders per provider on /ai/settings, and
+    // the add-provider form's select is also named Model — a constant
+    // aria-label here would give several comboboxes the same accessible
+    // name (JD-A-003). The host labels; the picker stays silent.
+    const { container } = render(<ModelPickerSection {...PROPS} />)
+    const selects = container.querySelectorAll('select')
+    expect(selects).toHaveLength(1)
+    expect(
+      selects[0].hasAttribute('aria-label') || selects[0].hasAttribute('id')
+    ).toBe(false)
   })
 
   it('renders the refresh affordance as the kit Button (outline, icon size)', () => {
     render(<ModelPickerSection {...PROPS} />)
     const refresh = screen.getByRole('button', { name: /refresh models/i })
-    // The kit Button (outline variant, square icon size — compact h-9 to
-    // match the row's Select height) replaces the old hand-rolled
-    // border-gray padded box.
-    expect(refresh.className).toContain('h-9')
-    expect(refresh.className).toContain('w-9')
-    expect(refresh.className).toContain('border')
+    // Kit Button markers a hand-rolled mimic does not carry: the outline
+    // variant's border-input and hover:bg-accent, the shared focus ring,
+    // and the icon size's square h-10 w-10 (JD-A-004/JD-B-003).
+    expect(refresh.className).toContain('border-input')
+    expect(refresh.className).toContain('hover:bg-accent')
+    expect(refresh.className).toContain('focus-visible:ring-2')
+    expect(refresh.className).toMatch(/\bh-10\b/)
+    expect(refresh.className).toMatch(/\bw-10\b/)
     expect(refresh.className).not.toMatch(/gray|yellow/)
   })
 
@@ -86,8 +116,10 @@ describe('ModelPickerSection kit migration (#401)', () => {
       />
     )
     const warning = screen.getByText(/not in latest catalog/i)
-    expect(warning.className).toContain('text-warning')
-    expect(warning.className).not.toMatch(/yellow|gray/)
+    // Word boundary: text-warning-soft (a background tint) must not
+    // satisfy the ink assertion (JD-A-005).
+    expect(warning.className).toMatch(/\btext-warning\b/)
+    expect(warning.className).not.toMatch(/gray|yellow|soft/)
   })
 
   it('keeps the empty-state CTA on the semantic warning token', () => {
@@ -99,8 +131,8 @@ describe('ModelPickerSection kit migration (#401)', () => {
       />
     )
     const cta = screen.getByText(/test connection to load available models/i)
-    expect(cta.className).toContain('text-warning')
-    expect(cta.className).not.toMatch(/yellow|gray/)
+    expect(cta.className).toMatch(/\btext-warning\b/)
+    expect(cta.className).not.toMatch(/gray|yellow|soft/)
   })
 })
 
