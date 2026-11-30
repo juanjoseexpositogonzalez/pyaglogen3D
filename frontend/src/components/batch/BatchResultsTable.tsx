@@ -77,6 +77,9 @@ interface BatchResultsTableProps {
   onRunBoxCounting?: () => Promise<void>
   isExporting?: boolean
   isRunningBoxCounting?: boolean
+  /** #379: fires the study-level cancel while an async run polls. */
+  onCancelBoxCounting?: () => void
+  isCancellingBoxCounting?: boolean
 }
 
 export function BatchResultsTable({
@@ -87,6 +90,8 @@ export function BatchResultsTable({
   onRunBoxCounting,
   isExporting,
   isRunningBoxCounting,
+  onCancelBoxCounting,
+  isCancellingBoxCounting,
 }: BatchResultsTableProps) {
   const progress = (data.progress.completed / data.progress.total) * 100
   const isComplete = data.progress.running === 0
@@ -137,6 +142,22 @@ export function BatchResultsTable({
               >
                 <Calculator className="h-4 w-4 mr-1" />
                 {isRunningBoxCounting ? 'Running...' : 'Run Box-Counting'}
+              </Button>
+            )}
+            {/*
+              #379: the cancel control exists exactly while an async run
+              polls. The handler owns the polling loop, so a click stops it
+              on the confirmation (the 404 the retired id answers with).
+            */}
+            {isRunningBoxCounting && onCancelBoxCounting && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onCancelBoxCounting}
+                disabled={isCancellingBoxCounting}
+                aria-label="Cancel box-counting"
+              >
+                {isCancellingBoxCounting ? 'Cancelling...' : 'Cancel Box-Counting'}
               </Button>
             )}
             <Button

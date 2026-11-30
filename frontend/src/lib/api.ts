@@ -19,6 +19,7 @@ import type {
   ParametricStudyResults,
   BoxCounting3DResult,
   BoxCountingJobStatus,
+  BoxCountingCancelResponse,
   BatchBoxCountingRunResponse,
   StudyFractalAnalysisSummary,
   AnalysisStatus,
@@ -1407,6 +1408,19 @@ export const studiesApi = {
     ),
 
   /**
+   * Cancel an in-flight async box-counting run for the study (#379).
+   *
+   * Returns 200 with the retired task id. A 409 (no run in flight) surfaces
+   * as an ApiError the caller can show; a 404 is the viewset's usual generic
+   * ownership refusal.
+   */
+  cancelBoxCounting: (projectId: string, id: string) =>
+    request<BoxCountingCancelResponse>(
+      `/projects/${projectId}/studies/${id}/run-box-counting/cancel/`,
+      { method: 'POST' },
+    ),
+
+  /**
    * Per-config estimator distributions for the study (R5). Raw value arrays
    * are returned — histogram bucketing happens CLIENT-side (sturgesBuckets).
    */
@@ -1425,14 +1439,27 @@ export interface PollBoxCountingJobOptions {
   timeoutMs?: number
   /** Called with every observed status payload, including the final one. */
   onProgress?: (status: BoxCountingJobStatus) => void
+  /**
+   * Map a 404 from the polled id to the client-side `cancelled` terminal
+   * state (#379, JD-A-003/JD-B-002 of ledger dc421b69). OPT-IN: only the
+   * call sites that wire a cancel may set it — for every other consumer a
+   * 404 is a transport error like before (study deleted, session lost,
+   * backend read failure), and silently resolving it as `cancelled`
+   * would report failed runs as successful.
+   */
+  mapNotFoundToCancelled?: boolean
 }
 
 /**
- * Poll a box-counting job until it reaches `done` or `failed` (R3.2).
+ * Poll a box-counting job until it reaches a terminal state (R3.2, #379).
  *
- * Resolves with the FINAL status payload (a `failed` payload resolves — it is
- * an expected terminal state, not a transport error). Throws ApiError only on
- * HTTP failure or when the deadline passes.
+ * Resolves with the FINAL status payload (`failed` resolves — expected
+ * terminal; `cancelled` is synthesized from a 404 ONLY when the caller
+ * opted in via `mapNotFoundToCancelled` — the cancel cleanup clears the
+ * ownership records, so the status route's ownership gate fails closed,
+ * and for THAT call site the 404 is the cancellation confirmation). Throws
+ * ApiError on other HTTP failures, on any 404 when the option is unset, and
+ * when the deadline passes.
  */
 export async function pollBoxCountingJobStatus(
   projectId: string,
@@ -1444,9 +1471,29 @@ export async function pollBoxCountingJobStatus(
   const deadline = Date.now() + (options.timeoutMs ?? 125 * 60 * 1000)
 
   for (;;) {
-    const status = await studiesApi.boxCountingJobStatus(projectId, studyId, taskId)
+    let status: BoxCountingJobStatus
+    try {
+      status = await studiesApi.boxCountingJobStatus(projectId, studyId, taskId)
+    } catch (err) {
+      // A 404 is the cancel's footprint ONLY for callers that wired a
+      // cancel (#379): for everyone else it is a transport error and must
+      // keep throwing — resolving it would present failed runs as success
+      // (JD-A-003/JD-B-002 of ledger dc421b69).
+      if (
+        options.mapNotFoundToCancelled &&
+        err instanceof ApiError &&
+        err.status === 404
+      ) {
+        return { status: 'cancelled', progress: 0, current: 0, total: 0 }
+      }
+      throw err
+    }
     options.onProgress?.(status)
-    if (status.status === 'done' || status.status === 'failed') {
+    if (
+      status.status === 'done' ||
+      status.status === 'failed' ||
+      status.status === 'cancelled'
+    ) {
       return status
     }
     if (Date.now() + intervalMs > deadline) {

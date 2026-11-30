@@ -578,12 +578,24 @@ export interface ParametricStudyResults {
 
 /** Canonical async job status payload (R3, design D5). */
 export interface BoxCountingJobStatus {
-  status: 'processing' | 'done' | 'failed'
+  /**
+   * `cancelled` is a CLIENT-side terminal state (#379): it never rides the
+   * wire. The poller synthesizes it when the retired id answers 404 — the
+   * backend's ownership gate fails closed after the cancel's cleanup, and
+   * a 404 after a cancel is the confirmation, not an error to retry.
+   */
+  status: 'processing' | 'done' | 'failed' | 'cancelled'
   progress: number
   current: number
   total: number
   /** Present only on status === 'failed'. */
   error?: string
+}
+
+/** Response of POST .../run-box-counting/cancel/ (#379): the retired id. */
+export interface BoxCountingCancelResponse {
+  status: 'cancelled'
+  task_id: string
 }
 
 /** Sync response of POST .../run-box-counting/ (R3.1, ≤30 work set). */
