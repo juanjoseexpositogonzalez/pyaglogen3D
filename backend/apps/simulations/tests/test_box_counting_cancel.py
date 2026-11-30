@@ -280,9 +280,7 @@ class TestBoxCountingCancel:
                 "apps.simulations.views._release_bc_db_dispatch",
                 return_value=False,
             ),
-            patch(
-                "apps.simulations.views.AsyncResult", create=True
-            ) as mock_ar,
+            patch("apps.simulations.views.AsyncResult", create=True) as mock_ar,
             _capture_on_commit(execute=True),
         ):
             response = _authed_client(user).post(_cancel_url(study))
