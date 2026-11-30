@@ -371,15 +371,37 @@ class SimulationListSerializer(SimulationSerializer):
     LIST_METRIC_SCALARS = ("fractal_dimension", "prefactor", "radius_of_gyration")
 
     def get_metrics(self, obj: Simulation) -> dict[str, Any] | None:
-        """Project the stored blob down to the scalar subset.
+        """Project the row down to the scalar subset.
 
-        Rows written outside the serializer (the admin, the AI assistant's
-        tools) may hold any subset, so the projection reads defensively:
-        a missing scalar is omitted, not invented, and a non-mapping blob,
-        an absent one, or one holding none of the scalars reads as ``None``
-        — the same falsiness the list row already uses to skip the Df/Rg
+        The list queryset annotates each scalar twice (#400): its value
+        (``F("metrics__<name>")`` — the database does the extraction and
+        the O(N) blob never loads on the worker) and its key presence
+        (``Exists(metrics__has_key)``). Presence is what keeps the wire
+        shape of #398 exact: a JSON-null reading — key present, value
+        ``None``, which the engine's import path writes
+        (``tasks.py:1585``) — ships as ``{name: null}``, while an absent
+        key (missing scalar, non-mapping blob, no blob at all) is
+        omitted. A row that holds none of the scalars reads as ``None``
+        — the falsiness the list row already uses to skip the Df/Rg
         summary for unmeasured runs.
+
+        Rows that reach this serializer without the annotations — any
+        construction site other than the list view — keep the in-Python
+        projection over the stored blob.
         """
+        if all(
+            hasattr(obj, f"list_{name}_present")
+            for name in self.LIST_METRIC_SCALARS
+        ):
+            projected = {
+                name: getattr(obj, f"list_{name}")
+                for name in self.LIST_METRIC_SCALARS
+                if getattr(obj, f"list_{name}_present")
+            }
+            # A row that holds none of the scalars is not a reading: ``None``
+            # keeps the page's ``sim.metrics`` guard honest.
+            return projected or None
+
         blob = _as_mapping(obj.metrics)
         if not blob:
             return None
