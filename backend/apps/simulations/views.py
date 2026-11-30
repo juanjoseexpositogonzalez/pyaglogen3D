@@ -3054,8 +3054,15 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
             }
         )
 
-    @action(detail=True, methods=["post"], url_path="run-box-counting/cancel")
-    def cancel_box_counting(self, request: Request, pk=None, **kwargs) -> Response:
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-box-counting/cancel"
+    )
+    def cancel_box_counting(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
         """Cancel an in-flight async box-counting run for this study (#379).
 
         The durable row is the sole authority — no result-backend read
