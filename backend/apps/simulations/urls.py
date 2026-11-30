@@ -83,6 +83,11 @@ urlpatterns = [
         name="project-studies-run-box-counting",
     ),
     path(
+        "projects/<uuid:project_pk>/studies/<uuid:pk>/run-box-counting/cancel/",
+        ParametricStudyViewSet.as_view({"post": "cancel_box_counting"}),
+        name="project-studies-bc-cancel",
+    ),
+    path(
         "projects/<uuid:project_pk>/studies/<uuid:pk>/run-box-counting/<str:task_id>/",
         ParametricStudyViewSet.as_view({"get": "box_counting_job_status"}),
         name="project-studies-bc-job-status",
