@@ -19,6 +19,7 @@ import type {
   ParametricStudyResults,
   BoxCounting3DResult,
   BoxCountingJobStatus,
+  BoxCountingCancelResponse,
   BatchBoxCountingRunResponse,
   StudyFractalAnalysisSummary,
   AnalysisStatus,
@@ -1407,6 +1408,19 @@ export const studiesApi = {
     ),
 
   /**
+   * Cancel an in-flight async box-counting run for the study (#379).
+   *
+   * Returns 200 with the retired task id. A 409 (no run in flight) surfaces
+   * as an ApiError the caller can show; a 404 is the viewset's usual generic
+   * ownership refusal.
+   */
+  cancelBoxCounting: (projectId: string, id: string) =>
+    request<BoxCountingCancelResponse>(
+      `/projects/${projectId}/studies/${id}/run-box-counting/cancel/`,
+      { method: 'POST' },
+    ),
+
+  /**
    * Per-config estimator distributions for the study (R5). Raw value arrays
    * are returned — histogram bucketing happens CLIENT-side (sturgesBuckets).
    */
@@ -1428,11 +1442,14 @@ export interface PollBoxCountingJobOptions {
 }
 
 /**
- * Poll a box-counting job until it reaches `done` or `failed` (R3.2).
+ * Poll a box-counting job until it reaches a terminal state (R3.2, #379).
  *
- * Resolves with the FINAL status payload (a `failed` payload resolves — it is
- * an expected terminal state, not a transport error). Throws ApiError only on
- * HTTP failure or when the deadline passes.
+ * Resolves with the FINAL status payload (`failed` resolves — expected
+ * terminal; `cancelled` is synthesized from the 404 the retired id answers
+ * with after the backend's cancel cleanup clears its ownership records:
+ * the status route's ownership gate then fails closed, and that 404 is the
+ * cancellation confirmation, never a transport error to retry). Throws
+ * ApiError only on other HTTP failures or when the deadline passes.
  */
 export async function pollBoxCountingJobStatus(
   projectId: string,
@@ -1444,9 +1461,24 @@ export async function pollBoxCountingJobStatus(
   const deadline = Date.now() + (options.timeoutMs ?? 125 * 60 * 1000)
 
   for (;;) {
-    const status = await studiesApi.boxCountingJobStatus(projectId, studyId, taskId)
+    let status: BoxCountingJobStatus
+    try {
+      status = await studiesApi.boxCountingJobStatus(projectId, studyId, taskId)
+    } catch (err) {
+      // A 404 from a task id we were polling is the cancel's footprint
+      // (#379): the retired id's ownership records are gone, so this is the
+      // confirmation the run was cancelled — not a failure to surface.
+      if (err instanceof ApiError && err.status === 404) {
+        return { status: 'cancelled', progress: 0, current: 0, total: 0 }
+      }
+      throw err
+    }
     options.onProgress?.(status)
-    if (status.status === 'done' || status.status === 'failed') {
+    if (
+      status.status === 'done' ||
+      status.status === 'failed' ||
+      status.status === 'cancelled'
+    ) {
       return status
     }
     if (Date.now() + intervalMs > deadline) {

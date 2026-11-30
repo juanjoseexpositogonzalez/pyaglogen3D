@@ -38,6 +38,9 @@ export default function BatchSimulationsPage({
   const [selectedStudyId, setSelectedStudyId] = useState<string | null>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [isRunningBoxCounting, setIsRunningBoxCounting] = useState(false)
+  // #379: a cancel is in flight (distinct from the run being cancellable,
+  // which the polling state already expresses).
+  const [isCancellingBoxCounting, setIsCancellingBoxCounting] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   // Dedicated Fractal Analysis tab (P3, spec R7) — additive to the existing Results view.
   const [activeTab, setActiveTab] = useState<'results' | 'fractal'>('results')
@@ -144,18 +147,48 @@ export default function BatchSimulationsPage({
           onProgress: (s) =>
             console.log(`Box-counting job: ${s.current}/${s.total} (${Math.round(s.progress * 100)}%)`),
         })
-        if (final.status === 'failed') {
+        // #379: a cancel resolves the poll as `cancelled` — the 404 the
+        // retired id answers with is the confirmation, so the loop has
+        // already terminated by the time we get here. Stopping quietly is
+        // the honest rendering: the user asked for exactly this.
+        if (final.status === 'cancelled') {
+          console.log('Box-counting job cancelled by user')
+        } else if (final.status === 'failed') {
           console.error('Box-counting job failed:', final.error)
         }
       } else {
         console.log('Box-counting result:', result)
       }
-      // Refresh results to show new BC Df values
+      // Refresh results to show new BC Df values (also after a cancel:
+      // a running claim may have processed part of the work before the
+      // revoke landed, and those results are real)
       refetchResults()
     } catch (err) {
       console.error('Failed to run box-counting:', err)
     } finally {
       setIsRunningBoxCounting(false)
+    }
+  }
+
+  /**
+   * #379: cancel the in-flight async box-counting run for the selected
+   * study. The endpoint retires the durable claim and defers the revoke;
+   * the polling loop above then sees the retired id 404 and resolves as
+   * `cancelled` on its own — this handler never touches the loop.
+   */
+  const handleCancelBoxCounting = async () => {
+    if (!selectedStudyId) return
+    setIsCancellingBoxCounting(true)
+    try {
+      await studiesApi.cancelBoxCounting(id, selectedStudyId)
+      console.log('Box-counting cancel accepted')
+    } catch (err) {
+      // A 409 is the endpoint's honest "nothing to cancel" — e.g. the run
+      // finished between the click and the request. Not an error to show
+      // as a failure; the polling loop will report the real terminal state.
+      console.error('Failed to cancel box-counting:', err)
+    } finally {
+      setIsCancellingBoxCounting(false)
     }
   }
 
@@ -394,6 +427,8 @@ export default function BatchSimulationsPage({
                       onRunBoxCounting={handleRunBoxCounting}
                       isExporting={isExporting}
                       isRunningBoxCounting={isRunningBoxCounting}
+                      onCancelBoxCounting={handleCancelBoxCounting}
+                      isCancellingBoxCounting={isCancellingBoxCounting}
                     />
                   </>
                 )}
