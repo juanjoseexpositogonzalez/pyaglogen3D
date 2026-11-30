@@ -3054,6 +3054,134 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
             }
         )
 
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-box-counting/cancel"
+    )
+    def cancel_box_counting(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Cancel an in-flight async box-counting run for this study (#379).
+
+        The durable row is the sole authority — no result-backend read
+        participates in the cancel decision (same constraint as
+        admission, R1). Semantics:
+
+        - A live claim (``pending``/``dispatched``/``running``) is retired
+          with the same matching-only tombstone the supersede/recovery
+          paths use: the UPDATE matches task id + live state + the lease we
+          read under the lock, so a concurrent worker claim (which always
+          refreshes the lease) wins and the cancel reports the claim still
+          in flight instead of clobbering it.
+        - The retired task id is revoked AFTER the commit that owns the
+          tombstone, best-effort: admission already released the study,
+          the worker's claim gate ignores a delivery whose claim was
+          retired, and `terminate=True` only for a claim already running
+          (a queued delivery is discarded, not signalled).
+        - No live claim (``finished``/``cancelled``/``failed`` tombstones,
+          or an empty row) is a 409 state, not an error — same shape the
+          run endpoint's in-flight answer uses.
+        - Ownership keeps the viewset's existing generic semantics via
+          `get_object()`; cancel adds no new ownership surface.
+
+        Residual, documented (JD-A-004 of ledger 3d5d3698): the cancel's
+        in-flight predicate is deliberately narrower than admission's —
+        admission also bridges legacy ``bc-inflight-<study_id>`` marker
+        claims (pre-T15 deploy window, rows with no usable lease), and
+        those are NOT cancellable here: their marker is usually undatable,
+        so a cancel cannot know what to retire. A study in that window
+        answers 409 in-flight to a run and 409 nothing-in-flight to a
+        cancel; the lease (or an operator) resolves it.
+        """
+        study = self.get_object()
+
+        with transaction.atomic():
+            locked_study = ParametricStudy.objects.select_for_update().get(
+                pk=study.pk
+            )
+            durable_task_id = locked_study.box_counting_task_id
+            durable_state = locked_study.box_counting_task_state
+            reserved_at = locked_study.box_counting_task_reserved_at
+
+            if not durable_task_id or durable_state not in (
+                "pending",
+                "dispatched",
+                "running",
+            ):
+                return Response(
+                    {
+                        "detail": "No box-counting run is in flight for this study"
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            # Matching-only retirement — the same helper the
+            # supersede/recovery paths use, so a concurrent winner (a
+            # worker claim refreshing the lease) makes this a no-op and
+            # the cancel reports the claim still in flight.
+            if not _release_bc_db_dispatch(
+                str(locked_study.id),
+                durable_task_id,
+                reserved_at,
+                expected_state=durable_state,
+            ):
+                return _bc_in_flight_response(durable_task_id)
+
+            def _revoke_retired_delivery(
+                tid: str = durable_task_id,
+                terminate: bool = durable_state == "running",
+            ) -> None:
+                # Revoke first (best-effort): a running claim gets the
+                # terminate signal, a queued one is discarded at the
+                # worker's claim gate. Then clear the retired id's
+                # result-backend records — the same release the supersede
+                # path defers (JD-A-002/JD-B-001 of ledger 3d5d3698):
+                # `_reserve_bc_dispatch` stamped a PROGRESS stub for this
+                # id, and a stub that survives the cancel would keep the
+                # status poller answering `processing` (or `failed`/REVOKED
+                # if the revoke landed) for a run the user cancelled. With
+                # the records gone, the status read maps the bare PENDING
+                # to the terminal `failed` union the poller already stops
+                # on. Both steps are best-effort for the same reason as the
+                # supersede release: admission already released the study,
+                # and no decision depends on them.
+                try:
+                    result = AsyncResult(tid)
+                    result.revoke(terminate=terminate)
+                except Exception:  # noqa: BLE001 — revoke is best-effort
+                    logger.warning(
+                        "box-counting cancel revoke failed for task %s",
+                        tid,
+                        exc_info=True,
+                    )
+                try:
+                    _clear_bc_dispatch_reservation(_bc_result_backend(), tid)
+                except Exception:  # noqa: BLE001 — cleanup is best-effort
+                    logger.debug(
+                        "box-counting cancel reservation cleanup skipped",
+                        exc_info=True,
+                    )
+
+            # Registered inside the atomic block and executed after the
+            # commit that owns the tombstone — the same deferral shape the
+            # supersede path uses for its backend cleanup. Revoke is
+            # best-effort: admission already released the study, and the
+            # worker's claim gate ignores a delivery whose claim was
+            # retired, so the revoke can never block anything.
+            transaction.on_commit(_revoke_retired_delivery)
+
+        logger.info(
+            "Box-counting run %s cancelled by user for study %s",
+            durable_task_id,
+            study.id,
+        )
+        return Response(
+            {"status": "cancelled", "task_id": durable_task_id},
+            status=status.HTTP_200_OK,
+        )
+
     @action(detail=True, methods=["post"], url_path="export-projections")
     def export_projections(self, request: Request, pk=None, **kwargs) -> Response:
         """Batch export projections for multiple simulations in a study.
