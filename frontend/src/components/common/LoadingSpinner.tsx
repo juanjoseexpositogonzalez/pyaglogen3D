@@ -15,7 +15,7 @@ const sizeClasses = {
 export function LoadingSpinner({ size = 'md', className }: LoadingSpinnerProps) {
   return (
     <Loader2
-      className={cn('animate-spin text-muted-foreground', sizeClasses[size], className)}
+      className={cn('animate-spin text-ink-muted', sizeClasses[size], className)}
     />
   )
 }
@@ -24,7 +24,7 @@ export function LoadingScreen({ message }: { message?: string }) {
   return (
     <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
       <LoadingSpinner size="lg" />
-      {message && <p className="text-muted-foreground">{message}</p>}
+      {message && <p className="text-ink-muted">{message}</p>}
     </div>
   )
 }
