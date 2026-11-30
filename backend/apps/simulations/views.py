@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 import numpy as np
 from django.conf import settings
 from django.db import transaction
+from django.db.models.fields.json import KeyTransform
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -241,13 +242,30 @@ class SimulationViewSet(viewsets.ModelViewSet):
         wire fix removed (#397). Deferred fields lazy-load on first access,
         so any code path that does touch ``geometry`` still works — it just
         pays its own query.
+
+        The list also extracts its metrics scalars in the database (#400):
+        one ``KeyTransform`` annotation per member of
+        ``SimulationListSerializer.LIST_METRIC_SCALARS`` (``metrics ->> 'k'``
+        on PostgreSQL, ``JSON_EXTRACT`` on SQLite), and the ``metrics``
+        column itself is deferred. Before this, the worker SELECTed and
+        deserialized the whole O(N) blob per row only for the serializer to
+        project it down to three scalars — the same hundreds-of-MB decode
+        per page the wire fix removed, just moved server-side. A
+        non-mapping blob, an absent key, or a JSON null all extract as SQL
+        NULL, so the defensive reads the projection tests pin survive the
+        SQL path unchanged.
         """
         queryset = super().get_queryset()
         project_id = self.kwargs.get("project_pk")
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         if self.action == "list":
-            queryset = queryset.defer("geometry")
+            queryset = queryset.defer("geometry").defer("metrics").annotate(
+                **{
+                    f"list_{name}": KeyTransform(name, "metrics")
+                    for name in SimulationListSerializer.LIST_METRIC_SCALARS
+                }
+            )
         # Only exclude batch simulations from list view, not detail/other actions
         if self.action == "list":
             queryset = queryset.filter(is_batch=False)

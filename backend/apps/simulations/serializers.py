@@ -371,15 +371,35 @@ class SimulationListSerializer(SimulationSerializer):
     LIST_METRIC_SCALARS = ("fractal_dimension", "prefactor", "radius_of_gyration")
 
     def get_metrics(self, obj: Simulation) -> dict[str, Any] | None:
-        """Project the stored blob down to the scalar subset.
+        """Project the row down to the scalar subset.
 
-        Rows written outside the serializer (the admin, the AI assistant's
-        tools) may hold any subset, so the projection reads defensively:
-        a missing scalar is omitted, not invented, and a non-mapping blob,
-        an absent one, or one holding none of the scalars reads as ``None``
-        — the same falsiness the list row already uses to skip the Df/Rg
-        summary for unmeasured runs.
+        The list queryset annotates each scalar with a ``KeyTransform``
+        (#400), so the database does the extraction and the O(N) blob
+        never loads on the worker: this method reads the ``list_<name>``
+        annotations, where SQL NULL (a missing scalar, a non-mapping blob,
+        an absent one, or a JSON null) reads as ``None`` — the same
+        falsiness the list row already uses to skip the Df/Rg summary for
+        unmeasured runs.
+
+        Rows that reach this serializer without the annotations — any
+        construction site other than the list view — keep the in-Python
+        projection over the stored blob. Rows written outside the
+        serializer (the admin, the AI assistant's tools) may hold any
+        subset, and a blob holding none of the scalars reads as ``None``.
         """
+        if all(hasattr(obj, f"list_{name}") for name in self.LIST_METRIC_SCALARS):
+            projected = {
+                name: value
+                for name, value in (
+                    (name, getattr(obj, f"list_{name}"))
+                    for name in self.LIST_METRIC_SCALARS
+                )
+                if value is not None
+            }
+            # A row that holds none of the scalars is not a reading: ``None``
+            # keeps the page's ``sim.metrics`` guard honest.
+            return projected or None
+
         blob = _as_mapping(obj.metrics)
         if not blob:
             return None
