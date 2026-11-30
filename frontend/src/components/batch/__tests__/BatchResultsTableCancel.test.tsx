@@ -81,16 +81,41 @@ describe('pollBoxCountingJobStatus treats 404 as cancelled (#379)', () => {
     vi.restoreAllMocks()
   })
 
-  it('resolves with a cancelled payload when the retired id 404s', async () => {
+  it('resolves with a cancelled payload when the retired id 404s and the caller opted in', async () => {
     // Slice 1's cleanup clears the ownership records; the status route's
-    // ownership gate then fails closed → 404. The poller must present that
-    // as the cancellation the user asked for, not as a transport error.
+    // ownership gate then fails closed → 404. For the call site that wired
+    // the cancel (opt-in), that 404 is the confirmation the user asked for.
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>
     fetchMock.mockResolvedValue(jsonResponse(404, { detail: 'Not found.' }))
 
-    const final = await pollBoxCountingJobStatus('p1', 's1', 'task-retired')
+    const final = await pollBoxCountingJobStatus('p1', 's1', 'task-retired', {
+      mapNotFoundToCancelled: true,
+    })
 
     expect(final.status).toBe('cancelled')
+  })
+
+  it('a 404 WITHOUT the opt-in still throws — other consumers see real errors (JD-A-003/JD-B-002)', async () => {
+    // FractalAnalysisTab polls with no cancel wired: a 404 there is a study
+    // deleted, a session lost, a backend read failure — never a cancellation.
+    // Resolving it as cancelled would report failed runs as successful.
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockResolvedValue(jsonResponse(404, { detail: 'Not found.' }))
+
+    await expect(
+      pollBoxCountingJobStatus('p1', 's1', 'task-gone'),
+    ).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('a non-404 HTTP failure still throws after the cancel mapping was added (JD-A-004/JD-B-004)', async () => {
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockResolvedValue(jsonResponse(500, { detail: 'boom' }))
+
+    await expect(
+      pollBoxCountingJobStatus('p1', 's1', 'task-err', {
+        mapNotFoundToCancelled: true,
+      }),
+    ).rejects.toMatchObject({ status: 500 })
   })
 
   it('still stops on done/failed as before (no regression)', async () => {

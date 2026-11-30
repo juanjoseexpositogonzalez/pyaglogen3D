@@ -4,10 +4,9 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useProject } from '@/hooks/useProjects'
-import { studiesApi, pollBoxCountingJobStatus } from '@/lib/api'
+import { studiesApi, pollBoxCountingJobStatus, ApiError } from '@/lib/api'
 import { PageHeader } from '@/components/kit/PageHeader'
 import { Panel } from '@/components/kit/Panel'
-import { Num } from '@/components/kit/Num'
 import { BatchSimulationForm, BatchResultsTable, BatchProjectionExportPanel } from '@/components/batch'
 import { SinteringWarning } from '@/components/batch/SinteringWarning'
 import {
@@ -38,8 +37,18 @@ export default function BatchSimulationsPage({
   const [selectedStudyId, setSelectedStudyId] = useState<string | null>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [isRunningBoxCounting, setIsRunningBoxCounting] = useState(false)
+  // #379 (JD-A-002 of ledger dc421b69): the cancel targets THIS captured
+  // context — the study that dispatched the async run and its task id — never
+  // whatever study the list happens to select while the run polls. `null`
+  // outside an async run, which also keeps the Cancel control off the
+  // synchronous path (JD-A-001/JD-B-001: <=30 sims reserve no durable claim,
+  // so there is nothing to cancel).
+  const [asyncBcRun, setAsyncBcRun] = useState<{
+    studyId: string
+    taskId: string
+  } | null>(null)
   // #379: a cancel is in flight (distinct from the run being cancellable,
-  // which the polling state already expresses).
+  // which the async context above expresses).
   const [isCancellingBoxCounting, setIsCancellingBoxCounting] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   // Dedicated Fractal Analysis tab (P3, spec R7) — additive to the existing Results view.
@@ -143,9 +152,16 @@ export default function BatchSimulationsPage({
         console.log(
           `Box-counting dispatched async (${result.total} sims), polling task ${result.task_id}`,
         )
+        // The context is captured BEFORE the poll: the cancel that ends
+        // this loop must target this study and this task id, whatever the
+        // study list selects later (#379, JD-A-002).
+        setAsyncBcRun({ studyId: selectedStudyId, taskId: result.task_id })
         const final = await pollBoxCountingJobStatus(id, selectedStudyId, result.task_id, {
           onProgress: (s) =>
             console.log(`Box-counting job: ${s.current}/${s.total} (${Math.round(s.progress * 100)}%)`),
+          // This call site wires the cancel: the retired id's 404 is the
+          // confirmation here (and only here — see the option's contract).
+          mapNotFoundToCancelled: true,
         })
         // #379: a cancel resolves the poll as `cancelled` — the 404 the
         // retired id answers with is the confirmation, so the loop has
@@ -167,26 +183,35 @@ export default function BatchSimulationsPage({
       console.error('Failed to run box-counting:', err)
     } finally {
       setIsRunningBoxCounting(false)
+      setAsyncBcRun(null)
     }
   }
 
   /**
-   * #379: cancel the in-flight async box-counting run for the selected
-   * study. The endpoint retires the durable claim and defers the revoke;
-   * the polling loop above then sees the retired id 404 and resolves as
-   * `cancelled` on its own — this handler never touches the loop.
+   * #379: cancel the in-flight async box-counting run THIS page dispatched.
+   * The endpoint retires the durable claim and defers the revoke; the
+   * polling loop above then sees the retired id 404 (opt-in mapping) and
+   * resolves as `cancelled` on its own — this handler never touches the
+   * loop, and it posts to the captured context, never the current selection
+   * (JD-A-002: switching studies mid-poll must not retarget the cancel).
    */
   const handleCancelBoxCounting = async () => {
-    if (!selectedStudyId) return
+    if (!asyncBcRun) return
+    const { studyId } = asyncBcRun
     setIsCancellingBoxCounting(true)
     try {
-      await studiesApi.cancelBoxCounting(id, selectedStudyId)
+      await studiesApi.cancelBoxCounting(id, studyId)
       console.log('Box-counting cancel accepted')
     } catch (err) {
-      // A 409 is the endpoint's honest "nothing to cancel" — e.g. the run
-      // finished between the click and the request. Not an error to show
-      // as a failure; the polling loop will report the real terminal state.
-      console.error('Failed to cancel box-counting:', err)
+      // A 409 is the endpoint's honest "nothing to cancel" — the run
+      // finished between the click and the request. The polling loop will
+      // report the real terminal state, so this is not a failure to show
+      // (JD-B-003: log it as information, distinct from real errors).
+      if (err instanceof ApiError && err.status === 409) {
+        console.log('Nothing to cancel — the run may have finished already')
+      } else {
+        console.error('Failed to cancel box-counting:', err)
+      }
     } finally {
       setIsCancellingBoxCounting(false)
     }
@@ -427,7 +452,15 @@ export default function BatchSimulationsPage({
                       onRunBoxCounting={handleRunBoxCounting}
                       isExporting={isExporting}
                       isRunningBoxCounting={isRunningBoxCounting}
-                      onCancelBoxCounting={handleCancelBoxCounting}
+                      /*
+                        The handler exists only while THIS page's async run
+                        polls (the captured context). On the sync path — or
+                        after the poll ends — there is no live claim to
+                        cancel, so no control renders (#379, JD-A-001).
+                      */
+                      onCancelBoxCounting={
+                        asyncBcRun ? handleCancelBoxCounting : undefined
+                      }
                       isCancellingBoxCounting={isCancellingBoxCounting}
                     />
                   </>
