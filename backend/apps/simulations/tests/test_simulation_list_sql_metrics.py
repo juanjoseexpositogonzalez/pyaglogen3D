@@ -21,6 +21,7 @@ These tests pin the mechanism the fix installs:
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import tracemalloc
@@ -97,6 +98,16 @@ EXPECTED_SQL_ALIASES = tuple(
     f'AS "list_{name}"' for name in SimulationListSerializer.LIST_METRIC_SCALARS
 )
 
+# A deferred-field refresh of ``metrics``: Django reloads the pk plus the
+# deferred column only — never the whole row. This is the per-row query a
+# serializer that touched ``obj.metrics`` on the deferred queryset would
+# fire (its column list starts with the pk, so a prefix match on the
+# metrics column alone can never see it).
+DEFERRED_METRICS_REFRESH = re.compile(
+    r'SELECT\s+"simulations"\."id"\s*,\s*"simulations"\."metrics"\s+FROM'
+)
+
+
 # A bare (non-extracted) selection of the metrics column as a SELECT-list
 # item, as Django renders it. The SQL-side extraction also mentions the
 # column, but always inside an extraction function — where it is preceded
@@ -121,16 +132,14 @@ class TestListExtractsScalarsInSql:
         assert resp.status_code == 200
 
         page_selects = [
-            q["sql"]
-            for q in ctx.captured_queries
-            if 'FROM "simulations"' in q["sql"]
+            q["sql"] for q in ctx.captured_queries if 'FROM "simulations"' in q["sql"]
         ]
         # The page query exists and is the annotated one.
         assert page_selects, "no simulations SELECT was issued for the list"
         for alias in EXPECTED_SQL_ALIASES:
-            assert any(
-                alias in sql for sql in page_selects
-            ), f"SQL-side extraction {alias} missing from the page SELECT"
+            assert any(alias in sql for sql in page_selects), (
+                f"SQL-side extraction {alias} missing from the page SELECT"
+            )
 
     def test_page_select_never_selects_the_bare_metrics_column(self) -> None:
         user = _make_user()
@@ -144,9 +153,9 @@ class TestListExtractsScalarsInSql:
         assert resp.status_code == 200
 
         for q in ctx.captured_queries:
-            assert not BARE_METRICS_COLUMN.search(
-                q["sql"]
-            ), f"full metrics column selected: {q['sql']}"
+            assert not BARE_METRICS_COLUMN.search(q["sql"]), (
+                f"full metrics column selected: {q['sql']}"
+            )
 
     def test_no_metrics_lazy_load_while_serializing_the_page(self) -> None:
         """A deferred ``metrics`` that the serializer still read would fire
@@ -166,9 +175,41 @@ class TestListExtractsScalarsInSql:
         lazy_loads = [
             q["sql"]
             for q in ctx.captured_queries
-            if q["sql"].startswith('SELECT "simulations"."metrics"')
+            if DEFERRED_METRICS_REFRESH.search(q["sql"])
         ]
         assert not lazy_loads, f"metrics lazy-loaded per row: {lazy_loads[:1]}"
+
+
+@pytest.mark.django_db
+class TestSerializerFallbackProjection:
+    """Rows that reach ``SimulationListSerializer`` without the list
+    annotations keep the in-Python projection (#400): any construction
+    site other than the list view — admin tooling, other serializers,
+    tests — holds a plain instance whose ``metrics`` is already loaded.
+    """
+
+    def test_unannotated_instance_projects_in_python(self) -> None:
+        user = _make_user()
+        project = _make_project(user)
+        sim = _make_simulation(
+            project,
+            "completed",
+            {
+                "fractal_dimension": None,
+                "prefactor": 1.42,
+                "radius_of_gyration": 45.6,
+                "rg_evolution": [[0.0, 1.0]],
+            },
+        )
+
+        plain = Simulation.objects.get(pk=sim.pk)
+        data = SimulationListSerializer(plain).data
+
+        assert data["metrics"] == {
+            "fractal_dimension": None,
+            "prefactor": 1.42,
+            "radius_of_gyration": 45.6,
+        }
 
 
 @pytest.mark.django_db
@@ -225,8 +266,7 @@ class TestSqlSideExtractionMeasured:
         # the call is safe — the view only needs ``action``/``kwargs`` set.
         queryset_new = view.get_queryset().order_by("id")  # type: ignore[no-untyped-call]
         new_payload = [
-            SimulationListSerializer(row).data["metrics"]
-            for row in queryset_new
+            SimulationListSerializer(row).data["metrics"] for row in queryset_new
         ]
         new_seconds = time.perf_counter() - t1
         _, new_peak = tracemalloc.get_traced_memory()
@@ -237,10 +277,14 @@ class TestSqlSideExtractionMeasured:
         assert new_payload == old_payload
 
         # The evidence: the SQL-side path pays a fraction of the old path's
-        # decode. The guard on the old peak proves the fixture is big enough
-        # for the ratio to mean something (a page of O(N) blobs).
-        assert old_peak > 20 * 1024 * 1024, (
-            f"fixture too small to measure: old peak {old_peak / 1e6:.1f} MB"
+        # decode. The floor on the old peak is relative to the fixture's
+        # JSON bytes — the old path must at least materialize every row's
+        # decoded structures — so an allocator or Python-version shift
+        # moves the floor with the fixture instead of failing the suite.
+        blob_json_bytes = len(json.dumps(blob).encode())
+        assert old_peak > blob_json_bytes * self.ROWS, (
+            f"fixture too small to measure: old peak {old_peak / 1e6:.1f} MB, "
+            f"JSON bytes {blob_json_bytes * self.ROWS / 1e6:.1f} MB"
         )
         assert new_peak < old_peak / 4, (
             "SQL-side path did not skip the big-N decode: "

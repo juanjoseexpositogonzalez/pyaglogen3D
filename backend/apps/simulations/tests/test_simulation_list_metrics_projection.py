@@ -174,6 +174,54 @@ class TestSimulationListMetricsProjection:
         row = response.json()["results"][0]
         assert row["metrics"] is None
 
+    def test_list_metrics_keeps_explicit_json_null_readings(self) -> None:
+        """A JSON-null reading is a present key with a null value, not an
+        absent one. The engine's import path writes exactly this shape
+        (tasks.py: ``fractal_dimension: None`` alongside zeroed scalars),
+        and #398 shipped it with the null riding the payload. The SQL-side
+        extraction (#400) must keep that wire shape: key presence decides
+        membership, never the value's nullness."""
+        user = _make_user()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        project = _make_project(user)
+        _make_simulation(
+            project,
+            "completed",
+            {
+                "fractal_dimension": None,
+                "prefactor": 0.0,
+                "radius_of_gyration": 0.0,
+            },
+        )
+
+        response = client.get(_list_url(project.id))
+
+        assert response.status_code == 200
+        row = response.json()["results"][0]
+        assert row["metrics"] == {
+            "fractal_dimension": None,
+            "prefactor": 0.0,
+            "radius_of_gyration": 0.0,
+        }
+
+    def test_list_metrics_null_only_reading_stays_a_reading(self) -> None:
+        """A row whose only scalar is an explicit null is still a reading:
+        the dict {fractal_dimension: null} is truthy, so the page's metrics
+        guard does not treat it as unmeasured. Same rule the in-Python
+        projection of #398 already enforced."""
+        user = _make_user()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        project = _make_project(user)
+        _make_simulation(project, "completed", {"fractal_dimension": None})
+
+        response = client.get(_list_url(project.id))
+
+        assert response.status_code == 200
+        row = response.json()["results"][0]
+        assert row["metrics"] == {"fractal_dimension": None}
+
     def test_list_metrics_is_none_for_non_mapping_blob(self) -> None:
         """A non-mapping stored value (a JSON list written by an external
         tool — the exact case ``_as_mapping`` exists for) reads as null, not

@@ -373,28 +373,30 @@ class SimulationListSerializer(SimulationSerializer):
     def get_metrics(self, obj: Simulation) -> dict[str, Any] | None:
         """Project the row down to the scalar subset.
 
-        The list queryset annotates each scalar with a ``KeyTransform``
-        (#400), so the database does the extraction and the O(N) blob
-        never loads on the worker: this method reads the ``list_<name>``
-        annotations, where SQL NULL (a missing scalar, a non-mapping blob,
-        an absent one, or a JSON null) reads as ``None`` — the same
-        falsiness the list row already uses to skip the Df/Rg summary for
-        unmeasured runs.
+        The list queryset annotates each scalar twice (#400): its value
+        (``F("metrics__<name>")`` — the database does the extraction and
+        the O(N) blob never loads on the worker) and its key presence
+        (``Exists(metrics__has_key)``). Presence is what keeps the wire
+        shape of #398 exact: a JSON-null reading — key present, value
+        ``None``, which the engine's import path writes
+        (``tasks.py:1585``) — ships as ``{name: null}``, while an absent
+        key (missing scalar, non-mapping blob, no blob at all) is
+        omitted. A row that holds none of the scalars reads as ``None``
+        — the falsiness the list row already uses to skip the Df/Rg
+        summary for unmeasured runs.
 
         Rows that reach this serializer without the annotations — any
         construction site other than the list view — keep the in-Python
-        projection over the stored blob. Rows written outside the
-        serializer (the admin, the AI assistant's tools) may hold any
-        subset, and a blob holding none of the scalars reads as ``None``.
+        projection over the stored blob.
         """
-        if all(hasattr(obj, f"list_{name}") for name in self.LIST_METRIC_SCALARS):
+        if all(
+            hasattr(obj, f"list_{name}_present")
+            for name in self.LIST_METRIC_SCALARS
+        ):
             projected = {
-                name: value
-                for name, value in (
-                    (name, getattr(obj, f"list_{name}"))
-                    for name in self.LIST_METRIC_SCALARS
-                )
-                if value is not None
+                name: getattr(obj, f"list_{name}")
+                for name in self.LIST_METRIC_SCALARS
+                if getattr(obj, f"list_{name}_present")
             }
             # A row that holds none of the scalars is not a reading: ``None``
             # keeps the page's ``sim.metrics`` guard honest.

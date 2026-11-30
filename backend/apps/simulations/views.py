@@ -12,7 +12,7 @@ from typing import Any, Literal, cast
 import numpy as np
 from django.conf import settings
 from django.db import transaction
-from django.db.models.fields.json import KeyTransform
+from django.db.models import Exists, F, OuterRef
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -244,16 +244,20 @@ class SimulationViewSet(viewsets.ModelViewSet):
         pays its own query.
 
         The list also extracts its metrics scalars in the database (#400):
-        one ``KeyTransform`` annotation per member of
-        ``SimulationListSerializer.LIST_METRIC_SCALARS`` (``metrics ->> 'k'``
-        on PostgreSQL, ``JSON_EXTRACT`` on SQLite), and the ``metrics``
-        column itself is deferred. Before this, the worker SELECTed and
+        one public ``F("metrics__<name>")`` annotation per member of
+        ``SimulationListSerializer.LIST_METRIC_SCALARS`` (the jsonb ``->``
+        operator on PostgreSQL, ``JSON_EXTRACT`` on SQLite — Django compiles
+        the same public lookup on both), plus an ``Exists`` over
+        ``metrics__has_key`` per scalar so the serializer can tell a
+        JSON-null reading (key present, value null — what the engine's
+        import path writes) from an absent one. The ``metrics`` column
+        itself is deferred. Before this, the worker SELECTed and
         deserialized the whole O(N) blob per row only for the serializer to
         project it down to three scalars — the same hundreds-of-MB decode
-        per page the wire fix removed, just moved server-side. A
-        non-mapping blob, an absent key, or a JSON null all extract as SQL
-        NULL, so the defensive reads the projection tests pin survive the
-        SQL path unchanged.
+        per page the wire fix removed, just moved server-side. On
+        PostgreSQL, ``has_key`` on a non-mapping blob is false (``?`` does
+        not match arrays or scalars), so the defensive reads the projection
+        tests pin survive the SQL path unchanged.
         """
         queryset = super().get_queryset()
         project_id = self.kwargs.get("project_pk")
@@ -262,9 +266,17 @@ class SimulationViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             queryset = queryset.defer("geometry").defer("metrics").annotate(
                 **{
-                    f"list_{name}": KeyTransform(name, "metrics")
+                    f"list_{name}": F(f"metrics__{name}")
                     for name in SimulationListSerializer.LIST_METRIC_SCALARS
-                }
+                },
+                **{
+                    f"list_{name}_present": Exists(
+                        Simulation.objects.filter(
+                            pk=OuterRef("pk"), **{"metrics__has_key": name}
+                        )
+                    )
+                    for name in SimulationListSerializer.LIST_METRIC_SCALARS
+                },
             )
         # Only exclude batch simulations from list view, not detail/other actions
         if self.action == "list":

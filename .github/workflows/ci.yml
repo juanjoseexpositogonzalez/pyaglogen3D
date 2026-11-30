@@ -146,6 +146,13 @@ jobs:
           cd backend
           python -m pytest -q -m pg_lock_witness \
             apps/simulations/tests/test_box_counting_dispatch_locks.py
+          # The list metrics tests too: production runs PostgreSQL and the
+          # SQL-side extraction (#400) compiles differently per backend
+          # (jsonb -> vs JSON_EXTRACT), so the SQLite suite cannot catch a
+          # PostgreSQL-only regression in this path (JD-A-007/JD-B-002).
+          python -m pytest -q \
+            apps/simulations/tests/test_simulation_list_sql_metrics.py \
+            apps/simulations/tests/test_simulation_list_metrics_projection.py
 
   frontend:
     name: Frontend
