@@ -234,6 +234,10 @@ describe('AI Assistant', () => {
       screen.getByRole('button', { name: /back to dashboard/i }),
     ).toBeTruthy()
     expect(mockAiApi.listProviders).not.toHaveBeenCalled()
+    // #405 (JD-A-003 of ledger 7be8dcc6): the recent-simulations query is
+    // gated by the same access check — without this witness a regression
+    // passing enabled: true would fetch (and fail) on every refused visit.
+    expect(mockAiApi.getRecentSimulations).not.toHaveBeenCalled()
   })
 
   it('asks for a provider through the empty state when none is configured', async () => {

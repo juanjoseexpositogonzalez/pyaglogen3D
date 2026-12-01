@@ -20,6 +20,14 @@ export function useRecentSimulations(enabled: boolean) {
     queryKey: ['ai-recent-simulations'],
     queryFn: () => aiApi.getRecentSimulations(),
     enabled,
+    // #405 (JD-A-001/JD-B-001 of ledger 7be8dcc6): the global staleTime is
+    // 60s and no mutation in the app invalidates this key, so without this
+    // override a remount within 60s would serve the cached list with no
+    // fetch — a simulation started elsewhere would not appear until the
+    // manual refresh. The one-shot loader this hook replaced always
+    // fetched fresh on navigation; a 10-row list is cheap enough to keep
+    // that promise.
+    staleTime: 0,
     // The list owns its refresh cadence while work is pending (#405): the
     // query client disables refetchOnWindowFocus, so a run that finishes
     // while the user is in another tab must still flip its row within one
