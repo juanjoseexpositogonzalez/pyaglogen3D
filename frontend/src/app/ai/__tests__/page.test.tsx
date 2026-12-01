@@ -10,8 +10,9 @@
  * Plain matchers only: this repository's vitest setup does not load
  * @testing-library/jest-dom.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import React from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockPush, mockUseAuth, mockProjectsList, mockAiApi } = vi.hoisted(() => ({
@@ -59,6 +60,21 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import AIAssistantPage from '../page'
+
+/*
+  #405: the page's recent-simulations list is a react-query query now, so
+  every render needs a client. A local `render` wraps the RTL one with a
+  fresh QueryClient per call — isolated caches per test, no retries —
+  keeping all thirteen call sites below unchanged.
+*/
+function render(ui: React.ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return rtlRender(
+    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+  )
+}
 
 // jsdom has no layout, so the transcript's auto-scroll would throw.
 window.HTMLElement.prototype.scrollIntoView = vi.fn()
@@ -218,6 +234,10 @@ describe('AI Assistant', () => {
       screen.getByRole('button', { name: /back to dashboard/i }),
     ).toBeTruthy()
     expect(mockAiApi.listProviders).not.toHaveBeenCalled()
+    // #405 (JD-A-003 of ledger 7be8dcc6): the recent-simulations query is
+    // gated by the same access check — without this witness a regression
+    // passing enabled: true would fetch (and fail) on every refused visit.
+    expect(mockAiApi.getRecentSimulations).not.toHaveBeenCalled()
   })
 
   it('asks for a provider through the empty state when none is configured', async () => {
