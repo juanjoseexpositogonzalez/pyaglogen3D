@@ -457,9 +457,16 @@ export default function BatchSimulationsPage({
                         polls (the captured context). On the sync path — or
                         after the poll ends — there is no live claim to
                         cancel, so no control renders (#379, JD-A-001).
+                        And it renders only next to the study that actually
+                        owns the run (release JD-A-002, ledger b12eaaf8):
+                        passing it under any other selection would paint
+                        a Cancel control inside a study with no claim,
+                        attributed to the wrong study.
                       */
                       onCancelBoxCounting={
-                        asyncBcRun ? handleCancelBoxCounting : undefined
+                        asyncBcRun && asyncBcRun.studyId === selectedStudyId
+                          ? handleCancelBoxCounting
+                          : undefined
                       }
                       isCancellingBoxCounting={isCancellingBoxCounting}
                     />
