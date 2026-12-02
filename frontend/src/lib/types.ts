@@ -219,6 +219,21 @@ export interface Simulation {
   error_message?: string
 }
 
+/**
+ * The metrics a LIST row carries (#397): the backend projects the stored
+ * blob down to the scalars the documented list schema publishes, so the
+ * O(N) members (`rg_evolution`, `coordination.per_particle`, `merge_trace`)
+ * exist only on the DETAIL payload. This type is what `simulationsApi.list`
+ * returns; a consumer that needs the full metrics must go through
+ * `simulationsApi.get`.
+ */
+export interface SimulationListItem extends Omit<Simulation, 'metrics'> {
+  metrics: Pick<
+    SimulationMetrics,
+    'fractal_dimension' | 'prefactor' | 'radius_of_gyration'
+  > | null
+}
+
 // Optical properties from T-Matrix or DDA calculation
 export interface OpticalResults {
   method: string  // 'tmatrix' or 'dda'
@@ -563,12 +578,24 @@ export interface ParametricStudyResults {
 
 /** Canonical async job status payload (R3, design D5). */
 export interface BoxCountingJobStatus {
-  status: 'processing' | 'done' | 'failed'
+  /**
+   * `cancelled` is a CLIENT-side terminal state (#379): it never rides the
+   * wire. The poller synthesizes it when the retired id answers 404 — the
+   * backend's ownership gate fails closed after the cancel's cleanup, and
+   * a 404 after a cancel is the confirmation, not an error to retry.
+   */
+  status: 'processing' | 'done' | 'failed' | 'cancelled'
   progress: number
   current: number
   total: number
   /** Present only on status === 'failed'. */
   error?: string
+}
+
+/** Response of POST .../run-box-counting/cancel/ (#379): the retired id. */
+export interface BoxCountingCancelResponse {
+  status: 'cancelled'
+  task_id: string
 }
 
 /** Sync response of POST .../run-box-counting/ (R3.1, ≤30 work set). */

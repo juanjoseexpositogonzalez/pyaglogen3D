@@ -1303,15 +1303,43 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
               </div>
 
               <div className="space-y-2">
+                {/*
+                  #344, option A: with the distribution in `fixed`, this slider
+                  and the box below are one number in two controls. The label
+                  and the thumb read the shared number — the distribution's
+                  fixed value, with the stored scalar as the display fallback
+                  only while the box is empty (`null`, #243; the submit is
+                  refused in that state, so no request can carry a number the
+                  screen is not showing). In the open modes (`normal`/
+                  `uniform`) the slider keeps its legacy role: the scalar
+                  alias the worker ignores while the distribution expands.
+                */}
                 <Label>
-                  Target Prefactor (kf): {params.target_kf.toFixed(2)}
+                  Target Prefactor (kf):{' '}
+                  {(targetKfDistribution.mode === 'fixed'
+                    ? targetKfDistribution.value ?? params.target_kf
+                    : params.target_kf
+                  ).toFixed(2)}
                 </Label>
                 <Slider
                   min={0.5}
                   max={2.5}
                   step={0.1}
-                  value={[params.target_kf]}
-                  onValueChange={([v]) => updateParam('target_kf', v)}
+                  value={[
+                    targetKfDistribution.mode === 'fixed'
+                      ? targetKfDistribution.value ?? params.target_kf
+                      : params.target_kf,
+                  ]}
+                  onValueChange={([v]) => {
+                    // Both aliases move together: the scalar the payload's
+                    // other algorithms read, and the distribution's fixed
+                    // value that the request and the dimers gate actually
+                    // carry for tunable_cc (#342 S7, #344).
+                    updateParam('target_kf', v)
+                    if (targetKfDistribution.mode === 'fixed') {
+                      setTargetKfDistribution({ mode: 'fixed', value: v })
+                    }
+                  }}
                 />
                 <p className="text-xs text-muted-foreground">
                   Structural prefactor from N = kf × (Rg/rp)^Df
@@ -1391,10 +1419,34 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 value={dpoDistribution}
                 onChange={setDpoDistribution}
               />
+              {/*
+                #344: the sync is bidirectional — the slider writes the scalar
+                (see its `onValueChange`), and the box writes it back. Without
+                this, typing 1.75 in the box and then opening the distribution
+                (`normal`/`uniform`) left the label and the scalar alias at
+                the stale 1.30 while the box held 1.75 — one number in two
+                controls only while the mode never changed. The scalar follows
+                the box only in `fixed` mode with a non-empty box: an open
+                distribution has no single number to mirror, and an empty one
+                is a refused state whose last number is exactly what the
+                slider's display fallback wants to keep.
+
+                Residual, documented (#344 JD round 1, JD-A-004/JD-B-001): the
+                slider is bounded [0.5, 2.5] and the box is not, so a typed
+                out-of-range kf pins the thumb at an end while the label, the
+                request and the gate carry the real number — and the first
+                drag then replaces it with the clamped value. Fixing it means
+                a product decision on ranges, not a form patch.
+              */}
               <DistributionSelector
                 label="target_kf"
                 value={targetKfDistribution}
-                onChange={setTargetKfDistribution}
+                onChange={(next) => {
+                  setTargetKfDistribution(next)
+                  if (next.mode === 'fixed' && next.value !== null) {
+                    updateParam('target_kf', next.value)
+                  }
+                }}
               />
             </>
           )}

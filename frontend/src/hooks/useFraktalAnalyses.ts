@@ -9,6 +9,19 @@ export function useFraktalAnalyses(projectId: string) {
     queryKey: ['fraktal', projectId],
     queryFn: () => fraktalApi.list(projectId),
     enabled: !!projectId,
+    // The list owns its refresh cadence while work is pending (#399): the
+    // query client disables refetchOnWindowFocus, so an analysis that
+    // finishes while the user is elsewhere must still flip its row within
+    // one cadence tick of the tab becoming visible again. Same 2s interval
+    // and same no-background decision as useSimulations (#398): a hidden
+    // tab polls nothing, and the paused interval resumes on return.
+    refetchInterval: (query) => {
+      const rows = query.state.data?.results
+      if (rows?.some((a) => a.status === 'queued' || a.status === 'running')) {
+        return 2000
+      }
+      return false
+    },
   })
 }
 

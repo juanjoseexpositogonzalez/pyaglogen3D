@@ -14,12 +14,23 @@ import { buildModelOptions, isModelStale } from '@/lib/model-picker-utils'
 import { formatDistanceToNow } from '@/lib/utils'
 import { Loader2, RefreshCw } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
+
 export interface ModelPickerSectionProps {
   availableModels: ModelInfo[]
   currentModelName: string
   modelsRefreshedAt: string | null
   onModelChange: (modelId: string) => void
   onRefreshModels: () => Promise<void>
+  /** Accessible name for the model combobox, supplied by the host screen.
+   *
+   * Naming is the host's decision (JD2-B-001): this component renders once
+   * per provider, so a constant label here would give every picker on the
+   * page the same accessible name. The host passes a per-provider name; when
+   * it does not, the control stays unnamed — silence over duplication.
+   */
+  selectAriaLabel?: string
 }
 
 export function ModelPickerSection({
@@ -28,6 +39,7 @@ export function ModelPickerSection({
   modelsRefreshedAt,
   onModelChange,
   onRefreshModels,
+  selectAriaLabel,
 }: ModelPickerSectionProps) {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const options = buildModelOptions(availableModels, currentModelName)
@@ -46,7 +58,7 @@ export function ModelPickerSection({
   if (options.length === 0) {
     return (
       <div className="mt-2">
-        <p className="text-sm text-yellow-400">
+        <p className="text-sm text-warning">
           Test connection to load available models
         </p>
       </div>
@@ -55,45 +67,50 @@ export function ModelPickerSection({
 
   return (
     <div className="mt-2 space-y-2">
-      {/* Model select dropdown */}
+      {/* Model select dropdown. The kit Select's wrapper carries no
+          width of its own, so a flex row must size it: flex-1 fills the
+          row the way the old select's w-full did, and the control keeps
+          the kit's default h-10 — the chevron's offset is tuned for it. */}
       <div className="flex items-center gap-2">
-        <select
-          value={currentModelName}
-          onChange={(e) => onModelChange(e.target.value)}
-          className="flex h-9 w-full appearance-none rounded-md border border-gray-600 bg-gray-700 px-3 py-1 text-sm text-white"
-        >
-          {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.isRecommended ? `⭐ ${opt.label}` : opt.label}
-              {opt.isStale ? ' (stale)' : ''}
-            </option>
-          ))}
-        </select>
-        <button
+        <div className="flex-1 min-w-0">
+          <Select
+            value={currentModelName}
+            onChange={(e) => onModelChange(e.target.value)}
+            aria-label={selectAriaLabel}
+            options={options.map((opt) => ({
+              value: opt.value,
+              label: `${opt.isRecommended ? `⭐ ${opt.label}` : opt.label}${
+                opt.isStale ? ' (stale)' : ''
+              }`,
+            }))}
+          />
+        </div>
+        <Button
           type="button"
+          variant="outline"
+          size="icon"
           onClick={handleRefresh}
           disabled={isRefreshing}
           aria-label="Refresh models"
-          className="inline-flex items-center justify-center rounded-md border border-gray-600 p-2 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50"
         >
           {isRefreshing ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <RefreshCw className="h-4 w-4" />
           )}
-        </button>
+        </Button>
       </div>
 
       {/* Stale model warning */}
       {stale && (
-        <p className="text-xs text-yellow-400">
+        <p className="text-xs text-warning">
           Not in latest catalog — consider refreshing
         </p>
       )}
 
       {/* Refresh timestamp */}
       {modelsRefreshedAt && (
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-ink-faint">
           Refreshed {formatDistanceToNow(modelsRefreshedAt)}
         </p>
       )}

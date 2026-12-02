@@ -46,6 +46,7 @@ import {
   type Notification,
   type RecentSimulation,
 } from '@/lib/ai-api'
+import { useRecentSimulations } from '@/hooks/useRecentSimulations'
 import { projectsApi } from '@/lib/api'
 import { useAuth } from '@/contexts/AuthContext'
 import { getScaleFactorNm } from '@/lib/units'
@@ -135,8 +136,23 @@ export default function AIAssistantPage() {
   const [showNotifications, setShowNotifications] = useState(false)
 
   // Recent simulations state
-  const [recentSimulations, setRecentSimulations] = useState<RecentSimulation[]>([])
-  const [isRefreshingSims, setIsRefreshingSims] = useState(false)
+  /*
+    #405: the recent-simulations list is a query with its own 2s cadence
+    while any row is queued or running (the same contract as
+    useSimulations/useFraktalAnalyses). It replaced a useState that loaded
+    once and never refreshed: after #398 disabled the global focus
+    refetch, a run finishing while this page was open kept a stale status
+    until the manual button was clicked. `enabled` follows the access check
+    because the endpoint requires an authenticated AI-enabled user.
+  */
+  const {
+    data: recentSimulationsData,
+    refetch: refetchRecentSimulations,
+    isPending: isRecentSimulationsPending,
+    isFetching: isRefreshingSims,
+  } = useRecentSimulations(hasAccess === true)
+  const recentSimulations: RecentSimulation[] =
+    recentSimulationsData?.simulations ?? []
 
   // Auth redirect
   useEffect(() => {
@@ -187,12 +203,13 @@ export default function AIAssistantPage() {
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
-      // Load conversations and notifications
+      // Load conversations and notifications. The recent-simulations
+      // query (#405) fetches itself once the access check enables it —
+      // its cadence, not this one-shot load, is what keeps it fresh.
       await Promise.all([
         loadActiveConversation(),
         loadConversations(),
         loadNotifications(),
-        loadRecentSimulations(),
       ])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data')
@@ -245,17 +262,11 @@ export default function AIAssistantPage() {
     }
   }
 
-  async function loadRecentSimulations() {
-    try {
-      setIsRefreshingSims(true)
-      const res = await aiApi.getRecentSimulations()
-      setRecentSimulations(res.simulations || [])
-    } catch (err) {
-      console.error('Failed to load recent simulations:', err)
-    } finally {
-      setIsRefreshingSims(false)
-    }
-  }
+  /*
+    loadRecentSimulations is gone (#405): the query owns fetching, its
+    cadence owns the refresh while rows are pending, and the manual button
+    calls the hook's refetch below.
+  */
 
   async function handleSendMessage() {
     const content = inputValue.trim()
@@ -823,6 +834,15 @@ export default function AIAssistantPage() {
 
       {/* Right Sidebar - Recent Simulations */}
       <aside className="hidden w-80 shrink-0 lg:block">
+        {/*
+          #405 (JD-A-004/JD-B-003 of ledger 7be8dcc6, deliberate): the spin
+          reads isFetching — true on every cadence tick too — and that is
+          the point: while a run is pending the icon shows the list keeping
+          itself fresh. The button stays ENABLED even mid-fetch: a manual
+          refetch is idempotent, and disabling it every 2s would make it
+          intermittently unclickable for exactly the user who wants to
+          click it.
+        */}
         <Panel
           title={
             <span className="flex items-center gap-2">
@@ -834,8 +854,7 @@ export default function AIAssistantPage() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={loadRecentSimulations}
-              disabled={isRefreshingSims}
+              onClick={() => void refetchRecentSimulations()}
               className="h-6 w-6 p-0"
               aria-label="Refresh recent simulations"
             >
@@ -843,7 +862,17 @@ export default function AIAssistantPage() {
             </Button>
           }
         >
-          {recentSimulations.length === 0 ? (
+          {/*
+            In-flight is not empty (JD-A-002/JD-B-002 of ledger 7be8dcc6):
+            the query's pending state renders a quiet loading line, never
+            the "No recent simulations" claim — that assertion belongs to
+            settled data only. The page-level LoadingScreen no longer covers
+            this fetch (the query owns it), so the rail says what it is
+            waiting for instead of a fact it does not know.
+          */}
+          {isRecentSimulationsPending ? (
+            <p className="m-0 text-[13px] text-ink-muted">Reading recent simulations…</p>
+          ) : recentSimulations.length === 0 ? (
             <EmptyState
               headingLevel={3}
               title="No recent simulations"

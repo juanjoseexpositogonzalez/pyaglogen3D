@@ -1308,6 +1308,32 @@ def _bury_box_counting_claim(
     )
 
 
+def _finish_box_counting_claim(study_id: str, task_id: str) -> None:
+    """Write the success tombstone for this worker's own claim (#379).
+
+    The success write is fenced on live states (JD-A-001/JD-B-002 of
+    ledger 3d5d3698): cancel and supersede retire a claim by writing a
+    terminal tombstone (`cancelled`) while LEAVING this task id on the row,
+    so matching pk + task id alone would let a run that completes after a
+    retirement resurrect the tombstone as `finished` — the API would have
+    answered 200 cancelled and then report `done`. A claim in any live
+    state (`pending`/`dispatched`/`running`) is the only one this worker
+    legitimately owns; everything else belongs to a retirement path, and
+    its tombstone wins. Extracted as a helper so the fence is the seam a
+    witness pins, not an inline queryset only the task can reach.
+    """
+    from .models import ParametricStudy
+
+    ParametricStudy.objects.filter(
+        pk=study_id,
+        box_counting_task_id=task_id,
+        box_counting_task_state__in=("pending", "dispatched", "running"),
+    ).update(
+        box_counting_task_state="finished",
+        box_counting_task_reserved_at=None,
+    )
+
+
 class _BoxCountingClaimBurialTask(Task):  # type: ignore[misc]
     """Task base for `run_box_counting_async` only (L65): the worker
     buries its own durable claim when Celery reports the task failed, so
@@ -1456,13 +1482,11 @@ def run_box_counting_async(
         # handler must never mask the original exception.
         raise
     else:
-        ParametricStudy.objects.filter(
-            pk=study_id,
-            box_counting_task_id=task_id,
-        ).update(
-            box_counting_task_state="finished",
-            box_counting_task_reserved_at=None,
-        )
+        # The fenced success write lives in its own helper (see
+        # `_finish_box_counting_claim`) so the fence is the seam a witness
+        # pins — a retirement (cancel/supersede) tombstone is never
+        # resurrected as `finished` by a run completing after it.
+        _finish_box_counting_claim(study_id, task_id)
         return result
     finally:
         try:

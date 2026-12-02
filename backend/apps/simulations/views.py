@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 import numpy as np
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Exists, F, OuterRef
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -28,6 +29,7 @@ from .serializers import (
     BatchProjectionExportRequestSerializer,
     ParametricStudySerializer,
     SimulationDetailSerializer,
+    SimulationListSerializer,
     SimulationSerializer,
 )
 from .services.mat_parser import MatParseError, parse_mat_geometry
@@ -213,7 +215,17 @@ class SimulationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsProjectOwnerOrShared]
 
     def get_serializer_class(self):
-        """Return appropriate serializer based on action."""
+        """Return appropriate serializer based on action.
+
+        The list ships scalar metrics only (#397): the full ``metrics`` blob
+        carries O(N) members (``rg_evolution``, ``coordination.per_particle``,
+        ``merge_trace``) whose JSON for a page of 20 big-N runs reached
+        hundreds of MB and froze the tab on the frontend's synchronous parse.
+        Everything else — including ``retrieve``, where the scaling plot and
+        the tables read the O(N) members — keeps the full-blob serializers.
+        """
+        if self.action == "list":
+            return SimulationListSerializer
         if self.action == "retrieve":
             return SimulationDetailSerializer
         return SimulationSerializer
@@ -223,11 +235,54 @@ class SimulationViewSet(viewsets.ModelViewSet):
 
         Excludes batch simulations from the list view only.
         Detail views can still access batch simulations.
+
+        The list also defers the ``geometry`` BinaryField (N×4 float64 —
+        megabytes per big-N row): the list serializer never reads it, and
+        loading 20 of them per page cost the worker the same memory the
+        wire fix removed (#397). Deferred fields lazy-load on first access,
+        so any code path that does touch ``geometry`` still works — it just
+        pays its own query.
+
+        The list also extracts its metrics scalars in the database (#400):
+        one public ``F("metrics__<name>")`` annotation per member of
+        ``SimulationListSerializer.LIST_METRIC_SCALARS`` (the jsonb ``->``
+        operator on PostgreSQL, ``JSON_EXTRACT`` on SQLite — Django compiles
+        the same public lookup on both), plus an ``Exists`` over
+        ``metrics__has_key`` per scalar so the serializer can tell a
+        JSON-null reading (key present, value null — what the engine's
+        import path writes) from an absent one. The ``metrics`` column
+        itself is deferred. Before this, the worker SELECTed and
+        deserialized the whole O(N) blob per row only for the serializer to
+        project it down to three scalars — the same hundreds-of-MB decode
+        per page the wire fix removed, just moved server-side. The
+        ``has_key`` semantics differ subtly per backend: on PostgreSQL
+        ``?`` matches object keys, array elements, and string substrings,
+        so a contrived non-mapping blob (e.g. a JSON array holding the
+        literal scalar name) reads as present there, while SQLite's
+        ``json_type`` guard matches objects only. No engine, admin, or
+        AI-tool path writes such a blob — the projection tests pin the
+        shapes real writers produce — and a mapping gate would need a
+        vendor-specific ``typeof`` check this path does not justify.
         """
         queryset = super().get_queryset()
         project_id = self.kwargs.get("project_pk")
         if project_id:
             queryset = queryset.filter(project_id=project_id)
+        if self.action == "list":
+            queryset = queryset.defer("geometry").defer("metrics").annotate(
+                **{
+                    f"list_{name}": F(f"metrics__{name}")
+                    for name in SimulationListSerializer.LIST_METRIC_SCALARS
+                },
+                **{
+                    f"list_{name}_present": Exists(
+                        Simulation.objects.filter(
+                            pk=OuterRef("pk"), **{"metrics__has_key": name}
+                        )
+                    )
+                    for name in SimulationListSerializer.LIST_METRIC_SCALARS
+                },
+            )
         # Only exclude batch simulations from list view, not detail/other actions
         if self.action == "list":
             queryset = queryset.filter(is_batch=False)
@@ -3032,6 +3087,134 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                 "total": int(meta.get("total", 0)),
                 "error": f"Task ended in state {state}",
             }
+        )
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-box-counting/cancel"
+    )
+    def cancel_box_counting(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Cancel an in-flight async box-counting run for this study (#379).
+
+        The durable row is the sole authority — no result-backend read
+        participates in the cancel decision (same constraint as
+        admission, R1). Semantics:
+
+        - A live claim (``pending``/``dispatched``/``running``) is retired
+          with the same matching-only tombstone the supersede/recovery
+          paths use: the UPDATE matches task id + live state + the lease we
+          read under the lock, so a concurrent worker claim (which always
+          refreshes the lease) wins and the cancel reports the claim still
+          in flight instead of clobbering it.
+        - The retired task id is revoked AFTER the commit that owns the
+          tombstone, best-effort: admission already released the study,
+          the worker's claim gate ignores a delivery whose claim was
+          retired, and `terminate=True` only for a claim already running
+          (a queued delivery is discarded, not signalled).
+        - No live claim (``finished``/``cancelled``/``failed`` tombstones,
+          or an empty row) is a 409 state, not an error — same shape the
+          run endpoint's in-flight answer uses.
+        - Ownership keeps the viewset's existing generic semantics via
+          `get_object()`; cancel adds no new ownership surface.
+
+        Residual, documented (JD-A-004 of ledger 3d5d3698): the cancel's
+        in-flight predicate is deliberately narrower than admission's —
+        admission also bridges legacy ``bc-inflight-<study_id>`` marker
+        claims (pre-T15 deploy window, rows with no usable lease), and
+        those are NOT cancellable here: their marker is usually undatable,
+        so a cancel cannot know what to retire. A study in that window
+        answers 409 in-flight to a run and 409 nothing-in-flight to a
+        cancel; the lease (or an operator) resolves it.
+        """
+        study = self.get_object()
+
+        with transaction.atomic():
+            locked_study = ParametricStudy.objects.select_for_update().get(
+                pk=study.pk
+            )
+            durable_task_id = locked_study.box_counting_task_id
+            durable_state = locked_study.box_counting_task_state
+            reserved_at = locked_study.box_counting_task_reserved_at
+
+            if not durable_task_id or durable_state not in (
+                "pending",
+                "dispatched",
+                "running",
+            ):
+                return Response(
+                    {
+                        "detail": "No box-counting run is in flight for this study"
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            # Matching-only retirement — the same helper the
+            # supersede/recovery paths use, so a concurrent winner (a
+            # worker claim refreshing the lease) makes this a no-op and
+            # the cancel reports the claim still in flight.
+            if not _release_bc_db_dispatch(
+                str(locked_study.id),
+                durable_task_id,
+                reserved_at,
+                expected_state=durable_state,
+            ):
+                return _bc_in_flight_response(durable_task_id)
+
+            def _revoke_retired_delivery(
+                tid: str = durable_task_id,
+                terminate: bool = durable_state == "running",
+            ) -> None:
+                # Revoke first (best-effort): a running claim gets the
+                # terminate signal, a queued one is discarded at the
+                # worker's claim gate. Then clear the retired id's
+                # result-backend records — the same release the supersede
+                # path defers (JD-A-002/JD-B-001 of ledger 3d5d3698):
+                # `_reserve_bc_dispatch` stamped a PROGRESS stub for this
+                # id, and a stub that survives the cancel would keep the
+                # status poller answering `processing` (or `failed`/REVOKED
+                # if the revoke landed) for a run the user cancelled. With
+                # the records gone, the status read maps the bare PENDING
+                # to the terminal `failed` union the poller already stops
+                # on. Both steps are best-effort for the same reason as the
+                # supersede release: admission already released the study,
+                # and no decision depends on them.
+                try:
+                    result = AsyncResult(tid)
+                    result.revoke(terminate=terminate)
+                except Exception:  # noqa: BLE001 — revoke is best-effort
+                    logger.warning(
+                        "box-counting cancel revoke failed for task %s",
+                        tid,
+                        exc_info=True,
+                    )
+                try:
+                    _clear_bc_dispatch_reservation(_bc_result_backend(), tid)
+                except Exception:  # noqa: BLE001 — cleanup is best-effort
+                    logger.debug(
+                        "box-counting cancel reservation cleanup skipped",
+                        exc_info=True,
+                    )
+
+            # Registered inside the atomic block and executed after the
+            # commit that owns the tombstone — the same deferral shape the
+            # supersede path uses for its backend cleanup. Revoke is
+            # best-effort: admission already released the study, and the
+            # worker's claim gate ignores a delivery whose claim was
+            # retired, so the revoke can never block anything.
+            transaction.on_commit(_revoke_retired_delivery)
+
+        logger.info(
+            "Box-counting run %s cancelled by user for study %s",
+            durable_task_id,
+            study.id,
+        )
+        return Response(
+            {"status": "cancelled", "task_id": durable_task_id},
+            status=status.HTTP_200_OK,
         )
 
     @action(detail=True, methods=["post"], url_path="export-projections")

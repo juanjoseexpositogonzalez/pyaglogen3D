@@ -771,13 +771,33 @@ class RecentSimulationsView(APIView):
         """Get recent simulations for the user.
 
         Returns the last 10 simulations across all user's projects.
+
+        #412 (release JD-A-001, ledger b12eaaf8): #405 put a 2s poller on
+        this endpoint, and this view was still iterating full ``metrics``
+        blobs in Python — the exact server-side O(N) decode the release
+        removed from the simulations list, resurfacing here on every
+        cadence tick. The two scalars the AI page renders are extracted
+        database-side (the same KeyTransform pattern the simulations
+        list's SQL-side projection uses), the blob is deferred and never
+        materializes, and the wire shape is unchanged.
         """
+        from django.db.models import F
+
         from apps.simulations.models import Simulation
 
-        # Get user's simulations through their projects
-        simulations = Simulation.objects.filter(
-            project__owner=request.user
-        ).select_related("project").order_by("-created_at")[:10]
+        # Get user's simulations through their projects. `metrics` is
+        # deferred: the two scalars come from the annotations below, and
+        # the blob would otherwise be decoded per row on every 2s tick.
+        simulations = (
+            Simulation.objects.filter(project__owner=request.user)
+            .select_related("project")
+            .defer("metrics")
+            .annotate(
+                fd=F("metrics__fractal_dimension"),
+                rg=F("metrics__radius_of_gyration"),
+            )
+            .order_by("-created_at")[:10]
+        )
 
         data = [
             {
@@ -790,10 +810,17 @@ class RecentSimulationsView(APIView):
                 "project_name": sim.project.name,
                 "created_at": sim.created_at.isoformat(),
                 "completed_at": sim.completed_at.isoformat() if sim.completed_at else None,
+                # The annotated scalars: present when the blob held the key
+                # (a completed run), None when it did not (KeyTransform of
+                # a missing key / a non-mapping blob reads as NULL — the
+                # same null-safety the previous `if sim.metrics` guard
+                # provided, without loading the blob).
                 "metrics": {
-                    "fractal_dimension": sim.metrics.get("fractal_dimension") if sim.metrics else None,
-                    "radius_of_gyration": sim.metrics.get("radius_of_gyration") if sim.metrics else None,
-                } if sim.metrics else None,
+                    "fractal_dimension": sim.fd,
+                    "radius_of_gyration": sim.rg,
+                }
+                if sim.fd is not None or sim.rg is not None
+                else None,
             }
             for sim in simulations
         ]
