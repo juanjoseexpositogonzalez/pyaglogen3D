@@ -56,7 +56,7 @@ describe('UnitConventionBanner speaks in kit tokens (#189)', () => {
           // (ink, ink-muted, ink-faint, surface, surface-soft, surface-strong,
           // line, line-strong, brand, panel, success, warning, danger, bg, text,
           // border… and the literal color scale the theme itself defines).
-          /(^|[-:])(blue|sky|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber|yellow|lime|green|emerald|teal|cyan)-/.test(
+          /(^|[-:])(blue|sky|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber|yellow|lime|green|emerald|teal|cyan|slate|gray|grey|zinc|neutral|stone)-/.test(
             cls,
           ),
       )
