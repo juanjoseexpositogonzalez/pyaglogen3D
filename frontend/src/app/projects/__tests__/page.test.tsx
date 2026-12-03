@@ -18,6 +18,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockUseProjects = vi.fn()
 const mockMutate = vi.fn()
+// #178 (JD-A-007): the delete mutation's pending state, controllable per test.
+let mockDeleteIsPending = false
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -25,13 +27,16 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement('a', { href }, children),
+  // #178: props forwarded whole — the stretched-link overlay carries the
+  // card's accessible name in aria-label, and a mock that drops it leaves
+  // the link nameless in tests.
+  default: ({ children, ...props }: { children: React.ReactNode } & Record<string, unknown>) =>
+    React.createElement('a', props, children),
 }))
 
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => mockUseProjects(),
-  useDeleteProject: () => ({ mutate: mockMutate, isPending: false }),
+  useDeleteProject: () => ({ mutate: mockMutate, isPending: mockDeleteIsPending }),
 }))
 
 // No `@/contexts/AuthContext` stub: the page reads the session nowhere, and the
@@ -51,6 +56,7 @@ const project = (id: string, name: string, sims: number, analyses: number, descr
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockDeleteIsPending = false
   mockUseProjects.mockReturnValue({ data: { results: [] }, isLoading: false, error: null })
 })
 
@@ -218,6 +224,7 @@ describe('deleting a project', () => {
       isLoading: false,
       error: null,
     })
+    // #178: the native confirm() is gone; the confirmation is inline now.
     vi.stubGlobal('confirm', confirmSpy)
   })
 
@@ -233,17 +240,192 @@ describe('deleting a project', () => {
     render(<ProjectsPage />)
 
     fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    // The inline confirmation — no native confirm() (#178).
+    expect(confirmSpy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /confirm delete soot aggregates/i }))
 
-    expect(confirmSpy).toHaveBeenCalled()
     expect(mockMutate).toHaveBeenCalledWith('a')
   })
 
   it('does not delete when the confirmation is declined', () => {
-    confirmSpy.mockReturnValueOnce(false)
     render(<ProjectsPage />)
 
     fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    fireEvent.click(screen.getByRole('button', { name: /cancel delete soot aggregates/i }))
 
     expect(mockMutate).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #178 — a destructive control is never invisible-but-operable, the card is
+// valid HTML, and the confirmation says what it deletes.
+// ---------------------------------------------------------------------------
+
+describe('the delete control is honest (#178)', () => {
+  beforeEach(() => {
+    mockUseProjects.mockReturnValue({
+      data: { results: [project('a', 'Soot aggregates', 6, 2)] },
+      isLoading: false,
+      error: null,
+    })
+  })
+
+  it('the delete button is visible without hover: no hiding class of any kind', () => {
+    render(<ProjectsPage />)
+
+    const btn = screen.getByRole('button', { name: /delete soot aggregates/i })
+    const classes = Array.from(btn.classList)
+    // Hardened (round-1 rows JD-A-003/JD-B-003, ledger 7d6b8bd1): the
+    // first witness only rejected opacity-0 — a refactor to invisible,
+    // sr-only or hidden would pass it while reintroducing the
+    // invisible-but-operable defect. Every class that hides a control
+    // while leaving it focusable fails here.
+    const hidingClasses = ['opacity-0', 'invisible', 'sr-only', 'hidden']
+    for (const hiding of hidingClasses) {
+      expect(classes).not.toContain(hiding)
+    }
+    // And nothing in the card hides it until hover either.
+    const card = btn.closest('article')
+    expect(card).toBeTruthy()
+    const hiding = Array.from(card?.querySelectorAll<HTMLElement>('*') ?? [])
+      .flatMap((el) => Array.from(el.classList))
+      .filter((cls) =>
+        hidingClasses.some((h) => cls.includes(h)),
+      )
+    expect(hiding).toEqual([])
+  })
+
+  it('focus moves into the confirmation and back to the trigger on No', () => {
+    // Round-1 rows JD-A-002/JD-B-002 (ledger 7d6b8bd1): the issue's
+    // acceptance names a keyboard test — opening the confirmation must not
+    // drop focus to the document body, and declining must give it back.
+    render(<ProjectsPage />)
+
+    const trigger = screen.getByRole('button', { name: /delete soot aggregates/i })
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.click(trigger)
+    // Focus moved INTO the confirmation — on the Yes button.
+    const yes = screen.getByRole('button', { name: /confirm delete soot aggregates/i })
+    expect(document.activeElement).toBe(yes)
+
+    // Declining returns focus to the card's trigger.
+    fireEvent.click(screen.getByRole('button', { name: /cancel delete soot aggregates/i }))
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: /delete soot aggregates/i }),
+    )
+  })
+
+  it('names the singular count honestly: 1 simulation, not 1 simulations', () => {
+    // Round-1 row JD-A-006 (ledger 7d6b8bd1): the confirmation hard-coded
+    // plurals — a project with exactly one simulation read "1 simulations",
+    // a template artefact where the count matters most.
+    mockUseProjects.mockReturnValue({
+      data: { results: [project('b', 'Single run', 1, 1)] },
+      isLoading: false,
+      error: null,
+    })
+    render(<ProjectsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: /delete single run/i }))
+    const question = screen.getByText(/delete single run\?/i)
+    expect(question.textContent).toMatch(/1 simulation[^s]/i)
+    expect(question.textContent).toMatch(/1 analysis[^s]|1 analysis\b/i)
+  })
+
+  it('is valid HTML: no DELETE button is a descendant of a link', () => {
+    // Scoped to the card delete buttons — the change #178 makes. The
+    // header's Button-inside-Link ("New Project") is a pre-existing
+    // pattern across the app's page headers, not this issue's scope.
+    const { container } = render(<ProjectsPage />)
+
+    const deleteButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Delete"]'),
+    )
+    for (const btn of deleteButtons) {
+      expect(btn.closest('a')).toBeNull()
+    }
+  })
+
+  it('asks inline, naming the project and what deleting it takes with it', () => {
+    render(<ProjectsPage />)
+
+    // First click opens the confirmation — nothing is deleted yet.
+    fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    expect(mockMutate).not.toHaveBeenCalled()
+
+    // The confirmation names the project (not a generic "this project") and
+    // says what it drags with it. The QUESTION is the specific paragraph —
+    // the card title shares the project's name.
+    const question = screen.getByText(/delete soot aggregates\?/i)
+    expect(question.textContent).toMatch(/6 simulations|6 sim/i)
+    expect(question.textContent).toMatch(/2 analyses|2 analysis/i)
+  })
+
+  it('deletes only after Yes, and the confirmation stays open until the row settles', () => {
+    render(<ProjectsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Soot aggregates' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete Soot aggregates' }))
+
+    expect(mockMutate).toHaveBeenCalledTimes(1)
+    expect(mockMutate).toHaveBeenCalledWith('a')
+
+    /*
+      Round-1 row JD-A-007 (ledger 7d6b8bd1): the confirmation does NOT close
+      on Yes — the row leaves via the list refetch on success, and a failure
+      leaves the user the same choice. With the mock (no refetch), the
+      confirmation is still open and the Cancel button closes it without a
+      second delete.
+    */
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel delete Soot aggregates' }))
+    expect(mockMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('Yes is disabled while the DELETE is in flight — no double-fire', () => {
+    // Round-1 row JD-A-007: the earlier version closed the confirmation on
+    // Yes and re-enabled the trigger while the request was still flying — a
+    // second confirm fired a second DELETE for the same id.
+    mockDeleteIsPending = true
+    render(<ProjectsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Soot aggregates' }))
+    const yes = screen.getByRole('button', {
+      name: 'Confirm delete Soot aggregates',
+    }) as HTMLButtonElement
+    expect(yes.disabled).toBe(true)
+
+    // A disabled button does not act: no delete fired.
+    fireEvent.click(yes)
+    expect(mockMutate).not.toHaveBeenCalled()
+  })
+})
+
+describe('the stretched link covers the whole card (#178, round-2 regression)', () => {
+  beforeEach(() => {
+    mockUseProjects.mockReturnValue({
+      data: { results: [project('a', 'Soot aggregates', 6, 2)] },
+      isLoading: false,
+      error: null,
+    })
+  })
+
+  it('clicking the project NAME navigates: the title sits below the overlay', () => {
+    // Round-2 regression (both judges): the z-10 on the whole row lifted
+    // the title above the stretched link — the card's most natural click
+    // target stopped navigating. The title must stay BELOW the overlay.
+    render(<ProjectsPage />)
+
+    const title = screen.getByText('Soot aggregates')
+    // The title is not inside its own link anymore — the overlay is.
+    expect(title.closest('a')).toBeNull()
+    // And the card carries exactly ONE link: the overlay.
+    const card = title.closest('article')
+    expect(card?.querySelectorAll('a').length).toBe(1)
+    expect(card?.querySelector('a')?.getAttribute('aria-label')).toBe(
+      'Soot aggregates',
+    )
   })
 })
