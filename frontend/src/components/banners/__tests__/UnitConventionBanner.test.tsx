@@ -33,7 +33,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
     expect(screen.getByText(/Unit convention updated/i)).toBeTruthy();
   });
 
@@ -46,18 +46,20 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
   });
 
   it('does NOT render when schemaVersion is "v2"', () => {
     // The component's prop type narrows to "v1" | null, so callers are
-    // responsible for not passing "v2". This test documents that expected
-    // contract by forcing the prop through a cast and asserting that even if
-    // the caller *did* pass "v2", the component would not crash — and, more
-    // importantly, the test also asserts the prop-level narrowing via a
-    // typed caller that selects v2 and renders nothing.
+    // responsible for not passing "v2". HONEST WITNESS (round-1 row
+    // JD-A-003, ledger 32a0b28b): the component itself NEVER reads
+    // schemaVersion (it renders for any value it receives), so the real
+    // v2 guard lives in the two page call sites — outside this suite.
+    // This witness documents the TYPED CALLER's contract: a caller that
+    // narrows correctly renders nothing for v2. It protects the callers'
+    // pattern, and the comment says so — it cannot protect the banner
+    // from an untyped caller, and it does not pretend to.
 
-    // Simulate a typed caller that correctly refuses to render for v2:
     function TypedCaller({ version }: { version: "v1" | "v2" | null }) {
       if (version === "v2") return null;
       return (
@@ -70,7 +72,7 @@ describe("UnitConventionBanner", () => {
     }
 
     const { container } = render(<TypedCaller version="v2" />);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="note"]')).toBeNull();
   });
 
   it("does NOT render when localStorage dismissal flag is set for that userId", () => {
@@ -84,7 +86,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="note"]')).toBeNull();
   });
 
   it("dismiss click writes localStorage + invokes onDismiss + hides banner", () => {
@@ -104,7 +106,7 @@ describe("UnitConventionBanner", () => {
 
     expect(localStorage.getItem(dismissKey("user-1"))).toBe("true");
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("different userId has independent dismissal state", () => {
@@ -120,7 +122,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
     expect(localStorage.getItem(dismissKey("user-2"))).toBeNull();
   });
 });
