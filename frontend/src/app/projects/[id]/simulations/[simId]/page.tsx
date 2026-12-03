@@ -472,12 +472,44 @@ export default function SimulationDetailPage({
   }
 
   if (error || !simulation) {
-    // A load that failed is a state, and states on this page are callouts: the
-    // same notice the run's own failure uses, so a reader does not have to
-    // learn a second vocabulary for "this record is not available".
+    /*
+      #185: a load that failed is a state, and the state has two truths the
+      screen must not blur. A 404 (or a 403 — the viewset's ownership gate
+      answers missing-permission as not-found) says the record is gone from
+      where the URL points: offer the way back, never a retry — retrying a
+      missing id can only fail again. Everything else — a 5xx, a network
+      drop, a timeout — says the READ failed while the data is still
+      there: offer the retry, never a claim that the record is gone.
+      The old single Callout answered neither: one message for both
+      truths, no way back, no retry.
+    */
+    const missing =
+      error instanceof ApiError && (error.status === 404 || error.status === 403)
+    if (missing) {
+      return (
+        <Callout tone="danger" title="This simulation is no longer available">
+          It may not exist, or it was deleted from this project.
+          <Link
+            href={`/projects/${id}`}
+            className="mt-3 inline-flex items-center gap-2 text-[13px] font-medium text-brand underline"
+          >
+            Back to project
+          </Link>
+        </Callout>
+      )
+    }
     return (
-      <Callout tone="danger" title="Failed to load simulation">
-        It may not exist, or the backend is unavailable.
+      <Callout
+        tone="danger"
+        title="The simulation could not be read"
+        action={
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        The record is still there — the request failed. The data is safe; a
+        retry may bring it.
       </Callout>
     )
   }
@@ -582,15 +614,32 @@ export default function SimulationDetailPage({
         }
       : null
 
-  /**
-   * The coordination readings as label/value rows. Both are what the engine
-   * measured over the contact network; an absent record renders the em dash
-   * `Num` owes a missing number instead of a card that claims zero contacts.
-   */
+  /*
+    #186: `metrics` is a JSONField, not a schema — the serializer accepts
+    any shape, and rows written by hand, by seeds, or by future writers
+    can carry a coordination that is not the object this page expects
+    (the issue measured `coordination_number: 3.4`). The read is defensive:
+    a non-object coordination is an absent measurement — the em dash `Num`
+    owes a missing number — never a crash that kills the whole screen.
+  */
+  const coordinationReadings =
+    simulation.metrics &&
+    typeof simulation.metrics.coordination === 'object' &&
+    simulation.metrics.coordination !== null
+      ? simulation.metrics.coordination
+      : undefined
   const coordinationItems: DetailItem[] = simulation.metrics
     ? [
-        { label: 'Mean', value: simulation.metrics.coordination.mean, digits: 2 },
-        { label: 'Std. dev.', value: simulation.metrics.coordination.std, digits: 2 },
+        {
+          label: 'Mean',
+          value: coordinationReadings?.mean,
+          digits: 2,
+        },
+        {
+          label: 'Std. dev.',
+          value: coordinationReadings?.std,
+          digits: 2,
+        },
       ]
     : []
 
