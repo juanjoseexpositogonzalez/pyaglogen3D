@@ -40,11 +40,27 @@ describe('UnitConventionBanner speaks in kit tokens (#189)', () => {
       />,
     )
     // The effect flips visible after mount; assert against the painted DOM.
-    // Any blue-* class — border, bg, text, in any variant — fails here.
-    const blueClasses = Array.from(container.querySelectorAll<HTMLElement>('*'))
+    // Hardened beyond the blue family (round-1 row JD-A-001, ledger
+    // 32a0b28b): arbitrary-value literals (bg-[#dbeafe]) and other
+    // off-system palettes (sky-, slate-) were passing green. A hand-tuned
+    // literal of ANY kind now fails: only theme tokens belong here.
+    const offSystem = Array.from(container.querySelectorAll<HTMLElement>('*'))
       .flatMap((el) => Array.from(el.classList))
-      .filter((cls) => /(^|[-:])blue-/.test(cls))
-    expect(blueClasses).toEqual([])
+      .filter(
+        (cls) =>
+          // Arbitrary-value COLOR literals only (bg-[#dbeafe], text-[rgb(37 99 235)])
+          // — sizing literals like text-[12.5px] are the kit's own typography,
+          // not palette escapes.
+          /^[-a-z]+-\[(#|rgb|hsl)/.test(cls) ||
+          // Any named palette that is not the theme's token families
+          // (ink, ink-muted, ink-faint, surface, surface-soft, surface-strong,
+          // line, line-strong, brand, panel, success, warning, danger, bg, text,
+          // border… and the literal color scale the theme itself defines).
+          /(^|[-:])(blue|sky|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber|yellow|lime|green|emerald|teal|cyan)-/.test(
+            cls,
+          ),
+      )
+    expect(offSystem).toEqual([])
   })
 
   it('uses the kit info tone: the Callout tokens, not its own palette', () => {
@@ -88,5 +104,33 @@ describe('UnitConventionBanner speaks in kit tokens (#189)', () => {
     expect(
       second.container.querySelector('[role="note"], [role="alert"]'),
     ).toBeTruthy()
+  })
+})
+
+describe('the banner is announced to assistive tech (#189, JD-A-002)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('mounts inside a status live region: the insertion is announced', () => {
+    // The owner's decision (round-1 row JD-A-002, ledger 32a0b28b): the
+    // Callout's role="note" is not a live region, and the banner mounts
+    // after first paint — without a status wrapper, an assistive-tech user
+    // opening a legacy simulation would never hear that the Rg values they
+    // are looking at were 2× off. The wrapper restores the announcement
+    // the old role="alert" provided, without faking an alert.
+    const { container } = render(
+      <UnitConventionBanner
+        simulationId="sim-1"
+        schemaVersion="v1"
+        userId="user-1"
+      />,
+    )
+    expect(container.querySelector('[role="status"]')).toBeTruthy()
+    // And the note lives inside it — the kit's semantics preserved.
+    expect(container.querySelector('[role="note"]')).toBeTruthy()
   })
 })

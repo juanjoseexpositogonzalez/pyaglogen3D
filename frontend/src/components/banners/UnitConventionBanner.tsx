@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { X } from "lucide-react";
 
 import { Callout } from "@/components/kit/Callout";
@@ -79,31 +78,43 @@ export function UnitConventionBanner({
   };
 
   return (
-    <Callout
-      tone="info"
-      title="Unit convention updated"
-      className="mb-6"
-      action={
-        <div className="flex items-center gap-4">
-          <Link
-            href="/docs/unit-convention"
-            className="text-[12px] font-medium text-ink underline hover:text-ink"
-          >
-            Learn more
-          </Link>
-          <button
-            type="button"
-            onClick={handleDismiss}
-            aria-label="Dismiss banner"
-            className="rounded p-1 text-ink-muted hover:text-ink"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      }
-    >
-      Rg values previously displayed were 2× the correct nm value; display is
-      now corrected. Stored data unchanged.
-    </Callout>
+    /*
+      #189 (round-1 row JD-A-002, ledger 32a0b28b; the owner chose to
+      restore the announcement): the banner mounts AFTER first paint (the
+      localStorage check flips it visible), and the kit Callout's
+      role="note" is not a live region — the insertion would never be
+      announced, so an assistive-tech user opening a legacy simulation
+      would not learn that Rg values previously displayed were 2× the
+      correct value. The status wrapper makes the insertion announced
+      (aria-live polite) while the note inside keeps the kit's semantics.
+    */
+    <div role="status" className="mb-6">
+      <Callout
+        tone="info"
+        title="Unit convention updated"
+        action={
+          <div className="flex items-center gap-4">
+            {/*
+              #189 (round-1 row JD-B-001): the old "Learn more" link targeted
+              /docs/unit-convention — a route that does not exist (no docs
+              directory, no rewrites, no public asset): a 404 dressed as an
+              explanation. Removed; the banner's own text carries the
+              essential facts. A real docs page is a separate issue if wanted.
+            */}
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Dismiss banner"
+              className="rounded p-1 text-ink-muted hover:text-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        }
+      >
+        Rg values previously displayed were 2× the correct nm value; display
+        is now corrected. Stored data unchanged.
+      </Callout>
+    </div>
   );
 }
