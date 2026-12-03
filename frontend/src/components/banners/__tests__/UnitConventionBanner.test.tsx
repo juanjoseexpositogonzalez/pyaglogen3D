@@ -33,7 +33,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
     expect(screen.getByText(/Unit convention updated/i)).toBeTruthy();
   });
 
@@ -46,7 +46,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
   });
 
   it('does NOT render when schemaVersion is "v2"', () => {
@@ -70,7 +70,7 @@ describe("UnitConventionBanner", () => {
     }
 
     const { container } = render(<TypedCaller version="v2" />);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="note"]')).toBeNull();
   });
 
   it("does NOT render when localStorage dismissal flag is set for that userId", () => {
@@ -84,7 +84,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="note"]')).toBeNull();
   });
 
   it("dismiss click writes localStorage + invokes onDismiss + hides banner", () => {
@@ -104,7 +104,7 @@ describe("UnitConventionBanner", () => {
 
     expect(localStorage.getItem(dismissKey("user-1"))).toBe("true");
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("different userId has independent dismissal state", () => {
@@ -120,7 +120,7 @@ describe("UnitConventionBanner", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("note")).toBeTruthy();
     expect(localStorage.getItem(dismissKey("user-2"))).toBeNull();
   });
 });

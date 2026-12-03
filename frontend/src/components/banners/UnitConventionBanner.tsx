@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Info, X } from "lucide-react";
+import { X } from "lucide-react";
+
+import { Callout } from "@/components/kit/Callout";
 
 /**
  * Banner informing users about the Rg unit-convention correction for legacy
@@ -12,6 +14,18 @@ import { Info, X } from "lucide-react";
  *
  * Dismissal is persisted in `localStorage` under a per-user key so the banner
  * stays dismissed across sessions and simulations for the same user.
+ *
+ * #189: the presentation is the kit Callout's `info` tone. The banner was the
+ * last surface painting in literal blues (border-blue-200 bg-blue-50
+ * dark:border-blue-800 dark:bg-blue-950/30 — two blues that are neither the
+ * brand nor the info of the theme, with dark-mode contrast hand-tuned instead
+ * of coming from the surface token). The Callout brings the tokens, the icon,
+ * the title and the role; the aria semantics shift from a generic alert to a
+ * note, which is what an informational banner always was.
+ *
+ * The dismissal state stays in THIS component: one dismissible banner has one
+ * consumer, and a reusable dismissal piece with no second consumer is
+ * speculative — extract it when the next dismissible notice actually appears.
  */
 
 interface UnitConventionBannerProps {
@@ -49,11 +63,6 @@ export function UnitConventionBanner({
     }
   }, [userId]);
 
-  // Prop type enforces only "v1" | null reaches this component, but guard
-  // anyway so a future caller passing through a union stays safe.
-  // (No-op: this component is only rendered when callers have narrowed the
-  // schema version to v1/null.)
-
   if (!visible) return null;
 
   const handleDismiss = () => {
@@ -70,31 +79,31 @@ export function UnitConventionBanner({
   };
 
   return (
-    <div
-      role="alert"
-      className="mb-6 flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm dark:border-blue-800 dark:bg-blue-950/30"
+    <Callout
+      tone="info"
+      title="Unit convention updated"
+      className="mb-6"
+      action={
+        <div className="flex items-center gap-4">
+          <Link
+            href="/docs/unit-convention"
+            className="text-[12px] font-medium text-ink underline hover:text-ink"
+          >
+            Learn more
+          </Link>
+          <button
+            type="button"
+            onClick={handleDismiss}
+            aria-label="Dismiss banner"
+            className="rounded p-1 text-ink-muted hover:text-ink"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      }
     >
-      <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-blue-600 dark:text-blue-400" />
-      <div className="flex-1 space-y-1">
-        <p className="text-blue-900 dark:text-blue-100">
-          Unit convention updated. Rg values previously displayed were 2× the
-          correct nm value; display is now corrected. Stored data unchanged.
-        </p>
-        <Link
-          href="/docs/unit-convention"
-          className="inline-block text-blue-700 underline hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100"
-        >
-          Learn more
-        </Link>
-      </div>
-      <button
-        type="button"
-        onClick={handleDismiss}
-        aria-label="Dismiss banner"
-        className="flex-shrink-0 rounded p-1 text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-900/50"
-      >
-        <X className="h-4 w-4" />
-      </button>
-    </div>
+      Rg values previously displayed were 2× the correct nm value; display is
+      now corrected. Stored data unchanged.
+    </Callout>
   );
 }
