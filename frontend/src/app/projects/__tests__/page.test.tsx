@@ -402,3 +402,30 @@ describe('the delete control is honest (#178)', () => {
     expect(mockMutate).not.toHaveBeenCalled()
   })
 })
+
+describe('the stretched link covers the whole card (#178, round-2 regression)', () => {
+  beforeEach(() => {
+    mockUseProjects.mockReturnValue({
+      data: { results: [project('a', 'Soot aggregates', 6, 2)] },
+      isLoading: false,
+      error: null,
+    })
+  })
+
+  it('clicking the project NAME navigates: the title sits below the overlay', () => {
+    // Round-2 regression (both judges): the z-10 on the whole row lifted
+    // the title above the stretched link — the card's most natural click
+    // target stopped navigating. The title must stay BELOW the overlay.
+    render(<ProjectsPage />)
+
+    const title = screen.getByText('Soot aggregates')
+    // The title is not inside its own link anymore — the overlay is.
+    expect(title.closest('a')).toBeNull()
+    // And the card carries exactly ONE link: the overlay.
+    const card = title.closest('article')
+    expect(card?.querySelectorAll('a').length).toBe(1)
+    expect(card?.querySelector('a')?.getAttribute('aria-label')).toBe(
+      'Soot aggregates',
+    )
+  })
+})

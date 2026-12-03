@@ -123,7 +123,14 @@ export default function ProjectsPage() {
                 aria-label={project.name}
                 className="absolute inset-0 rounded-[inherit]"
               />
-              <div className="relative z-10 flex items-start justify-between gap-2">
+              {/*
+                #178 (round-2 regression, both judges): the z-10 belongs ONLY
+                to the delete control and its confirmation — on the whole row
+                it lifted the TITLE above the stretched link, and clicking the
+                project name (the card's most natural target) stopped
+                navigating. The row itself stays below the overlay.
+              */}
+              <div className="flex items-start justify-between gap-2">
                 <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-ink">
                   {project.name}
                 </h2>
@@ -139,7 +146,7 @@ export default function ProjectsPage() {
                     list refetch removes the row on success, and a failure
                     leaves the user the same choice, re-enabled).
                   */
-                  <div className="flex flex-col items-end gap-1">
+                  <div className="relative z-10 flex flex-col items-end gap-1">
                     <p className="m-0 text-right text-[11px] leading-snug text-ink-muted">
                       Delete {project.name}? Its{' '}
                       <Num value={project.simulation_count} digits={0} size="sm" />{' '}
@@ -179,7 +186,7 @@ export default function ProjectsPage() {
                     ref={returnFocusId === project.id ? triggerRef : undefined}
                     variant="ghost"
                     size="icon"
-                    className="-mr-2 -mt-1"
+                    className="relative z-10 -mr-2 -mt-1"
                     aria-label={`Delete ${project.name}`}
                     onClick={() => setDeleteConfirm(project.id)}
                   >
