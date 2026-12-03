@@ -271,4 +271,111 @@ describe('the detail screen reads coordination defensively (#186)', () => {
     expect(screen.getByText(/2\.35/)).toBeTruthy()
     expect(screen.getByText(/0\.51/)).toBeTruthy()
   })
+
+  /*
+    Round-1 rows JD-A-004/JD-B-001 of ledger 4771ef48: the ORIGINAL scalar
+    witness never supplied a non-object coordination (the fixture omitted
+    the key), and the guard checked only the container — a mean that is
+    itself an object killed the screen via React's objects-are-not-a-child.
+    Each case below is a shape the JSONField accepts; every one must render
+    the absence, never a crash.
+  */
+  const coordinationShapeCases: Array<[string, unknown]> = [
+    ['a bare scalar', 3.4],
+    ['null', null],
+    ['an empty object', {}],
+    ['an object whose mean is itself an object', { mean: { v: 2.3 }, std: 0.5 }],
+    ['an object whose mean is a string', { mean: '2.3', std: 0.5 }],
+  ]
+  coordinationShapeCases.forEach(([label, coordination]) => {
+    it(`coordination that is ${label} renders the absence, not a crash`, () => {
+      mockUseSimulation.mockReturnValue({
+        data: simulation({
+          metrics: {
+            fractal_dimension: 1.82,
+            fractal_dimension_std: 0.02,
+            prefactor: 1.4,
+            radius_of_gyration: 12,
+            porosity: 0.41,
+            ...(coordination === null ? {} : { coordination }),
+            ...(coordination === null ? { coordination_number: 3.4 } : {}),
+            anisotropy: 1.2,
+            asphericity: 0.05,
+            acylindricity: 0.02,
+            principal_moments: [10.4, 20.9, 30.1],
+            rg_evolution: [1, 2, 3],
+          },
+        }),
+        isLoading: false,
+        error: null,
+        refetch: mockRefetch,
+      })
+      renderPage()
+
+      // The screen survives and renders the rest of the page.
+      expect(screen.getByText(/baseline run/i)).toBeTruthy()
+      // The coordination panel renders the absence as em dashes.
+      expect(screen.getByText(/coordination number/i)).toBeTruthy()
+      expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Round-1 rows of ledger 4771ef48 — the 403 truth and the background error
+// ---------------------------------------------------------------------------
+
+describe('the detail screen answers the ownership gate and keeps the live view on background errors', () => {
+  it('a 403 says NO ACCESS, never that the record was deleted (JD-A-001)', () => {
+    mockUseSimulation.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new ApiError('Forbidden', 403),
+      refetch: mockRefetch,
+    })
+    renderPage()
+
+    const alert = screen.getByRole('alert')
+    // Not yours is the truth — the row exists; the gate refused it.
+    expect(alert.textContent).toMatch(/do not have access|cannot open|not yours/i)
+    // It must NOT claim deletion (the row exists).
+    expect(alert.textContent).not.toMatch(/deleted/i)
+    // The way back is still the honest exit.
+    const back = screen.getByRole('link', { name: /back to/i })
+    expect(back.getAttribute('href')).toBe('/projects/p1')
+    // And no retry: retrying the gate changes nothing.
+    expect(screen.queryByRole('button', { name: /retry|try again/i })).toBeNull()
+  })
+
+  it('a background refetch failure with data in hand keeps the live view (JD-A-002)', () => {
+    // The 2s poll during a running sim can fail transiently; the record
+    // is already rendered. The old guard (error || !simulation) threw the
+    // live view away and claimed the data was not here.
+    mockUseSimulation.mockReturnValue({
+      data: simulation({ status: 'running' }),
+      isLoading: false,
+      error: new ApiError('Network blip', 500),
+      refetch: mockRefetch,
+    })
+    renderPage()
+
+    // The run view stays: the identity is still on screen.
+    expect(screen.getByText(/baseline run/i)).toBeTruthy()
+    // And the failure screen did NOT replace it.
+    expect(screen.queryByText(/could not be read/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull()
+  })
+
+  it('the 5xx branch never shows the loading message (JD-A-003)', () => {
+    mockUseSimulation.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new ApiError('Service unavailable', 503),
+      refetch: mockRefetch,
+    })
+    renderPage()
+
+    expect(screen.queryByText(/loading simulation/i)).toBeNull()
+    expect(screen.getByRole('alert')).toBeTruthy()
+  })
 })
