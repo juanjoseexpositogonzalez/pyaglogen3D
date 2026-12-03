@@ -10,24 +10,29 @@ import { simulationsApi } from '@/lib/api'
 import type { CreateSimulationInput } from '@/lib/types'
 
 export function useSimulations(projectId: string, params?: Record<string, string>) {
-  return useInfiniteQuery({
+  const queryClient = useQueryClient()
+  const query = useInfiniteQuery({
     queryKey: ['simulations', projectId, params],
     queryFn: ({ pageParam }) => {
-      // The cursor is the backend's own `next` URL, passed through whole —
-      // page 1 is null (no offset: the backend's PAGE_SIZE answers 20),
-      // and every later page is the exact URL the previous page's `next`
-      // carried. Never a bare numeric offset as the param: react-query's
-      // fetchNextPage mishandles a falsy `0` pageParam (measured: pages
-      // never concatenate), and the URL is authoritative anyway (#190).
+      /*
+        The cursor is the backend's own `next` LINK, reduced to its query
+        string — never re-derived into a specific param scheme. Round 1 of
+        this PR's review shipped an offset parser against a backend whose
+        pagination is DRF PageNumberPagination (`?page=2`), so Load more
+        silently re-fetched page 1 forever (ledger row JD-A-001). Passing
+        the link's query verbatim is agnostic to the scheme: whatever the
+        backend puts in `next` — page, offset, cursor — is what gets asked.
+        Page 1 is null (no query: PAGE_SIZE answers 20).
+      */
       if (pageParam === null) {
         return simulationsApi.list(projectId, params)
       }
-      const offset =
-        new URL(pageParam, 'http://localhost').searchParams.get('offset')
-      return simulationsApi.list(projectId, {
-        ...(params ?? {}),
-        ...(offset ? { offset } : {}),
-      })
+      // The link's query string, verbatim — page, offset, cursor, whatever
+      // the backend put there — asked through the list API's own request
+      // path (same auth, same error handling).
+      const link = new URL(pageParam, 'http://localhost')
+      const rawQuery = link.search.length > 1 ? link.search.slice(1) : ''
+      return simulationsApi.listByLink(projectId, rawQuery)
     },
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => {
@@ -42,8 +47,8 @@ export function useSimulations(projectId: string, params?: Record<string, string
     // within one cadence tick. The predicate reads EVERY loaded page — a
     // pending row on page 2 keeps the whole list refreshing — and stops
     // the moment no row is queued or running.
-    refetchInterval: (query) => {
-      const pages = query.state.data?.pages
+    refetchInterval: (q) => {
+      const pages = q.state.data?.pages
       const rows = pages?.flatMap((page) => page.results)
       if (rows?.some((s) => s.status === 'queued' || s.status === 'running')) {
         return 2000
@@ -51,6 +56,21 @@ export function useSimulations(projectId: string, params?: Record<string, string
       return false
     },
   })
+
+  /*
+    #190 (round-1 row JD-A-005): after a cancel/delete/delete-all/import
+    the page must NOT replay the cached pageParams — a shrunk dataset can
+    leave a loaded page out of DRF's range, and the page-numbered refetch
+    404s the WHOLE refresh (the page then keeps rendering deleted rows).
+    `reload` restarts from page 1: the query resets to initialPageParam
+    and refetches fresh. The page's mutation handlers call this instead
+    of refetch().
+  */
+  const reload = async () => {
+    await queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
+  }
+
+  return { ...query, reload }
 }
 
 export function useSimulation(projectId: string, id: string) {

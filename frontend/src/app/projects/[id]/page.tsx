@@ -41,7 +41,7 @@ export default function ProjectDetailPage({
     data: simulations,
     isLoading: simulationsLoading,
     error: simulationsError,
-    refetch,
+    reload: reloadSimulations,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -94,7 +94,7 @@ export default function ProjectDetailPage({
     setActionLoading(simId)
     try {
       await simulationsApi.cancel(id, simId)
-      refetch()
+      void reloadSimulations()
     } catch (err) {
       console.error('Failed to cancel simulation:', err)
     } finally {
@@ -108,7 +108,7 @@ export default function ProjectDetailPage({
     setActionLoading(simId)
     try {
       await simulationsApi.delete(id, simId)
-      refetch()
+      void reloadSimulations()
     } catch (err) {
       console.error('Failed to delete simulation:', err)
     } finally {
@@ -134,7 +134,7 @@ export default function ProjectDetailPage({
     setBulkDeleteLoading(true)
     try {
       await simulationsApi.deleteAll(id)
-      refetch()
+      void reloadSimulations()
     } catch (err) {
       console.error('Failed to delete all simulations:', err)
     } finally {
@@ -183,12 +183,15 @@ export default function ProjectDetailPage({
   const simulationList = simulations?.pages.flatMap((p) => p.results) ?? []
   /*
     #190: the list paginates (option A, decided with the person). The count
-    is the backend's own — every loaded page's `count` says the same total —
-    so the caption can say how much of N the screen is showing, and the
-    Load-more control exists exactly when there is more to load.
+    is the backend's own — every loaded page's `count` says the same total.
+    Completeness reads hasNextPage (the cursor chain), never the row
+    count: rows >= count can hold with duplicate pages in flight while
+    the cursor still points at more (round-1 row JD-A-002 — counting rows
+    made a pagination failure a silent lie: the caption vanished while
+    runs were still unreachable).
   */
   const simulationsTotal = simulations?.pages[0]?.count ?? 0
-  const showingAllSims = simulationList.length >= simulationsTotal
+  const showingAllSims = !hasNextPage
 
   // Show the unit-convention banner once at the top if ANY listed simulation
   // resolves to the legacy (v1/null) schema. A single top-of-page banner keeps
@@ -715,7 +718,7 @@ export default function ProjectDetailPage({
         onClose={() => setImportDialogOpen(false)}
         onSuccess={(simulationId) => {
           setImportDialogOpen(false)
-          refetch()
+          void reloadSimulations()
           router.push(`/projects/${id}/simulations/${simulationId}`)
         }}
       />

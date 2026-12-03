@@ -52,15 +52,23 @@ const sim = (i: number, status = 'completed') => ({
   completed_at: null,
 })
 
-function pageBody(offset: number, count: number) {
+/*
+  The REAL backend shape (JD-A-001/JD-B-001 of the round-1 review): DRF
+  PageNumberPagination — the cursor is ?page=N, never ?offset. Round 1 of
+  this PR fabricated offset URLs and the suite certified a cursor the
+  backend never emits, green while the feature was broken against the
+  real API.
+*/
+function pageBody(page: number, count: number) {
+  const offset = (page - 1) * 20
   const rows = Array.from({ length: Math.min(20, count - offset) }, (_, i) =>
     sim(offset + i),
   )
   const next =
     offset + rows.length < count
-      ? `http://localhost/api/v1/projects/p1/simulations/?offset=${offset + rows.length}`
+      ? `http://localhost/api/v1/projects/p1/simulations/?page=${page + 1}`
       : null
-  return { count, next, previous: offset ? 'prev' : null, results: rows }
+  return { count, next, previous: page > 1 ? 'prev' : null, results: rows }
 }
 
 function makeWrapper() {
@@ -91,8 +99,8 @@ describe('useSimulations pagination (#190)', () => {
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>
     fetchMock.mockImplementation(async (url: unknown) => {
       const u = String(url)
-      if (u.includes('offset=20')) return jsonResponse(200, pageBody(20, 25))
-      return jsonResponse(200, pageBody(0, 25))
+      if (u.includes('page=2')) return jsonResponse(200, pageBody(2, 25))
+      return jsonResponse(200, pageBody(1, 25))
     })
 
     const { result } = renderHook(() => useSimulations('p1'), {
@@ -114,8 +122,8 @@ describe('useSimulations pagination (#190)', () => {
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>
     fetchMock.mockImplementation(async (url: unknown) => {
       const u = String(url)
-      if (u.includes('offset=20')) return jsonResponse(200, pageBody(20, 25))
-      return jsonResponse(200, pageBody(0, 25))
+      if (u.includes('page=2')) return jsonResponse(200, pageBody(2, 25))
+      return jsonResponse(200, pageBody(1, 25))
     })
 
     // Assert against the QUERY CACHE, not the hook's rendered snapshot:
@@ -149,7 +157,7 @@ describe('useSimulations pagination (#190)', () => {
     expect(cached?.pageParams.length).toBe(2)
     // The second page's cursor was the first page's `next` URL, verbatim.
     expect(cached?.pageParams[1]).toBe(
-      'http://localhost/api/v1/projects/p1/simulations/?offset=20',
+      'http://localhost/api/v1/projects/p1/simulations/?page=2',
     )
   })
 
@@ -157,13 +165,13 @@ describe('useSimulations pagination (#190)', () => {
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>
     fetchMock.mockImplementation(async (url: unknown) => {
       const u = String(url)
-      if (u.includes('offset=20')) {
+      if (u.includes('page=2')) {
         return jsonResponse(200, {
-          ...pageBody(20, 25),
+          ...pageBody(2, 25),
           results: [sim(20, 'running'), ...Array.from({ length: 4 }, (_, i) => sim(21 + i))],
         })
       }
-      return jsonResponse(200, pageBody(0, 25))
+      return jsonResponse(200, pageBody(1, 25))
     })
 
     const queryClient = new QueryClient({
@@ -195,14 +203,14 @@ describe('useSimulations pagination (#190)', () => {
     const tickUrls = fetchMock.mock.calls
       .slice(2)
       .map((c: unknown[]) => String(c[0]))
-    expect(tickUrls.some((u: string) => u.includes('offset=20'))).toBe(true)
-    expect(tickUrls.some((u: string) => !u.includes('offset='))).toBe(true)
+    expect(tickUrls.some((u: string) => u.includes('page=2'))).toBe(true)
+    expect(tickUrls.some((u: string) => !u.includes('page='))).toBe(true)
   })
 
   it('stops the cadence when every loaded row is terminal', async () => {
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>
     fetchMock.mockImplementation(() =>
-      Promise.resolve(jsonResponse(200, pageBody(0, 3))),
+      Promise.resolve(jsonResponse(200, pageBody(1, 3))),
     )
 
     renderHook(() => useSimulations('p1'), { wrapper: makeWrapper() })
