@@ -138,7 +138,7 @@ beforeEach(() => {
   mockBatchesProps.length = 0
   mockImportDialogProps.length = 0
   mockUseProject.mockReturnValue({ data: project(), isLoading: false, error: null })
-  mockUseSimulations.mockReturnValue({ data: { results: [] }, isLoading: false, refetch: vi.fn() })
+  mockUseSimulations.mockReturnValue({ data: { pages: [{ results: [] }] }, isLoading: false, refetch: vi.fn(), fetchNextPage: vi.fn(), hasNextPage: false, isFetchingNextPage: false })
   mockUseFraktalAnalyses.mockReturnValue({
     data: { results: [] },
     isLoading: false,
@@ -278,7 +278,7 @@ const sim = (overrides: Record<string, unknown> = {}) => ({
 })
 
 const withSimulations = (...sims: unknown[]) =>
-  mockUseSimulations.mockReturnValue({ data: { results: sims }, isLoading: false, refetch: vi.fn() })
+  mockUseSimulations.mockReturnValue({ data: { pages: [{ results: sims }] }, isLoading: false, refetch: vi.fn(), fetchNextPage: vi.fn(), hasNextPage: false, isFetchingNextPage: false })
 
 describe('the simulations section', () => {
   it('names the section, so the list is reachable by heading', () => {
@@ -519,10 +519,13 @@ describe('the findings the two judges left open', () => {
 
   it('keeps the rows on screen when a background refetch fails', () => {
     mockUseSimulations.mockReturnValue({
-      data: { results: [sim()] },
+      data: { pages: [{ results: [sim()] }] },
       isLoading: false,
       error: new Error('blip'),
       refetch: vi.fn(),
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetchingNextPage: false,
     })
     renderPage()
 
@@ -572,5 +575,52 @@ describe('the findings the two judges left open', () => {
     // A section that is never told about the failure cannot tell a 5xx from an
     // empty project.
     expect(mockBatchesProps.at(-1)?.error).toBeTruthy()
+  })
+})
+
+describe('the simulations pagination surface (#190)', () => {
+  const sim = (i: number) => ({
+    id: `sim-${i}`,
+    name: `Run ${i}`,
+    algorithm: 'tunable_cc',
+    status: 'completed',
+    parameters: { n_particles: 100 },
+    seed: i,
+    metrics: null,
+    execution_time_ms: null,
+    created_at: '2026-12-01T10:00:00Z',
+    completed_at: null,
+  })
+
+  const paginated = (loaded: number, total: number, hasNext: boolean) => ({
+    data: {
+      pages: [{ count: total, next: null, previous: null, results: Array.from({ length: loaded }, (_, i) => sim(i)) }],
+    },
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+    fetchNextPage: vi.fn(),
+    hasNextPage: hasNext,
+    isFetchingNextPage: false,
+  })
+
+  it('says how many of N it is showing and offers Load more while pages remain', () => {
+    mockUseSimulations.mockReturnValue(paginated(20, 25, true))
+    renderPage()
+
+    expect(screen.getByText(/Showing 20 of 25 simulations/i)).toBeTruthy()
+    const loadMore = screen.getByRole('button', { name: /load more/i })
+    expect(loadMore).toBeDefined()
+    fireEvent.click(loadMore)
+    // The page wires the control to the hook's cursor fetcher.
+    expect(mockUseSimulations.mock.results.at(-1)?.value.fetchNextPage).toBeDefined()
+  })
+
+  it('hides the caption and the control when everything is loaded', () => {
+    mockUseSimulations.mockReturnValue(paginated(25, 25, false))
+    renderPage()
+
+    expect(screen.queryByText(/Showing/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull()
   })
 })
