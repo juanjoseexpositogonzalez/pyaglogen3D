@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { FolderOpen, Plus, Trash2, Atom, ImageIcon } from 'lucide-react'
 
@@ -19,10 +20,13 @@ import { formatDistanceToNow } from '@/lib/utils'
  * screen has no table, so `DataTable` and `StatusChip` have nothing to show
  * here; they belong to the project detail, where simulations do have a state.
  *
- * The delete control keeps its current behaviour, defects included: it is
- * invisible-but-focusable, nested inside the card link and guarded by a
- * native confirm(). Those are tracked in #178 and fixing them here would
- * hide a behaviour change inside a presentation port.
+ * #178: the delete control is honest now. It is always visible (a destructive
+ * action must not be invisible-but-operable: opacity-0 left it focusable,
+ * clickable, and unfocusable-on-touch), it lives OUTSIDE the card's link (a
+ * button inside an anchor is invalid HTML that only worked because the
+ * handler prevented the event), and the confirmation is the house pattern's
+ * inline Yes/No — naming the project and what deleting it takes with it —
+ * instead of a native confirm() that said neither.
  */
 export default function ProjectsPage() {
   const { data, isLoading, error } = useProjects()
@@ -30,13 +34,12 @@ export default function ProjectsPage() {
 
   const projects = data?.results ?? []
 
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (confirm('Are you sure you want to delete this project?')) {
-      deleteProject.mutate(id)
-    }
-  }
+  /*
+    #178: the confirmation state, in the house pattern (project detail's
+    simulation delete uses the same shape). The id of the project whose
+    confirmation is open — null when none is.
+  */
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
 
   return (
     <>
@@ -78,23 +81,76 @@ export default function ProjectsPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => (
-            <Link key={project.id} href={`/projects/${project.id}`} className="group block">
-              <article className="flex h-full flex-col rounded-lg border border-line bg-surface p-4 transition-colors group-hover:border-brand">
-                <div className="flex items-start justify-between gap-2">
+            /*
+              #178: the ARTICLE owns the card, not the link — a button inside
+              an anchor is invalid HTML that only worked because the handler
+              prevented the event. The link wraps the card's content (title,
+              description, metrics); the delete control lives beside it,
+              outside the anchor, always visible.
+            */
+            <article
+              key={project.id}
+              className="flex h-full flex-col rounded-lg border border-line bg-surface p-4 transition-colors hover:border-brand"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <Link
+                  href={`/projects/${project.id}`}
+                  className="min-w-0 flex-1"
+                >
                   <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-ink">
                     {project.name}
                   </h2>
+                </Link>
+                {deleteConfirm === project.id ? (
+                  /*
+                    The house confirmation pattern (project detail's simulation
+                    delete uses the same shape): inline Yes/No beside the
+                    control, naming the project and what deleting it drags with
+                    it — the irreversibility the native confirm() never said.
+                  */
+                  <div className="flex flex-col items-end gap-1">\n                    <p className="m-0 text-right text-[11px] leading-snug text-ink-muted">
+                      Delete {project.name}? Its{' '}
+                      <Num value={project.simulation_count} digits={0} size="sm"/>{' '}
+                      simulations and{' '}
+                      <Num value={project.analysis_count} digits={0} size="sm"/>{' '}
+                      analyses go with it.
+                    </p>
+                    <div className="flex gap-1">
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        aria-label={`Confirm delete ${project.name}`}
+                        onClick={() => {
+                          deleteProject.mutate(project.id)
+                          setDeleteConfirm(null)
+                        }}
+                      >
+                        Yes
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Cancel delete ${project.name}`}
+                        onClick={() => setDeleteConfirm(null)}
+                      >
+                        No
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="-mr-2 -mt-1 opacity-0 transition-opacity group-hover:opacity-100"
+                    className="-mr-2 -mt-1"
                     aria-label={`Delete ${project.name}`}
-                    onClick={(e) => handleDelete(project.id, e)}
+                    onClick={() => setDeleteConfirm(project.id)}
                   >
                     <Trash2 className="h-4 w-4 text-danger" />
                   </Button>
-                </div>
+                )}
+              </div>
 
+              <Link href={`/projects/${project.id}`} className="block">
                 {project.description && (
                   <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-ink-muted">
                     {project.description}
@@ -121,8 +177,8 @@ export default function ProjectsPage() {
                     Updated {formatDistanceToNow(project.updated_at)}
                   </p>
                 </div>
-              </article>
-            </Link>
+              </Link>
+            </article>
           ))}
         </div>
       )}

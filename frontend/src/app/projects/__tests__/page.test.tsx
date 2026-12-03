@@ -218,6 +218,7 @@ describe('deleting a project', () => {
       isLoading: false,
       error: null,
     })
+    // #178: the native confirm() is gone; the confirmation is inline now.
     vi.stubGlobal('confirm', confirmSpy)
   })
 
@@ -233,17 +234,92 @@ describe('deleting a project', () => {
     render(<ProjectsPage />)
 
     fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    // The inline confirmation — no native confirm() (#178).
+    expect(confirmSpy).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /confirm delete soot aggregates/i }))
 
-    expect(confirmSpy).toHaveBeenCalled()
     expect(mockMutate).toHaveBeenCalledWith('a')
   })
 
   it('does not delete when the confirmation is declined', () => {
-    confirmSpy.mockReturnValueOnce(false)
     render(<ProjectsPage />)
 
     fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    fireEvent.click(screen.getByRole('button', { name: /cancel delete soot aggregates/i }))
 
     expect(mockMutate).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #178 — a destructive control is never invisible-but-operable, the card is
+// valid HTML, and the confirmation says what it deletes.
+// ---------------------------------------------------------------------------
+
+describe('the delete control is honest (#178)', () => {
+  beforeEach(() => {
+    mockUseProjects.mockReturnValue({
+      data: { results: [project('a', 'Soot aggregates', 6, 2)] },
+      isLoading: false,
+      error: null,
+    })
+  })
+
+  it('the delete button is visible without hover: no opacity-0 class', () => {
+    render(<ProjectsPage />)
+
+    const btn = screen.getByRole('button', { name: /delete soot aggregates/i })
+    const classes = Array.from(btn.classList)
+    expect(classes).not.toContain('opacity-0')
+    // And nothing in the card hides it until hover either.
+    const card = btn.closest('article') ?? btn.closest('div.group')
+    expect(card).toBeTruthy()
+    const hiding = Array.from(card?.querySelectorAll<HTMLElement>('*') ?? [])
+      .flatMap((el) => Array.from(el.classList))
+      .filter((cls) => cls.includes('opacity-0'))
+    expect(hiding).toEqual([])
+  })
+
+  it('is valid HTML: no DELETE button is a descendant of a link', () => {
+    // Scoped to the card delete buttons — the change #178 makes. The
+    // header's Button-inside-Link ("New Project") is a pre-existing
+    // pattern across the app's page headers, not this issue's scope.
+    const { container } = render(<ProjectsPage />)
+
+    const deleteButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Delete"]'),
+    )
+    for (const btn of deleteButtons) {
+      expect(btn.closest('a')).toBeNull()
+    }
+  })
+
+  it('asks inline, naming the project and what deleting it takes with it', () => {
+    render(<ProjectsPage />)
+
+    // First click opens the confirmation — nothing is deleted yet.
+    fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    expect(mockMutate).not.toHaveBeenCalled()
+
+    // The confirmation names the project (not a generic "this project") and
+    // says what it drags with it. The QUESTION is the specific paragraph —
+    // the card title shares the project's name.
+    const question = screen.getByText(/delete soot aggregates\?/i)
+    expect(question.textContent).toMatch(/6 simulations|6 sim/i)
+    expect(question.textContent).toMatch(/2 analyses|2 analysis/i)
+  })
+
+  it('deletes only after Yes; No cancels and closes the confirmation', () => {
+    render(<ProjectsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^yes$|confirm delete/i }))
+
+    expect(mockMutate).toHaveBeenCalledWith('a')
+
+    // The No path: open again, decline, nothing more was deleted.
+    fireEvent.click(screen.getByRole('button', { name: /delete soot aggregates/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^no$|cancel delete/i }))
+    expect(mockMutate).toHaveBeenCalledTimes(1)
   })
 })
