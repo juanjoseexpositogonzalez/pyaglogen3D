@@ -138,7 +138,7 @@ beforeEach(() => {
   mockBatchesProps.length = 0
   mockImportDialogProps.length = 0
   mockUseProject.mockReturnValue({ data: project(), isLoading: false, error: null })
-  mockUseSimulations.mockReturnValue({ data: { results: [] }, isLoading: false, refetch: vi.fn() })
+  mockUseSimulations.mockReturnValue({ data: { pages: [{ results: [] }] }, isLoading: false, refetch: vi.fn(), fetchNextPage: vi.fn(), hasNextPage: false, isFetchingNextPage: false })
   mockUseFraktalAnalyses.mockReturnValue({
     data: { results: [] },
     isLoading: false,
@@ -278,7 +278,7 @@ const sim = (overrides: Record<string, unknown> = {}) => ({
 })
 
 const withSimulations = (...sims: unknown[]) =>
-  mockUseSimulations.mockReturnValue({ data: { results: sims }, isLoading: false, refetch: vi.fn() })
+  mockUseSimulations.mockReturnValue({ data: { pages: [{ results: sims }] }, isLoading: false, refetch: vi.fn(), fetchNextPage: vi.fn(), hasNextPage: false, isFetchingNextPage: false })
 
 describe('the simulations section', () => {
   it('names the section, so the list is reachable by heading', () => {
@@ -519,10 +519,13 @@ describe('the findings the two judges left open', () => {
 
   it('keeps the rows on screen when a background refetch fails', () => {
     mockUseSimulations.mockReturnValue({
-      data: { results: [sim()] },
+      data: { pages: [{ results: [sim()] }] },
       isLoading: false,
       error: new Error('blip'),
       refetch: vi.fn(),
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetchingNextPage: false,
     })
     renderPage()
 

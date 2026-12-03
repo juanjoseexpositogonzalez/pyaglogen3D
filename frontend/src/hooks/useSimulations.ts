@@ -1,21 +1,50 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { simulationsApi } from '@/lib/api'
 import type { CreateSimulationInput } from '@/lib/types'
 
 export function useSimulations(projectId: string, params?: Record<string, string>) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['simulations', projectId, params],
-    queryFn: () => simulationsApi.list(projectId, params),
+    queryFn: ({ pageParam }) => {
+      // The cursor is the backend's own `next` URL, passed through whole —
+      // page 1 is null (no offset: the backend's PAGE_SIZE answers 20),
+      // and every later page is the exact URL the previous page's `next`
+      // carried. Never a bare numeric offset as the param: react-query's
+      // fetchNextPage mishandles a falsy `0` pageParam (measured: pages
+      // never concatenate), and the URL is authoritative anyway (#190).
+      if (pageParam === null) {
+        return simulationsApi.list(projectId, params)
+      }
+      const offset =
+        new URL(pageParam, 'http://localhost').searchParams.get('offset')
+      return simulationsApi.list(projectId, {
+        ...(params ?? {}),
+        ...(offset ? { offset } : {}),
+      })
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => {
+      // The backend's `next` URL is the next cursor, verbatim; a null
+      // `next` means the pages loaded so far are everything (#190).
+      return lastPage.next ?? null
+    },
     enabled: !!projectId,
-    // The list owns its refresh cadence while work is pending (#397): the
-    // query client disables refetchOnWindowFocus, so a run that finishes
-    // while the user is in another tab must still flip its row within one
-    // cadence tick. Same 2s interval the detail query uses, and it stops
+    // The list owns its refresh cadence while work is pending (#397/#398):
+    // the query client disables refetchOnWindowFocus, so a run that
+    // finishes while the user is in another tab must still flip its row
+    // within one cadence tick. The predicate reads EVERY loaded page — a
+    // pending row on page 2 keeps the whole list refreshing — and stops
     // the moment no row is queued or running.
     refetchInterval: (query) => {
-      const rows = query.state.data?.results
+      const pages = query.state.data?.pages
+      const rows = pages?.flatMap((page) => page.results)
       if (rows?.some((s) => s.status === 'queued' || s.status === 'running')) {
         return 2000
       }

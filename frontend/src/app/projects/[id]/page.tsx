@@ -37,7 +37,15 @@ export default function ProjectDetailPage({
   const { user } = useAuth()
   const router = useRouter()
   const { data: project, isLoading: projectLoading, error: projectError } = useProject(id)
-  const { data: simulations, isLoading: simulationsLoading, error: simulationsError, refetch } = useSimulations(id)
+  const {
+    data: simulations,
+    isLoading: simulationsLoading,
+    error: simulationsError,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useSimulations(id)
   const { data: fraktalAnalyses, isLoading: fraktalLoading, error: fraktalError, refetch: refetchFraktal } = useFraktalAnalyses(id)
   const {
     data: fraktalBatches,
@@ -172,7 +180,15 @@ export default function ProjectDetailPage({
     )
   }
 
-  const simulationList = simulations?.results ?? []
+  const simulationList = simulations?.pages.flatMap((p) => p.results) ?? []
+  /*
+    #190: the list paginates (option A, decided with the person). The count
+    is the backend's own — every loaded page's `count` says the same total —
+    so the caption can say how much of N the screen is showing, and the
+    Load-more control exists exactly when there is more to load.
+  */
+  const simulationsTotal = simulations?.pages[0]?.count ?? 0
+  const showingAllSims = simulationList.length >= simulationsTotal
 
   // Show the unit-convention banner once at the top if ANY listed simulation
   // resolves to the legacy (v1/null) schema. A single top-of-page banner keeps
@@ -483,6 +499,28 @@ export default function ProjectDetailPage({
                 </Link>
                 )
               })}
+            </div>
+          )}
+          {/*
+            #190: the honest count and the way to the rest. The caption says
+            how many of N are on screen (never implying the list is
+            complete when it is not), and Load more fetches the next page
+            with the backend's own cursor — the user reaches every run from
+            here. Both vanish when everything is loaded.
+          */}
+          {simulationList.length > 0 && !showingAllSims && (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <p className="m-0 text-[12px] text-ink-muted">
+                Showing {simulationList.length} of {simulationsTotal} simulations
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage || !hasNextPage}
+              >
+                {isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </Button>
             </div>
           )}
         </Panel>
