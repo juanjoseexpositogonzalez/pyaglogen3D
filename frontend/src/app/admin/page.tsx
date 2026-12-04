@@ -64,15 +64,17 @@ import {
 
 export default function AdminPage() {
   const router = useRouter()
-  const { isLoading: authLoading, isAuthenticated, user } = useAuth()
+  const { isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, user } = useAuth()
   const [data, setData] = useState<AdminDashboardData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set())
 
-  // Check auth and admin status
+  // Check auth and admin status.
+  // #162: a failed restore (5xx, network) is not a sign-out — the session
+  // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated && !sessionFailed) {
       router.push('/auth/login')
       return
     }
@@ -81,7 +83,7 @@ export default function AdminPage() {
       router.push('/dashboard')
       return
     }
-  }, [authLoading, isAuthenticated, user, router])
+  }, [authLoading, isAuthenticated, sessionFailed, user, router])
 
   // Fetch admin data
   useEffect(() => {

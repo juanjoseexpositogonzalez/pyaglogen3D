@@ -104,6 +104,15 @@ interface AuthContextType {
   isRestoring: boolean
   /** True when the browser refuses local storage, so no session can be kept (#302). */
   storageBlocked: boolean
+  /**
+   * True when the mount-time restore failed for a reason that says nothing
+   * about the credential — a 5xx, a dropped connection (#162). The route
+   * guards must NOT expel: this is a failed read, not an ended session. A
+   * REFUSED refresh token is a genuinely ended session and keeps this false
+   * (the api layer clears the credential before throwing — a stored token
+   * after a failed restore is the proof the failure was transport).
+   */
+  sessionFailed: boolean
   isAuthenticated: boolean
   error: string | null
   login: (credentials: LoginCredentials) => Promise<void>
@@ -125,6 +134,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // signed-out screen in the tick before the stored token is read.
   const [isRestoring, setIsRestoring] = useState(true)
   const [storageBlocked, setStorageBlocked] = useState(false)
+  // #162: a failed restore is not an ended session — the guards read this
+  // to decide, and a user with a stored refresh token who could not be
+  // fetched stays on the page with a retry, not on the sign-in screen.
+  const [sessionFailed, setSessionFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
 
@@ -160,6 +173,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // When the server really does reject the token, `auth-api` has
         // already cleared it and signalled the end of the session; there is
         // nothing left for this handler to decide.
+        //
+        // #162: the aftermath is the distinction. A refresh token still in
+        // storage after the failure means the failure was transport — the
+        // guards must not expel. An empty storage means the api layer
+        // refused the credential: a genuinely ended session.
+        if (tokenStorage.hasRefreshToken()) {
+          setSessionFailed(true)
+        }
       } finally {
         setIsLoading(false)
         setIsRestoring(false)
@@ -291,6 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         isRestoring,
         storageBlocked,
+        sessionFailed,
         isAuthenticated,
         error,
         login,

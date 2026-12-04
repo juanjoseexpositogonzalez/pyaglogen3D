@@ -53,7 +53,7 @@ const delimiterOptions: { value: CsvColumnDelimiter; label: string }[] = [
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, isAuthenticated, updateProfile } = useAuth()
+  const { user, isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, updateProfile } = useAuth()
 
   const [decimal, setDecimal] = useState<CsvDecimalSeparator>('.')
   const [delimiter, setDelimiter] = useState<CsvColumnDelimiter>(',')
@@ -63,11 +63,13 @@ export default function SettingsPage() {
   >(null)
 
   // Redirect unauthenticated users — settings is account-scoped.
+  // #162: a failed restore (5xx, network) is not a sign-out — the session
+  // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated && !sessionFailed) {
       router.push('/auth/login')
     }
-  }, [authLoading, isAuthenticated, router])
+  }, [authLoading, isAuthenticated, sessionFailed, router])
 
   // Hydrate form state from the current user whenever it changes (initial
   // load + after a successful save when AuthContext refreshes the user).
