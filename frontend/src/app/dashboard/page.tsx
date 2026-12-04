@@ -47,8 +47,8 @@ export default function DashboardPage() {
           </Button>
         }
       >
-        The server did not answer. Your session is still here — a retry may
-        bring it back.
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
       </Callout>
     )
   }

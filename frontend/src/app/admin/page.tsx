@@ -144,6 +144,31 @@ export default function AdminPage() {
     return <LoadingScreen message="Checking authentication..." />
   }
 
+  /*
+    Issue 162 (round-1 rows JD-A-003/JD-B-002 of ledger 357f353b): with the
+    guard suppressed on a failed restore, this branch used to be a permanent
+    spinner claiming a redirect that would never come. A failed restore is a
+    NAMED state with a retry — the same honesty as the dashboard's branch.
+  */
+  if (sessionFailed && !isAuthenticated) {
+    return (
+      <div className="space-y-8">
+        <Callout
+          tone="danger"
+          title="Your session could not be confirmed"
+          action={
+            <Button variant="outline" onClick={() => void refreshUser()}>
+              Try again
+            </Button>
+          }
+        >
+          The server did not answer. Your session is still here — a retry may
+          bring it back.
+        </Callout>
+      </div>
+    )
+  }
+
   // Don't render if not authenticated or not admin
   if (!isAuthenticated || !user?.is_staff) {
     return <LoadingScreen message="Redirecting..." />

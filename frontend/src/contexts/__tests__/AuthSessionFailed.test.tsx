@@ -14,7 +14,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 
 // The same hoisted-mock shape the sibling suites use (AuthContext.test.tsx).
@@ -29,27 +29,30 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
 }))
 
-vi.mock('@/lib/auth-api', () => ({
-  authApi: {
-    refreshToken: (...args: unknown[]) => mockRefreshToken(...args),
-    getMe: (...args: unknown[]) => mockGetMe(...args),
-    login: vi.fn(),
-    logout: vi.fn(),
-  },
-  // A session genuinely refused: the credential is invalid, and the api layer
-  // clears it and signals the end — the context has nothing to decide.
-  onSessionEnd: vi.fn(),
-}))
+vi.mock('@/lib/auth-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth-api')>()
+  return {
+    ...actual,
+    authApi: {
+      refreshToken: (...args: unknown[]) => mockRefreshToken(...args),
+      getMe: (...args: unknown[]) => mockGetMe(...args),
+      login: vi.fn(),
+      logout: vi.fn(),
+    },
+  }
+})
 
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import { AuthApiError } from '@/lib/auth-api'
 
 function Probe() {
-  const { isLoading, user, sessionFailed } = useAuth()
+  const { isLoading, user, sessionFailed, refreshUser } = useAuth()
   return (
     <div>
       <p data-testid="state">
         {`loading=${String(isLoading)} user=${user?.email ?? 'none'} failed=${String(sessionFailed)}`}
       </p>
+      <button onClick={() => void refreshUser()}>retry</button>
     </div>
   )
 }
@@ -128,5 +131,66 @@ describe('sessionFailed: a failed restore is not an ended session (#162)', () =>
     await waitFor(() =>
       expect(state()).toBe('loading=false user=none failed=false'),
     )
+  })
+
+  /*
+    Round-1 rows JD-A-004/JD-B-001 (ledger 357f353b): the retry the Callout
+    offers must be a REAL recovery. The canonical failure is a down refresh
+    with no access token in memory — getMe alone would fly unauthenticated
+    and deterministically fail. The retry repeats the WHOLE restore, and the
+    flag clears on success.
+  */
+  it('the retry repeats the whole restore: refresh + me, and clears the flag', async () => {
+    localStorage.setItem('pyaglogen3d_refresh_token', 'stored')
+    // First attempt: the refresh fails with a 5xx — sessionFailed true.
+    mockRefreshToken.mockRejectedValueOnce(new Error('Service unavailable'))
+    renderProbe()
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=true'),
+    )
+
+    // The retry: refresh succeeds, then me succeeds — user back, flag cleared.
+    mockRefreshToken.mockResolvedValueOnce({ access: 'a' })
+    mockGetMe.mockResolvedValueOnce({ id: 'u1', email: 'ana@example.org' })
+    fireEvent.click(screen.getByText('retry'))
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=ana@example.org failed=false'),
+    )
+  })
+
+  it('the retry that fails again returns to the named failure, not a stuck lie', async () => {
+    localStorage.setItem('pyaglogen3d_refresh_token', 'stored')
+    mockRefreshToken.mockRejectedValue(new Error('Service unavailable'))
+    renderProbe()
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=true'),
+    )
+
+    fireEvent.click(screen.getByText('retry'))
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=true'),
+    )
+  })
+
+  /*
+    Round-1 rows JD-A-005/JD-B-004: a 401/403 from getMe after a successful
+    refresh is a refusal at the user endpoint — the session genuinely ended.
+  */
+  it('a 401 from /me after a successful refresh ends the session: the guard redirects', async () => {
+    localStorage.setItem('pyaglogen3d_refresh_token', 'stored')
+    mockRefreshToken.mockResolvedValue({ access: 'a' })
+    mockGetMe.mockRejectedValue(new AuthApiError('Authentication required', 401))
+
+    renderProbe()
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=false'),
+    )
+    // And the credential is cleared — the session is genuinely over.
+    expect(localStorage.getItem('pyaglogen3d_refresh_token')).toBeNull()
   })
 })

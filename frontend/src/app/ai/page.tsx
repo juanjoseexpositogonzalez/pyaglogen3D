@@ -109,7 +109,7 @@ const SUGGESTIONS = [
 
 export default function AIAssistantPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed } = useAuth()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -154,12 +154,20 @@ export default function AIAssistantPage() {
   const recentSimulations: RecentSimulation[] =
     recentSimulationsData?.simulations ?? []
 
+  /*
+    Issue 162 (round-1 row JD-B-006 of ledger 357f353b): the expulsion path
+    the issue names is unqualified by page — a failed restore (5xx with the
+    credentials intact) must not land the user on the sign-in screen here
+    either. The AI page's own access gate (below) renders its named failure
+    for a session that could not be confirmed; the guard only redirects on a
+    genuinely ended session.
+  */
   // Auth redirect
   useEffect(() => {
-    if (!authLoading && !user) {
+    if (!authLoading && !user && !sessionFailed) {
       router.push('/auth/login')
     }
-  }, [user, authLoading, router])
+  }, [user, authLoading, sessionFailed, router])
 
   // Initial load
   useEffect(() => {

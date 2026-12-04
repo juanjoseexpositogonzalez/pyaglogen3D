@@ -220,3 +220,38 @@ describe('Settings', () => {
     expect(source).not.toContain('ui/card')
   })
 })
+
+describe('the settings page names a failed restore instead of lying (#162)', () => {
+  it('a failed restore shows the failure and a retry — no fake Redirecting spinner', () => {
+    const refreshUser = vi.fn()
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      isAuthenticated: false,
+      sessionFailed: true,
+      refreshUser,
+      updateProfile: vi.fn(),
+    })
+    render(<SettingsPage />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toMatch(/could not be confirmed|failed/i)
+    expect(screen.queryByText(/redirecting to login/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(refreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('a genuinely signed-out visitor still gets the redirecting state', () => {
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      isAuthenticated: false,
+      sessionFailed: false,
+      updateProfile: vi.fn(),
+    })
+    render(<SettingsPage />)
+
+    expect(screen.getByText(/redirecting to login/i)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

@@ -79,7 +79,7 @@ describe('the dashboard guard does not expel on a failed restore (#162)', () => 
     render(<DashboardPage />)
 
     const alert = screen.getByRole('alert')
-    expect(alert.textContent).toMatch(/could not|failed/i)
+    expect(alert.textContent).toMatch(/could not be reached|answered with an error/i)
     const retry = screen.getByRole('button', { name: /try again|retry/i })
     fireEvent.click(retry)
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
