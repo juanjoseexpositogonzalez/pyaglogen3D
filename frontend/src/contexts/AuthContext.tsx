@@ -305,16 +305,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     /*
-      Issue 162 (round-1 rows JD-A-004/JD-B-001/JD-B-005 of ledger 357f353b):
-      the retry the failure Callout offers must be a REAL recovery path — the
-      canonical failure is a down refresh with no access token in memory, so
-      getMe alone would fly unauthenticated and deterministically fail. The
-      retry repeats the WHOLE restore (refresh, then me), clears sessionFailed
-      FIRST (a stale true flag would keep the guards from ever expelling
-      again), and clears it again on success so a recovered session behaves
-      like one that never failed.
+      Issue 162 (round-1 rows JD-A-004/JD-B-001/JD-B-005 of ledger 357f353b;
+      round-2 regression the re-judgment caught): the retry repeats the WHOLE
+      restore (refresh, then me — the canonical failure is a down refresh
+      with no access token in memory, and getMe alone would fly
+      unauthenticated and deterministically fail). sessionFailed clears ONLY
+      on resolution: clearing it at the START made the in-flight retry
+      indistinguishable from a genuinely ended session for the ticks the
+      refresh was travelling — the guards redirected the user to sign-in in
+      the middle of a retry they had just clicked (measured by the round-2
+      regression witness). While the retry is in flight the state is still
+      "failed restore, retrying" — the flag stays true, the page stays put.
     */
-    setSessionFailed(false)
     try {
       if (tokenStorage.hasRefreshToken()) {
         await authApi.refreshToken()
@@ -334,6 +336,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         if (tokenStorage.hasRefreshToken()) {
           setSessionFailed(true)
+        } else {
+          // The credential is gone: the session genuinely ended during the
+          // retry (refreshToken's clear-before-throw, or a me-refusal that
+          // cleared it above). The flag must clear so the guards redirect —
+          // a stale true would keep a dead session's page up forever.
+          setSessionFailed(false)
         }
       } catch {
         // Storage refused the probe (#302): not an expulsion case.

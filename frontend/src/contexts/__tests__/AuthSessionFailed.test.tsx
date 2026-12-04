@@ -193,4 +193,65 @@ describe('sessionFailed: a failed restore is not an ended session (#162)', () =>
     // And the credential is cleared — the session is genuinely over.
     expect(localStorage.getItem('pyaglogen3d_refresh_token')).toBeNull()
   })
+
+  /*
+    Round-2 regression (JD-A-004/JD-B-001 re-judgment): the retry cleared
+    sessionFailed at its START, so while the refresh was in flight the
+    guards saw a genuinely-ended session and redirected the user to
+    sign-in in the middle of a retry they had just clicked. The flag stays
+    true while the retry is in flight; it clears only on resolution.
+  */
+  it('during an in-flight retry the guard does not redirect: the flag holds until resolution', async () => {
+    localStorage.setItem('pyaglogen3d_refresh_token', 'stored')
+    // Initial restore fails — the failure Callout shows.
+    mockRefreshToken.mockRejectedValueOnce(new Error('Service unavailable'))
+    renderProbe()
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=true'),
+    )
+
+    // The retry: the refresh hangs in flight, then succeeds.
+    let release!: () => void
+    mockRefreshToken.mockImplementationOnce(
+      () => new Promise((r) => { release = () => r({ access: 'a' } as never) }),
+    )
+    mockGetMe.mockResolvedValueOnce({ id: 'u1', email: 'ana@example.org' })
+    fireEvent.click(screen.getByText('retry'))
+
+    // In-flight: the flag HOLDS — the guard does not treat a retry in
+    // flight as an ended session (the regression redirected here).
+    await new Promise((r) => setTimeout(r, 0))
+    expect(state()).toBe('loading=false user=none failed=true')
+
+    // Resolution: the flag clears with the user back.
+    release()
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=ana@example.org failed=false'),
+    )
+  })
+
+  it('a genuine session end DURING the retry clears the flag: the guards redirect', async () => {
+    localStorage.setItem('pyaglogen3d_refresh_token', 'stored')
+    mockRefreshToken.mockRejectedValueOnce(new Error('Service unavailable'))
+    renderProbe()
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=true'),
+    )
+
+    // The retry: the refresh token was revoked while the user waited —
+    // refreshToken's clear-before-throw runs during the retry.
+    mockRefreshToken.mockImplementationOnce(async () => {
+      localStorage.removeItem('pyaglogen3d_refresh_token')
+      throw new Error('Token refresh failed')
+    })
+    fireEvent.click(screen.getByText('retry'))
+
+    await waitFor(() =>
+      expect(state()).toBe('loading=false user=none failed=false'),
+    )
+    // The credential is gone — the guards can redirect now.
+    expect(localStorage.getItem('pyaglogen3d_refresh_token')).toBeNull()
+  })
 })
