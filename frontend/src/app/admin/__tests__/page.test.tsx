@@ -496,3 +496,36 @@ describe('Admin users', () => {
     expect(source).not.toContain('ui/card')
   })
 })
+
+describe('the admin page names a failed restore instead of lying (#162)', () => {
+  it('a failed restore shows the failure and a retry — no fake Redirecting spinner', () => {
+    const refreshUser = vi.fn()
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      isAuthenticated: false,
+      sessionFailed: true,
+      refreshUser,
+    })
+    render(<AdminPage />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toMatch(/could not be confirmed|failed/i)
+    expect(screen.queryByText(/^redirecting/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(refreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('a genuinely signed-out visitor still gets the redirecting state', () => {
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      isAuthenticated: false,
+      sessionFailed: false,
+    })
+    render(<AdminPage />)
+
+    expect(screen.getByText(/^redirecting/i)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

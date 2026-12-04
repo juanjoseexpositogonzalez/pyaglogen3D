@@ -104,6 +104,15 @@ interface AuthContextType {
   isRestoring: boolean
   /** True when the browser refuses local storage, so no session can be kept (#302). */
   storageBlocked: boolean
+  /**
+   * True when the mount-time restore failed for a reason that says nothing
+   * about the credential — a 5xx, a dropped connection (#162). The route
+   * guards must NOT expel: this is a failed read, not an ended session. A
+   * REFUSED refresh token is a genuinely ended session and keeps this false
+   * (the api layer clears the credential before throwing — a stored token
+   * after a failed restore is the proof the failure was transport).
+   */
+  sessionFailed: boolean
   isAuthenticated: boolean
   error: string | null
   login: (credentials: LoginCredentials) => Promise<void>
@@ -125,6 +134,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // signed-out screen in the tick before the stored token is read.
   const [isRestoring, setIsRestoring] = useState(true)
   const [storageBlocked, setStorageBlocked] = useState(false)
+  // #162: a failed restore is not an ended session — the guards read this
+  // to decide, and a user with a stored refresh token who could not be
+  // fetched stays on the page with a retry, not on the sign-in screen.
+  const [sessionFailed, setSessionFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
 
@@ -140,8 +153,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // mode and "block all cookies" make `localStorage.getItem` throw a
         // SecurityError. Read outside this `try`, it escaped before the `finally`
         // and left both flags true for as long as the tab lived — the app behind
-        // its loading gate and the sign-in button dead, saying "Sign In" with no
-        // reason on the screen (#246).
+// its loading gate and the sign-in button dead, saying "Sign In" with no
+// reason on the screen (#246).
         // #302: a browser that refuses storage can never keep a session. Probe
         // once, so the form can say so instead of blaming the credential.
         setStorageBlocked(!tokenStorage.isAvailable())
@@ -160,6 +173,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // When the server really does reject the token, `auth-api` has
         // already cleared it and signalled the end of the session; there is
         // nothing left for this handler to decide.
+        //
+        // Issue 162 (round-1 rows JD-A-001/JD-B-003 of ledger 357f353b): the
+        // distinction reads the aftermath, and reading the aftermath must
+        // itself be storage-proof — in a browser that refuses storage the
+        // probe would re-throw the SecurityError it was caught to absorb
+        // (#302). Such a browser has no session to restore and no session
+        // to fail: false, quietly.
+        //
+        // Issue 162 (round-1 row JD-A-005/JD-B-004): the aftermath
+        // distinction holds for REFUSALS AT THE REFRESH ENDPOINT (the api
+        // layer clears the token before throwing there). A 401/403 from
+        // getMe after a successful refresh is a refusal at the user
+        // endpoint — the session genuinely ended: clear the credential
+        // ourselves, flag the end, and let the guards redirect.
+        if (err instanceof AuthApiError && (err.status === 401 || err.status === 403)) {
+          // A refusal that did NOT travel through refreshToken's own
+          // clear-before-throw: the refresh succeeded, the me endpoint
+          // refused. The session is over; treat it exactly like the api
+          // layer would have.
+          tokenStorage.clearTokens()
+          setSessionFailed(false)
+        } else {
+          try {
+            if (tokenStorage.hasRefreshToken()) {
+              setSessionFailed(true)
+            }
+          } catch {
+            // Storage refused to answer the aftermath probe too (#302):
+            // no session to fail — this is not an expulsion case.
+          }
+        }
       } finally {
         setIsLoading(false)
         setIsRestoring(false)
@@ -235,6 +279,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await authApi.logout()
     } finally {
       setUser(null)
+      // Issue 162 (JD-B-005): a deliberate logout is a session change — the
+      // failure flag must not survive it (a stale true would keep the
+      // guards from expelling on the NEXT genuine end).
+      setSessionFailed(false)
       setIsLoading(false)
       router.push('/auth/login')
     }
@@ -256,12 +304,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const refreshUser = useCallback(async () => {
+    /*
+      Issue 162 (round-1 rows JD-A-004/JD-B-001/JD-B-005 of ledger 357f353b;
+      round-2 regression the re-judgment caught): the retry repeats the WHOLE
+      restore (refresh, then me — the canonical failure is a down refresh
+      with no access token in memory, and getMe alone would fly
+      unauthenticated and deterministically fail). sessionFailed clears ONLY
+      on resolution: clearing it at the START made the in-flight retry
+      indistinguishable from a genuinely ended session for the ticks the
+      refresh was travelling — the guards redirected the user to sign-in in
+      the middle of a retry they had just clicked (measured by the round-2
+      regression witness). While the retry is in flight the state is still
+      "failed restore, retrying" — the flag stays true, the page stays put.
+    */
     try {
+      if (tokenStorage.hasRefreshToken()) {
+        await authApi.refreshToken()
+      }
       const userData = await authApi.getMe()
       setUser(userData)
+      setSessionFailed(false)
     } catch (err) {
-      // If we can't fetch user, they're probably logged out
+      /*
+        A refusal that travelled through refreshToken's clear-before-throw,
+        or a 401/403 from me with the credential gone: the session is
+        genuinely over — the guards redirect on the cleared flag. Anything
+        else leaves the token in storage: a failed read, sessionFailed back
+        to true, the retry still honest.
+      */
       setUser(null)
+      try {
+        if (tokenStorage.hasRefreshToken()) {
+          setSessionFailed(true)
+        } else {
+          // The credential is gone: the session genuinely ended during the
+          // retry (refreshToken's clear-before-throw, or a me-refusal that
+          // cleared it above). The flag must clear so the guards redirect —
+          // a stale true would keep a dead session's page up forever.
+          setSessionFailed(false)
+        }
+      } catch {
+        // Storage refused the probe (#302): not an expulsion case.
+      }
     }
   }, [])
 
@@ -291,6 +375,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         isRestoring,
         storageBlocked,
+        sessionFailed,
         isAuthenticated,
         error,
         login,

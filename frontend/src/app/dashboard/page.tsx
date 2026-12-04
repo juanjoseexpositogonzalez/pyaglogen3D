@@ -17,17 +17,40 @@ import { FolderOpen, Plus, Atom, ImageIcon } from 'lucide-react'
 
 export default function DashboardPage() {
   const router = useRouter()
-  const { isAuthenticated, isLoading: authLoading } = useAuth()
+  const { isAuthenticated, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const { data, isLoading, error } = useProjects()
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    // Issue 162: a failed restore (5xx, network drop) is not a sign-out — the
+    // session's credentials are intact; expelling the user onto the sign-in
+    // screen for a server hiccup was the defect. Only a genuinely ended
+    // session redirects.
+    if (!authLoading && !isAuthenticated && !sessionFailed) {
       router.push('/auth/login')
     }
-  }, [authLoading, isAuthenticated, router])
+  }, [authLoading, isAuthenticated, sessionFailed, router])
 
   if (authLoading) {
     return <LoadingScreen message="Checking authentication..." />
+  }
+
+  if (sessionFailed && !isAuthenticated) {
+    // The session is intact; the server could not be reached to prove it.
+    // The way forward is a retry, not the sign-in screen (issue 162).
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button variant="outline" onClick={() => void refreshUser()}>
+            Try again
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
   }
 
   // Don't render dashboard content if not authenticated
