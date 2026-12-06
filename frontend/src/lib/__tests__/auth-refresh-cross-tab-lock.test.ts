@@ -22,19 +22,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authApi } from '../auth-api'
+import { authApi, REFRESH_TIMEOUT_MS } from '../auth-api'
 import { tokenStorage } from '../token-storage'
-
-/** Resolves only when the test says so. */
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (reason?: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
 
 const refreshCalls = () =>
   (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
@@ -118,5 +107,108 @@ describe('refreshToken with an origin-wide lock (#160)', () => {
 
     expect(result).toEqual({ access: 'access-2' })
     expect(refreshCalls()).toHaveLength(1)
+  })
+
+  /*
+    Round-1 rows JD-A-001/JD-B-001 (ledger b42f0bb6): the timer used to live
+    until the finally, so an attempt that legitimately ran longer than
+    REFRESH_TIMEOUT_MS and failed was misclassified as a wait timeout and
+    silently re-run OUTSIDE the lock — presenting a possibly-blacklisted
+    token, the exact expulsion class this change removes. The timer now
+    stops at GRANT: a slow failed attempt is its own error, never a
+    re-run.
+  */
+  it('a long in-lock attempt that fails is NOT re-run outside the lock', async () => {
+    vi.useFakeTimers()
+    const locks = makeLocks()
+    vi.stubGlobal('navigator', { locks })
+    // The fetch inside the lock fails — slowly (beyond REFRESH_TIMEOUT_MS).
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => {
+        await new Promise((r) => setTimeout(r, REFRESH_TIMEOUT_MS + 1000))
+        return { ok: false, status: 503 } as Response
+      },
+    )
+
+    const attempt = authApi.refreshToken()
+    // Advance past the attempt's own duration and let it settle.
+    const settled = attempt.catch(() => 'failed')
+    await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS + 2000)
+
+    // The failure propagated as the 503 it is — not re-run, not swallowed.
+    await expect(settled).resolves.toBe('failed')
+    // EXACTLY one refresh call: no second outside-the-lock attempt.
+    expect(refreshCalls()).toHaveLength(1)
+
+    vi.useRealTimers()
+  })
+
+  /*
+    Round-1 rows JD-A-002/JD-B-002: the abort-to-fallback branch — the exact
+    path the contract singles out ("the fallback must never end the session")
+    — had zero coverage. A wait that never grants aborts at the bound and the
+    refresh proceeds WITHOUT the lock.
+  */
+  it('a wait that never grants aborts to the unlocked fallback — no session end', async () => {
+    vi.useFakeTimers()
+    // A lock that never grants: the request hangs until the signal aborts,
+    // then rejects with the AbortError the Web Locks API specifies.
+    const locks = {
+      request: vi.fn(
+        (
+          _name: string,
+          options: { signal?: AbortSignal },
+          _callback: () => Promise<unknown>,
+        ) =>
+          new Promise((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The lock request was aborted.', 'AbortError'))
+            })
+          }),
+      ),
+    }
+    vi.stubGlobal('navigator', { locks })
+    // The fallback fetch succeeds.
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ access: 'access-fallback' }),
+    } as Response)
+
+    const attempt = authApi.refreshToken()
+    // Past the acquisition bound: the wait aborts, the fallback runs.
+    await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS + 100)
+
+    const result = await attempt
+
+    // The refresh completed — through the unlocked fallback.
+    expect(result).toEqual({ access: 'access-fallback' })
+    expect(refreshCalls()).toHaveLength(1)
+    // And the session never ended: the token is still in storage.
+    expect(tokenStorage.getRefreshToken()).toBe('refresh-1')
+
+    vi.useRealTimers()
+  })
+
+  /*
+    Round-1 row JD-B-003: the in-lock fetch carries its own bound, so a
+    stalled request cannot hold the origin-wide lock for minutes while
+    every other tab falls back.
+  */
+  it('the in-lock fetch carries a bounded signal', async () => {
+    const locks = makeLocks()
+    vi.stubGlobal('navigator', { locks })
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ access: 'access-2' }),
+    } as Response)
+
+    await authApi.refreshToken()
+
+    const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([url]) => String(url).includes('/auth/token/refresh/'),
+    ) as [string, RequestInit]
+    expect(init.signal).toBeDefined()
   })
 })

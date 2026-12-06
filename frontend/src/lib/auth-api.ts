@@ -235,7 +235,24 @@ export const authApi = {
         return (await locks.request(
           'pyaglogen3d-refresh',
           { signal: controller.signal },
-          attempt,
+          /*
+            The timer stops the moment the lock is GRANTED (round-1 rows
+            JD-A-001/JD-B-001, ledger b42f0bb6): the signal measures ONLY the
+            acquisition wait. With the timer living until the finally, an
+            attempt that legitimately ran longer than REFRESH_TIMEOUT_MS
+            and failed (a slow 5xx, a drop after the server rotated the
+            token) entered the catch with aborted===true, was misclassified
+            as a wait timeout, and was silently re-run OUTSIDE the lock —
+            presenting the now-blacklisted token and ending the session on
+            the slow-failure path, the exact class this change removes.
+            The Web Locks spec: aborting after grant does not affect the
+            request; the attempt's own rejection propagates — and now it
+            propagates classified as what it is.
+          */
+          async () => {
+            clearTimeout(timer)
+            return attempt()
+          },
         )) as { access: string }
       } catch (err) {
         if (controller.signal.aborted) {
@@ -273,10 +290,28 @@ export const authApi = {
           throw new AuthApiError('No refresh token available', 401)
         }
 
+        /*
+          #160 (round-1 row JD-B-003, ledger b42f0bb6): the in-lock fetch gets
+          its own bound. A request stalled past every timeout (a TCP black
+          hole) would otherwise hold the origin-wide lock for minutes while
+          every other tab's wait aborts into the unlocked fallback — the
+          cross-tab window silently reopened origin-wide for the whole
+          stall. The bound is the same REFRESH_TIMEOUT_MS the rest of the
+          cycle lives by: the request cannot outlive the cycle it serves.
+          AbortSignal.timeout ships wherever navigator.locks does; where it
+          does not exist, the fetch behaves as today (that environment is
+          the no-locks fallback already).
+        */
+        const inLockSignal =
+          typeof AbortSignal !== 'undefined' &&
+          typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(REFRESH_TIMEOUT_MS)
+            : undefined
         const response = await fetch(`${API_URL}/auth/token/refresh/`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refresh: presented }),
+          ...(inLockSignal ? { signal: inLockSignal } : {}),
         })
 
         if (!response.ok) {
