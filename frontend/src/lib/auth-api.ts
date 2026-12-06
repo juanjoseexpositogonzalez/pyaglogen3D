@@ -29,6 +29,17 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1
 let refreshInFlight: Promise<{ access: string }> | null = null
 
 /**
+ * #160: the Web Locks API's request method, locally typed — jsdom and older
+ * browsers do not carry navigator.locks, so the type is ours, and its
+ * absence at runtime is the fallback path, not an error.
+ */
+type LockRequest = (
+  name: string,
+  options: { signal?: AbortSignal },
+  callback: () => Promise<unknown>,
+) => Promise<unknown>
+
+/**
  * How long a caller waits for the shared refresh before giving up.
  *
  * Giving up is not cancelling: the request keeps running and the server may
@@ -188,6 +199,58 @@ export const authApi = {
 
     const startedUnder = sessionGeneration
 
+    /*
+      #160: one origin-wide refresh at a time. The #122 coalescing above
+      is per-TAB (this module's variable) — two tabs are two processes that
+      share credentials in localStorage and nothing else, and with rotation
+      + blacklisting the surviving 1-in-8 expulsion is a cross-tab
+      collision. The Web Locks API lock covers the WHOLE refresh cycle —
+      presenting the token, the request, and the write of the rotated
+      tokens — because the window the issue measured is precisely "between
+      receiving the token and saving it". Where navigator.locks does not
+      exist, the fallback is today's behavior exactly (the #122
+      retry-with-wait): degrading to closing the session is forbidden by
+      the contract, and never happens — the absence of a lock is the
+      pre-lock status quo, not a failure.
+
+      The lock's WAIT is bounded: an AbortController times the acquisition,
+      so a hung holder (a tab that acquired the lock and froze before
+      releasing) cannot hang every other tab of the origin waiting for it —
+      the #122 lesson carried to the cross-tab plane. A caller whose wait
+      aborts proceeds WITHOUT the lock (last resort, same as the fallback):
+      better a rare retry race than a permanently wedged tab.
+    */
+    const withOriginLock = async (
+      attempt: () => Promise<{ access: string }>,
+    ): Promise<{ access: string }> => {
+      const locks =
+        typeof navigator !== 'undefined'
+          ? (navigator as { locks?: { request: LockRequest } }).locks
+          : undefined
+      if (!locks) return attempt()
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS)
+      try {
+        return (await locks.request(
+          'pyaglogen3d-refresh',
+          { signal: controller.signal },
+          attempt,
+        )) as { access: string }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          // The lock wait timed out — not the session's fault. Proceed
+          // without the lock (the fallback path): the attempt may still
+          // collide and retry, which is the pre-lock behavior, never an
+          // expulsion for waiting.
+          return attempt()
+        }
+        throw err
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
     const run = (async () => {
       // `allowRetry` is what bounds recovery to a single extra attempt: a
       // credential the server keeps rejecting has to end the session promptly
@@ -261,7 +324,12 @@ export const authApi = {
       // A transport failure never reaches the checks above, and must not:
       // the request never got an answer, so it says nothing about the
       // credential. It propagates with the credentials untouched.
-      return attempt(true)
+      //
+      // #160: the WHOLE cycle — present, request, write — runs inside the
+      // origin-wide lock when the Web Locks API exists: the second tab
+      // reads storage only after the first tab's write, which removes the
+      // cross-tab window the 1-in-8 collision measured.
+      return withOriginLock(() => attempt(true))
     })()
 
     // The slot holds the request itself, not the bounded wait: a caller whose
