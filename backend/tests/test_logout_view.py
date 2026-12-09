@@ -23,6 +23,7 @@ import uuid
 from typing import Any
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework.response import Response as DRFResponse
 from rest_framework.test import APIClient
@@ -125,3 +126,57 @@ class TestLogoutByPossession:
             reverse("token-refresh"), {"refresh": str(bob_refresh)}, format="json"
         )
         assert bob_response.status_code == 200
+
+
+@pytest.mark.django_db
+class TestLogoutExpiredAccessHeader:
+    """
+    Round-1 row JD-A-001 (ledger aad7c1e8): the CRITICAL blind spot. The
+    test settings replace DEFAULT_AUTHENTICATION_CLASSES with Session
+    Authentication, so no witness in this suite ever runs the JWT
+    authenticator that produced the production 401 — the frontend always
+    sends an (expired) Bearer header while it has a token in memory, and
+    DRF authenticates BEFORE it checks permissions. These witnesses force
+    the production authenticator and pin the contract: the logout must
+    succeed with an EXPIRED access token in the header, because
+    possession travels in the body and the endpoint runs no authenticator.
+    """
+
+    @override_settings(
+        REST_FRAMEWORK={
+            "DEFAULT_AUTHENTICATION_CLASSES": [
+                "rest_framework_simplejwt.authentication.JWTAuthentication",
+            ],
+        }
+    )
+    def test_expired_access_header_still_revokes(self) -> None:
+        """The issue's own laptop case, end to end with the production
+        authenticator active: an EXPIRED access in the header must not
+        stop the revocation."""
+        user = _make_user()
+        # An EXPIRED access token: zero lifetime at issue time, so it is
+        # expired the moment it exists — the exact artifact an expired
+        # session produces.
+        from datetime import timedelta
+
+        from rest_framework_simplejwt.settings import api_settings
+
+        original = api_settings.ACCESS_TOKEN_LIFETIME
+        api_settings.ACCESS_TOKEN_LIFETIME = timedelta(seconds=0)
+        try:
+            refresh = RefreshToken.for_user(user)
+            expired_access = str(refresh.access_token)
+        finally:
+            api_settings.ACCESS_TOKEN_LIFETIME = original
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired_access}")
+
+        response = _logout(client, {"refresh": str(refresh)})
+
+        assert response.status_code == 200
+        assert response.json()["revoked"] is True
+        refresh_client = APIClient()
+        refresh_response = refresh_client.post(
+            reverse("token-refresh"), {"refresh": str(refresh)}, format="json"
+        )
+        assert refresh_response.status_code == 401

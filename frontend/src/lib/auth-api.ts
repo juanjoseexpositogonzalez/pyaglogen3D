@@ -183,9 +183,10 @@ export const authApi = {
       // The local session is already gone. Failing to tell the server is
       // worth neither an error to the user nor keeping them signed in.
       //
-      // Known residual: if the access token had already expired, the server
-      // still refuses and the refresh token survives. Revoking without a
-      // valid access token needs a backend change, which this one excludes.
+      // The backend now revokes by possession (issue 164): the refresh
+      // token in this body is the credential, and an expired access
+      // token in the Authorization header no longer stops the revocation
+      // (the endpoint runs no authenticator).
     })
   },
 

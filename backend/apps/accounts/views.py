@@ -17,6 +17,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import EmailVerificationToken
@@ -199,23 +200,50 @@ class LogoutView(APIView):
 
     permission_classes = [AllowAny]
     throttle_classes = [LogoutAnonThrottle]
+    # Round-1 row JD-A-001 (ledger aad7c1e8): possession travels in the
+    # BODY, and no authenticator may run before it. DRF executes
+    # perform_authentication() BEFORE check_permissions(), so with the
+    # default JWTAuthentication still active, an EXPIRED access token in
+    # the Authorization header (which the frontend always sends while it
+    # has one in memory) raised 401 before this view body ever ran — the
+    # issue's own laptop case, unfixed by AllowAny alone. No authenticator
+    # on this endpoint: the refresh token in the body is the credential.
+    authentication_classes: list[type] = []
 
     def post(self, request: Request) -> Response:
         refresh_token = request.data.get("refresh")
         revoked = False
         if refresh_token:
             try:
-                token = RefreshToken(str(refresh_token))
-                # RefreshToken() verifies the signature; blacklist() is a
-                # no-op on a token already blacklisted (the outstanding
-                # check), so the double logout is naturally idempotent.
+                # Constructing RefreshToken from an already-blacklisted
+                # token RAISES TokenError inside the constructor (verify()
+                # checks the blacklist), and an invalid or expired one
+                # raises too — the except branch below is what answers the
+                # double logout and the visitor cases, not a blacklist()
+                # no-op (round-1 row JD-A-004).
+                token: RefreshToken = RefreshToken(refresh_token)
                 token.blacklist()
                 revoked = True
-            except Exception:
+            except TokenError:
                 # Invalid, expired, or already blacklisted: the logout's
                 # postcondition (this session does not work) already
                 # holds. revoked stays false — the honest answer.
                 pass
+            except Exception:
+                # Round-1 rows JD-A-005/JD-B-001: an infrastructure
+                # failure inside token.blacklist() (DB down, constraint
+                # error) leaves the token LIVE — answering 200 here would
+                # silently reproduce the exact #164 harm this view exists
+                # to remove. Log it and surface it: the client (whose
+                # credentials were about to be wiped) must know the
+                # revocation did not happen.
+                logger.exception(
+                    "Logout revocation failed for a presented refresh token"
+                )
+                return Response(
+                    {"revoked": False, "detail": "Revocation failed"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
         return Response({"revoked": revoked})
 
