@@ -15,7 +15,9 @@ from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import EmailVerificationToken
@@ -153,23 +155,97 @@ class LoginView(APIView):
         )
 
 
+class LogoutAnonThrottle(AnonRateThrottle):  # type: ignore[misc]
+    """Hygiene for an unauthenticated endpoint (#164).
+
+    Guessing a JWT is computationally infeasible, so this is not a real
+    defense — it keeps the endpoint from being hammerable the way any
+    open endpoint should not be.
+    """
+
+    rate = "30/min"
+
+
 class LogoutView(APIView):
     """
-    Blacklist the refresh token to log out.
+    Blacklist the refresh token to log out (#164: by possession).
+
+    The endpoint used to require a valid ACCESS token to accept the
+    revocation — but the access lives 15 minutes and the refresh 7 days,
+    so there was a window in which the user had a practical session they
+    COULD NOT revoke: the logout went out, the server answered 401, and
+    the refresh stayed alive for whoever held it while the client had
+    already wiped its credentials.
+
+    Revocation by possession: whoever holds the refresh token has the
+    authority to revoke it. Possession IS the authority model (the same
+    one as revoking an API key by presenting the API key):
+
+    - Without the token, nobody can revoke anything: a JWT cannot be
+      guessed, so there is no vector against other sessions.
+    - With the token, the holder already owns the session entirely —
+      revoking it is the LEAST harmful thing they can do, and rotation's
+      blacklisting detects reuse of a rotated token: revoking a stolen
+      token HELPS the victim.
+
+    The presented refresh is validated locally (signature + blacklist
+    state), blacklisted when live, and the answer is honest —
+    ``revoked: true/false`` — with an idempotent 200: an invalid,
+    expired or already-blacklisted token satisfies the logout's own
+    postcondition (your session does not work), there is nothing left
+    to revoke, and no validity information leaks that the refresh
+    endpoint does not already publish. The refresh endpoint is a
+    complete validity oracle by design; this one adds nothing to it.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
+    throttle_classes = [LogoutAnonThrottle]
+    # Round-1 row JD-A-001 (ledger aad7c1e8): possession travels in the
+    # BODY, and no authenticator may run before it. DRF executes
+    # perform_authentication() BEFORE check_permissions(), so with the
+    # default JWTAuthentication still active, an EXPIRED access token in
+    # the Authorization header (which the frontend always sends while it
+    # has one in memory) raised 401 before this view body ever ran — the
+    # issue's own laptop case, unfixed by AllowAny alone. No authenticator
+    # on this endpoint: the refresh token in the body is the credential.
+    authentication_classes: list[type] = []
 
     def post(self, request: Request) -> Response:
-        try:
-            refresh_token = request.data.get("refresh")
-            if refresh_token:
-                token = RefreshToken(refresh_token)
+        refresh_token = request.data.get("refresh")
+        revoked = False
+        if refresh_token:
+            try:
+                # Constructing RefreshToken from an already-blacklisted
+                # token RAISES TokenError inside the constructor (verify()
+                # checks the blacklist), and an invalid or expired one
+                # raises too — the except branch below is what answers the
+                # double logout and the visitor cases, not a blacklist()
+                # no-op (round-1 row JD-A-004).
+                token: RefreshToken = RefreshToken(refresh_token)
                 token.blacklist()
-        except Exception:
-            pass  # Token might already be blacklisted or invalid
+                revoked = True
+            except TokenError:
+                # Invalid, expired, or already blacklisted: the logout's
+                # postcondition (this session does not work) already
+                # holds. revoked stays false — the honest answer.
+                pass
+            except Exception:
+                # Round-1 rows JD-A-005/JD-B-001: an infrastructure
+                # failure inside token.blacklist() (DB down, constraint
+                # error) leaves the token LIVE — answering 200 here would
+                # silently reproduce the exact #164 harm this view exists
+                # to remove. Log it and surface it: the client (whose
+                # credentials were about to be wiped) must know the
+                # revocation did not happen.
+                logger.exception(
+                    "Logout revocation failed for a presented refresh token"
+                )
+                return Response(
+                    {"revoked": False, "detail": "Revocation failed"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
-        return Response({"message": "Successfully logged out."})
+        return Response({"revoked": revoked})
 
 
 class MeView(generics.RetrieveUpdateAPIView):
