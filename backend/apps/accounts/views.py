@@ -155,7 +155,7 @@ class LoginView(APIView):
         )
 
 
-class LogoutAnonThrottle(AnonRateThrottle):
+class LogoutAnonThrottle(AnonRateThrottle):  # type: ignore[misc]
     """Hygiene for an unauthenticated endpoint (#164).
 
     Guessing a JWT is computationally infeasible, so this is not a real
