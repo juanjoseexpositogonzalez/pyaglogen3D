@@ -171,7 +171,11 @@ export default function AIAssistantPage() {
 
   // Initial load
   useEffect(() => {
-    checkAccessAndLoadData()
+    let cancelled = false
+    checkAccessAndLoadData(cancelled)
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   // Auto-scroll
@@ -186,28 +190,40 @@ export default function AIAssistantPage() {
     return () => clearInterval(interval)
   }, [hasAccess])
 
-  async function checkAccessAndLoadData() {
+  /*
+    #419: the access check is a fire-and-forget chain with no cancellation, so
+    under load its continuation (`setHasAccess(true)`) can land after the tree
+    unmounted — and an `enabled` flip on a still-live observer fires the
+    recent-simulations query after the test (or the page) is gone. The
+    `cancelled` flag is the same pattern AppShell's session effect uses; it
+    also stops the setState-after-unmount the chain could produce in the app
+    itself.
+  */
+  async function checkAccessAndLoadData(cancelled: boolean) {
     try {
       const accessResponse = await aiApi.checkAccess()
+      if (cancelled) return
       setHasAccess(accessResponse.has_access)
       if (accessResponse.has_access) {
-        await loadData()
+        await loadData(cancelled)
       } else {
         setIsLoading(false)
       }
     } catch {
+      if (cancelled) return
       setHasAccess(false)
       setIsLoading(false)
     }
   }
 
-  async function loadData() {
+  async function loadData(cancelled: boolean) {
     try {
       setIsLoading(true)
       const [providersRes, projectsRes] = await Promise.all([
         aiApi.listProviders(),
         projectsApi.list(),
       ])
+      if (cancelled) return
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
@@ -220,9 +236,9 @@ export default function AIAssistantPage() {
         loadNotifications(),
       ])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load data')
+      if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
-      setIsLoading(false)
+      if (!cancelled) setIsLoading(false)
     }
   }
 

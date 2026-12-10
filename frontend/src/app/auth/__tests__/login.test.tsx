@@ -358,6 +358,11 @@ describe('sign-in screen', () => {
 
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toMatch(/did not grant access/i)
+
+    // #419: the URL is file-global state that outlives this test —
+    // nothing restored it, so under a shuffled order a later test
+    // inherited this alert in its initial DOM.
+    window.history.replaceState({}, '', '/auth/login')
   })
 
   it('carries an unrecognised provider error into the notice instead of swallowing it', () => {
@@ -366,6 +371,11 @@ describe('sign-in screen', () => {
     render(<LoginPage />)
 
     expect(screen.getByRole('alert').textContent).toMatch(/server_error/i)
+
+    // #419: the URL is file-global state that outlives this test —
+    // nothing restored it, so under a shuffled order a later test
+    // inherited this alert in its initial DOM.
+    window.history.replaceState({}, '', '/auth/login')
   })
 
   it('tells a password manager which field is which', () => {

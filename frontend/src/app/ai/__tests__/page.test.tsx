@@ -13,7 +13,7 @@
 import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockPush, mockUseAuth, mockProjectsList, mockAiApi } = vi.hoisted(() => ({
   mockPush: vi.fn(),
@@ -173,7 +173,16 @@ describe('AI Assistant', () => {
     mockAiApi.markAllNotificationsRead.mockResolvedValue({ message: 'ok' })
   })
 
-  afterEach(() => {
+  /*
+    #419: vitest runs a file's own afterEach (this mock clear) before the
+    setup's global RTL cleanup, so under load a late flush from the previous
+    test's mount chain could record a call AFTER the count was cleared and
+    the next test would see it. Clearing in beforeEach instead resets history
+    only after the previous test's teardown has flushed. The assertion below
+    is unchanged: a gate regression still fires the fetch from this test's
+    own render and must fail here.
+  */
+  beforeEach(() => {
     vi.clearAllMocks()
   })
 
