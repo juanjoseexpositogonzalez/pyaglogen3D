@@ -98,6 +98,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks()
   vi.restoreAllMocks()
+  // #419: the URL is file-global state that outlives any test that writes
+  // `?error=` — restoring it here (not at the end of the writing test) keeps
+  // the cleanup running even when that test fails on an assertion, so one
+  // red test does not cascade into the next test's initial DOM.
+  window.history.replaceState({}, '', '/auth/login')
 })
 
 describe('sign-in screen', () => {
@@ -358,11 +363,6 @@ describe('sign-in screen', () => {
 
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toMatch(/did not grant access/i)
-
-    // #419: the URL is file-global state that outlives this test —
-    // nothing restored it, so under a shuffled order a later test
-    // inherited this alert in its initial DOM.
-    window.history.replaceState({}, '', '/auth/login')
   })
 
   it('carries an unrecognised provider error into the notice instead of swallowing it', () => {
@@ -371,11 +371,6 @@ describe('sign-in screen', () => {
     render(<LoginPage />)
 
     expect(screen.getByRole('alert').textContent).toMatch(/server_error/i)
-
-    // #419: the URL is file-global state that outlives this test —
-    // nothing restored it, so under a shuffled order a later test
-    // inherited this alert in its initial DOM.
-    window.history.replaceState({}, '', '/auth/login')
   })
 
   it('tells a password manager which field is which', () => {

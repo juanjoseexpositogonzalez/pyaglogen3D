@@ -62,7 +62,14 @@ const sourceOf = async () => {
 }
 
 describe('Settings', () => {
+    /*
+    #419: the mock clear runs in beforeEach (prepended to the existing one),
+    not afterEach — vitest runs a file's own afterEach before the global RTL
+    cleanup, so a late flush from the previous test could record a call
+    after the clear.
+  */
   beforeEach(() => {
+    vi.clearAllMocks()
     mockUpdateProfile.mockResolvedValue(undefined)
     mockUseAuth.mockReturnValue({
       user: user(),
@@ -72,9 +79,7 @@ describe('Settings', () => {
     })
   })
 
-  afterEach(() => {
-    vi.clearAllMocks()
-  })
+
 
   it('draws no navigation of its own: the shell owns the only one', () => {
     const { container } = render(<SettingsPage />)

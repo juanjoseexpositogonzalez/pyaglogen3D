@@ -73,7 +73,13 @@ const submit = async () => {
   })
 }
 
+/*
+  #419: the mock clear runs in beforeEach (appended to the existing one), not
+  afterEach — vitest runs a file's own afterEach before the global RTL cleanup,
+  so a late flush from the previous test could record a call after the clear.
+*/
 beforeEach(() => {
+  vi.clearAllMocks()
   mockAuthState = { error: null, isLoading: false, isRestoring: false }
   mockRegister.mockResolvedValue(undefined)
   mockClearError.mockReset()
@@ -81,7 +87,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.clearAllMocks()
   vi.restoreAllMocks()
 })
 

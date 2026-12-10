@@ -124,6 +124,11 @@ export default function AIAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(new Set())
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
+  // #419 round 2: a ref, not a by-value flag — the first cut passed the
+  // boolean into the async chain, so the cleanup's assignment mutated the
+  // effect closure while the chain read its own frozen copy: an inert guard
+  // (JD-A-001 of the round-1 ledger). The ref is observed at each boundary.
+  const mountCancelled = useRef(false)
 
   // Conversation state
   const [conversation, setConversation] = useState<Conversation | null>(null)
@@ -171,10 +176,10 @@ export default function AIAssistantPage() {
 
   // Initial load
   useEffect(() => {
-    let cancelled = false
-    checkAccessAndLoadData(cancelled)
+    mountCancelled.current = false
+    checkAccessAndLoadData()
     return () => {
-      cancelled = true
+      mountCancelled.current = true
     }
   }, [])
 
@@ -191,39 +196,36 @@ export default function AIAssistantPage() {
   }, [hasAccess])
 
   /*
-    #419: the access check is a fire-and-forget chain with no cancellation, so
-    under load its continuation (`setHasAccess(true)`) can land after the tree
-    unmounted — and an `enabled` flip on a still-live observer fires the
-    recent-simulations query after the test (or the page) is gone. The
-    `cancelled` flag is the same pattern AppShell's session effect uses; it
-    also stops the setState-after-unmount the chain could produce in the app
-    itself.
+    #419: the mount chain is fire-and-forget, so its continuations can land
+    after the tree unmounted. (The flake itself was the still-mounted window
+    below — see the test file's comment — but doing no work after unmount is
+    correct for the app too, so the chain checks the ref at every boundary.)
   */
-  async function checkAccessAndLoadData(cancelled: boolean) {
+  async function checkAccessAndLoadData() {
     try {
       const accessResponse = await aiApi.checkAccess()
-      if (cancelled) return
+      if (mountCancelled.current) return
       setHasAccess(accessResponse.has_access)
       if (accessResponse.has_access) {
-        await loadData(cancelled)
+        await loadData()
       } else {
         setIsLoading(false)
       }
     } catch {
-      if (cancelled) return
+      if (mountCancelled.current) return
       setHasAccess(false)
       setIsLoading(false)
     }
   }
 
-  async function loadData(cancelled: boolean) {
+  async function loadData() {
     try {
       setIsLoading(true)
       const [providersRes, projectsRes] = await Promise.all([
         aiApi.listProviders(),
         projectsApi.list(),
       ])
-      if (cancelled) return
+      if (mountCancelled.current) return
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
@@ -236,9 +238,9 @@ export default function AIAssistantPage() {
         loadNotifications(),
       ])
     } catch (err) {
-      if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load data')
+      if (!mountCancelled.current) setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
-      if (!cancelled) setIsLoading(false)
+      if (!mountCancelled.current) setIsLoading(false)
     }
   }
 
