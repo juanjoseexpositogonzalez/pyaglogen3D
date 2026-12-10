@@ -68,18 +68,22 @@ const project = (overrides: Record<string, unknown> = {}) => ({
 
 const simulations = () => ({
   data: {
-    results: [
+    pages: [
       {
-        id: 'sim-done',
-        algorithm: 'tunable_cc',
-        status: 'completed',
-        created_at: '2026-10-02T10:00:00Z',
-      },
-      {
-        id: 'sim-failed',
-        algorithm: 'tunable_cc',
-        status: 'failed',
-        created_at: '2026-10-03T10:00:00Z',
+        results: [
+          {
+            id: 'sim-done',
+            algorithm: 'tunable_cc',
+            status: 'completed',
+            created_at: '2026-10-02T10:00:00Z',
+          },
+          {
+            id: 'sim-failed',
+            algorithm: 'tunable_cc',
+            status: 'failed',
+            created_at: '2026-10-03T10:00:00Z',
+          },
+        ],
       },
     ],
   },

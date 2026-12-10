@@ -80,8 +80,13 @@ export default function NewFraktalAnalysisPage({
     )
   }
 
-  // Get completed simulations for the projection source option
-  const completedSimulations = (simulations?.results ?? [])
+  /*
+    Get completed simulations for the projection source option. The list is
+    paginated now (#190): the first page is what the picker needs (a source
+    for a NEW analysis is a recent run), and flattening every loaded page
+    keeps the picker honest about what the user can actually see.
+  */
+  const completedSimulations = (simulations?.pages.flatMap((p) => p.results) ?? [])
     .filter((sim) => sim.status === 'completed')
     .map((sim) => ({
       id: sim.id,

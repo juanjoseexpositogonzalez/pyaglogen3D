@@ -64,15 +64,17 @@ import {
 
 export default function AdminPage() {
   const router = useRouter()
-  const { isLoading: authLoading, isAuthenticated, user } = useAuth()
+  const { isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, user } = useAuth()
   const [data, setData] = useState<AdminDashboardData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set())
 
-  // Check auth and admin status
+  // Check auth and admin status.
+  // #162: a failed restore (5xx, network) is not a sign-out — the session
+  // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated && !sessionFailed) {
       router.push('/auth/login')
       return
     }
@@ -81,7 +83,7 @@ export default function AdminPage() {
       router.push('/dashboard')
       return
     }
-  }, [authLoading, isAuthenticated, user, router])
+  }, [authLoading, isAuthenticated, sessionFailed, user, router])
 
   // Fetch admin data
   useEffect(() => {
@@ -140,6 +142,31 @@ export default function AdminPage() {
   // Show loading while checking auth
   if (authLoading) {
     return <LoadingScreen message="Checking authentication..." />
+  }
+
+  /*
+    Issue 162 (round-1 rows JD-A-003/JD-B-002 of ledger 357f353b): with the
+    guard suppressed on a failed restore, this branch used to be a permanent
+    spinner claiming a redirect that would never come. A failed restore is a
+    NAMED state with a retry — the same honesty as the dashboard's branch.
+  */
+  if (sessionFailed && !isAuthenticated) {
+    return (
+      <div className="space-y-8">
+        <Callout
+          tone="danger"
+          title="Your session could not be confirmed"
+          action={
+            <Button variant="outline" onClick={() => void refreshUser()}>
+              Try again
+            </Button>
+          }
+        >
+          The server did not answer. Your session is still here — a retry may
+          bring it back.
+        </Callout>
+      </div>
+    )
   }
 
   // Don't render if not authenticated or not admin

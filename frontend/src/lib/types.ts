@@ -263,7 +263,16 @@ export interface SimulationMetrics {
   prefactor?: number
   radius_of_gyration: number
   porosity: number
-  coordination: {
+  /*
+    #186 (round-1 row JD-A-005 of ledger 4771ef48): `metrics` is a JSONField,
+    not a schema — a required, non-nullable `coordination` blesses the exact
+    bare dereference this issue fixes and lets the compiler approve the
+    next `metrics.coordination.mean` written anywhere. Optional AND
+    nullable: absent on hand-seeded or non-engine rows, and its members
+    can be anything the JSON accepted. Consumers read defensively
+    (see the detail page's coordinationNumber).
+  */
+  coordination?: {
     mean: number
     std: number
     // Added by coordination-export-and-histogram — absent on legacy sims
@@ -271,7 +280,7 @@ export interface SimulationMetrics {
     distribution?: Record<string, number>
     threshold_strategy?: string
     tolerance?: number
-  }
+  } | null
   // Absent from imported-metrics payloads; optional on the wire.
   rg_evolution?: number[]
   /**

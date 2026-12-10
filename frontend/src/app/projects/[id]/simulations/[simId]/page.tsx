@@ -471,13 +471,61 @@ export default function SimulationDetailPage({
     return <LoadingScreen message="Loading simulation..." />
   }
 
-  if (error || !simulation) {
-    // A load that failed is a state, and states on this page are callouts: the
-    // same notice the run's own failure uses, so a reader does not have to
-    // learn a second vocabulary for "this record is not available".
+  /*
+    #185 (round-1 rows JD-A-001/JD-A-002 of ledger 4771ef48): the guard is
+    DATA, not error — a background refetch failure (the 2s poll while a run
+    is queued/running) with the record already in hand must NOT replace the
+    live view with a failure screen that claims the data is not here. Only
+    a load that ends with NO data is an error state, and it has THREE
+    truths, not two: gone (404), not yours (403 — the ownership gate
+    refuses an EXISTING row: a foreign URL or a revoked share; saying "it
+    was deleted" would be a lie), and the read failed (everything else —
+    the record is there and a retry may bring it).
+  */
+  if (!simulation) {
+    if (error instanceof ApiError && error.status === 404) {
+      return (
+        <Callout tone="danger" title="This simulation is no longer available">
+          It may not exist, or it was deleted from this project.
+          <Link
+            href={`/projects/${id}`}
+            className="mt-3 inline-flex items-center gap-2 text-[13px] font-medium text-brand underline"
+          >
+            Back to project
+          </Link>
+        </Callout>
+      )
+    }
+    if (error instanceof ApiError && error.status === 403) {
+      // The row exists and the ownership gate refused it: not deleted —
+      // not yours (or no longer shared with you). The way back is still
+      // the honest exit; retrying changes nothing.
+      return (
+        <Callout tone="danger" title="You do not have access to this simulation">
+          It belongs to a project you cannot open. If you expect access, ask
+          the project&apos;s owner to share it with you.
+          <Link
+            href={`/projects/${id}`}
+            className="mt-3 inline-flex items-center gap-2 text-[13px] font-medium text-brand underline"
+          >
+            Back to project
+          </Link>
+        </Callout>
+      )
+    }
+    // No data at all: a 5xx, a network drop, a timeout. The read failed.
     return (
-      <Callout tone="danger" title="Failed to load simulation">
-        It may not exist, or the backend is unavailable.
+      <Callout
+        tone="danger"
+        title="The simulation could not be read"
+        action={
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        The record is still there — the request failed. The data is safe; a
+        retry may bring it.
       </Callout>
     )
   }
@@ -582,15 +630,38 @@ export default function SimulationDetailPage({
         }
       : null
 
-  /**
-   * The coordination readings as label/value rows. Both are what the engine
-   * measured over the contact network; an absent record renders the em dash
-   * `Num` owes a missing number instead of a card that claims zero contacts.
-   */
+  /*
+    #186 (round-1 rows JD-B-001/JD-A-004 of ledger 4771ef48): `metrics` is
+    a JSONField, not a schema — the serializer accepts any shape, and rows
+    written by hand, by seeds, or by future writers can carry a
+    coordination that is not the object of numbers this page expects (the
+    issue measured `coordination_number: 3.4`; the review measured a
+    coordination object whose `mean` was itself an object). The defense
+    validates the MEMBERS, not just the container: only numbers reach
+    DetailList; anything else is an absent measurement — the em dash `Num`
+    owes a missing number — never a crash and never a raw object/string
+    leaking into the render.
+  */
+  const coordinationFromMetrics =
+    simulation.metrics &&
+    typeof simulation.metrics.coordination === 'object' &&
+    simulation.metrics.coordination !== null
+      ? (simulation.metrics.coordination as Record<string, unknown>)
+      : undefined
+  const coordinationNumber = (value: unknown): number | undefined =>
+    typeof value === 'number' ? value : undefined
   const coordinationItems: DetailItem[] = simulation.metrics
     ? [
-        { label: 'Mean', value: simulation.metrics.coordination.mean, digits: 2 },
-        { label: 'Std. dev.', value: simulation.metrics.coordination.std, digits: 2 },
+        {
+          label: 'Mean',
+          value: coordinationNumber(coordinationFromMetrics?.mean),
+          digits: 2,
+        },
+        {
+          label: 'Std. dev.',
+          value: coordinationNumber(coordinationFromMetrics?.std),
+          digits: 2,
+        },
       ]
     : []
 

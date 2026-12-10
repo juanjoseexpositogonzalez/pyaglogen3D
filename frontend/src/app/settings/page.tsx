@@ -53,7 +53,7 @@ const delimiterOptions: { value: CsvColumnDelimiter; label: string }[] = [
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, isAuthenticated, updateProfile } = useAuth()
+  const { user, isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, updateProfile } = useAuth()
 
   const [decimal, setDecimal] = useState<CsvDecimalSeparator>('.')
   const [delimiter, setDelimiter] = useState<CsvColumnDelimiter>(',')
@@ -63,11 +63,13 @@ export default function SettingsPage() {
   >(null)
 
   // Redirect unauthenticated users — settings is account-scoped.
+  // #162: a failed restore (5xx, network) is not a sign-out — the session
+  // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated && !sessionFailed) {
       router.push('/auth/login')
     }
-  }, [authLoading, isAuthenticated, router])
+  }, [authLoading, isAuthenticated, sessionFailed, router])
 
   // Hydrate form state from the current user whenever it changes (initial
   // load + after a successful save when AuthContext refreshes the user).
@@ -98,6 +100,31 @@ export default function SettingsPage() {
 
   if (authLoading) {
     return <LoadingScreen message="Checking authentication..." />
+  }
+
+  /*
+    Issue 162 (round-1 rows JD-A-002/JD-B-002 of ledger 357f353b): with the
+    guard suppressed on a failed restore, this branch used to be a permanent
+    spinner claiming a redirect that would never come. A failed restore is a
+    NAMED state with a retry — the same honesty as the dashboard's branch.
+  */
+  if (sessionFailed && !isAuthenticated) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        <Callout
+          tone="danger"
+          title="Your session could not be confirmed"
+          action={
+            <Button variant="outline" onClick={() => void refreshUser()}>
+              Try again
+            </Button>
+          }
+        >
+          The server did not answer. Your session is still here — a retry may
+          bring it back.
+        </Callout>
+      </div>
+    )
   }
 
   if (!isAuthenticated || !user) {

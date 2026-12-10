@@ -341,6 +341,21 @@ export const simulationsApi = {
     )
   },
 
+  /**
+   * Ask the list by a backend-generated link's raw query string (#190).
+   *
+   * `next`/`previous` from a paginated response carry the cursor exactly
+   * as the backend emitted it — `?page=2` under PageNumberPagination,
+   * whatever scheme a future paginator chooses. Re-deriving the cursor
+   * into a specific param (an offset parser against a page-numbered API,
+   * say) silently re-fetches page 1 forever, so the query travels
+   * verbatim.
+   */
+  listByLink: (projectId: string, rawQuery: string) =>
+    request<PaginatedResponse<SimulationListItem>>(
+      `/projects/${projectId}/simulations/${rawQuery ? `?${rawQuery}` : ''}`
+    ),
+
   get: (projectId: string, id: string) =>
     request<Simulation>(`/projects/${projectId}/simulations/${id}/`),
 

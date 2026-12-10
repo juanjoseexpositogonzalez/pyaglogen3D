@@ -104,7 +104,7 @@ function DefaultPill() {
 
 export default function AISettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed } = useAuth()
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -119,11 +119,15 @@ export default function AISettingsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
 
+  /*
+    Issue 162 (round-1 row JD-B-006 of ledger 357f353b): the same suppression
+    as every guarded page — a failed restore is not a sign-out.
+  */
   useEffect(() => {
-    if (!authLoading && !user) {
+    if (!authLoading && !user && !sessionFailed) {
       router.push('/auth/login')
     }
-  }, [user, authLoading, router])
+  }, [user, authLoading, sessionFailed, router])
 
   useEffect(() => {
     checkAccessAndLoadProviders()

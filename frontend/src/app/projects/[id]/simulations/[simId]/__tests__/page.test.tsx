@@ -378,12 +378,15 @@ describe('the simulation detail frame', () => {
     mockUseSimulation.mockReturnValue({
       data: undefined,
       isLoading: false,
+      // A status-less error is the failed-read branch of #185: the record
+      // is not claimed gone, and the retry is offered.
       error: new Error('boom'),
       refetch: mockRefetch,
     })
     const { container } = renderPage()
 
-    expect(container.textContent).toMatch(/failed to load simulation/i)
+    expect(container.textContent).toMatch(/could not be read/i)
+    expect(container.textContent).toMatch(/still there/i)
     expect(container.querySelector('main')).toBeNull()
     expect(container.querySelector('nav')).toBeNull()
   })

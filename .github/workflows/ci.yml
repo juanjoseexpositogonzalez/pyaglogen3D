@@ -67,7 +67,10 @@ jobs:
         # baseline in `.github/ci/baseline.env` was measured with.
         run: |
           pip install -e "backend[dev]"
-          pip install "ruff==0.15.1" "mypy==1.19.1"
+          # The ratchet's baseline was measured with these exact versions (#421):
+          # django-stubs 6.1.3 (released mid-wave) sees 53 more errors on the
+          # same code — pin what the baseline measured, upgrade deliberately.
+          pip install "ruff==0.15.1" "mypy==1.19.1" "django-stubs==6.1.2"
 
       - name: Suite (blocking)
         run: cd backend && python -m pytest -q

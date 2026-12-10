@@ -1,27 +1,76 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { simulationsApi } from '@/lib/api'
 import type { CreateSimulationInput } from '@/lib/types'
 
 export function useSimulations(projectId: string, params?: Record<string, string>) {
-  return useQuery({
+  const queryClient = useQueryClient()
+  const query = useInfiniteQuery({
     queryKey: ['simulations', projectId, params],
-    queryFn: () => simulationsApi.list(projectId, params),
+    queryFn: ({ pageParam }) => {
+      /*
+        The cursor is the backend's own `next` LINK, reduced to its query
+        string — never re-derived into a specific param scheme. Round 1 of
+        this PR's review shipped an offset parser against a backend whose
+        pagination is DRF PageNumberPagination (`?page=2`), so Load more
+        silently re-fetched page 1 forever (ledger row JD-A-001). Passing
+        the link's query verbatim is agnostic to the scheme: whatever the
+        backend puts in `next` — page, offset, cursor — is what gets asked.
+        Page 1 is null (no query: PAGE_SIZE answers 20).
+      */
+      if (pageParam === null) {
+        return simulationsApi.list(projectId, params)
+      }
+      // The link's query string, verbatim — page, offset, cursor, whatever
+      // the backend put there — asked through the list API's own request
+      // path (same auth, same error handling).
+      const link = new URL(pageParam, 'http://localhost')
+      const rawQuery = link.search.length > 1 ? link.search.slice(1) : ''
+      return simulationsApi.listByLink(projectId, rawQuery)
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => {
+      // The backend's `next` URL is the next cursor, verbatim; a null
+      // `next` means the pages loaded so far are everything (#190).
+      return lastPage.next ?? null
+    },
     enabled: !!projectId,
-    // The list owns its refresh cadence while work is pending (#397): the
-    // query client disables refetchOnWindowFocus, so a run that finishes
-    // while the user is in another tab must still flip its row within one
-    // cadence tick. Same 2s interval the detail query uses, and it stops
+    // The list owns its refresh cadence while work is pending (#397/#398):
+    // the query client disables refetchOnWindowFocus, so a run that
+    // finishes while the user is in another tab must still flip its row
+    // within one cadence tick. The predicate reads EVERY loaded page — a
+    // pending row on page 2 keeps the whole list refreshing — and stops
     // the moment no row is queued or running.
-    refetchInterval: (query) => {
-      const rows = query.state.data?.results
+    refetchInterval: (q) => {
+      const pages = q.state.data?.pages
+      const rows = pages?.flatMap((page) => page.results)
       if (rows?.some((s) => s.status === 'queued' || s.status === 'running')) {
         return 2000
       }
       return false
     },
   })
+
+  /*
+    #190 (round-1 row JD-A-005): after a cancel/delete/delete-all/import
+    the page must NOT replay the cached pageParams — a shrunk dataset can
+    leave a loaded page out of DRF's range, and the page-numbered refetch
+    404s the WHOLE refresh (the page then keeps rendering deleted rows).
+    `reload` restarts from page 1: the query resets to initialPageParam
+    and refetches fresh. The page's mutation handlers call this instead
+    of refetch().
+  */
+  const reload = async () => {
+    await queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
+  }
+
+  return { ...query, reload }
 }
 
 export function useSimulation(projectId: string, id: string) {
