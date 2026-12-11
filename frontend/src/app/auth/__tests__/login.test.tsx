@@ -98,6 +98,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks()
   vi.restoreAllMocks()
+  // #419: the URL is file-global state that outlives any test that writes
+  // `?error=` — restoring it here (not at the end of the writing test) keeps
+  // the cleanup running even when that test fails on an assertion, so one
+  // red test does not cascade into the next test's initial DOM.
+  window.history.replaceState({}, '', '/auth/login')
 })
 
 describe('sign-in screen', () => {

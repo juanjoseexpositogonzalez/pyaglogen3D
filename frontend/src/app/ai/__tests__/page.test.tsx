@@ -10,10 +10,10 @@
  * Plain matchers only: this repository's vitest setup does not load
  * @testing-library/jest-dom.
  */
-import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockPush, mockUseAuth, mockProjectsList, mockAiApi } = vi.hoisted(() => ({
   mockPush: vi.fn(),
@@ -173,7 +173,16 @@ describe('AI Assistant', () => {
     mockAiApi.markAllNotificationsRead.mockResolvedValue({ message: 'ok' })
   })
 
-  afterEach(() => {
+  /*
+    #419: vitest runs a file's own afterEach (this mock clear) before the
+    setup's global RTL cleanup, so under load a late flush from the previous
+    test's mount chain could record a call AFTER the count was cleared and
+    the next test would see it. Clearing in beforeEach instead resets history
+    only after the previous test's teardown has flushed. The assertion below
+    is unchanged: a gate regression still fires the fetch from this test's
+    own render and must fail here.
+  */
+  beforeEach(() => {
     vi.clearAllMocks()
   })
 
@@ -217,6 +226,28 @@ describe('AI Assistant', () => {
     render(<AIAssistantPage />)
 
     expect(await titleAppears()).toBeTruthy()
+  })
+
+  it('stops the mount chain when the page unmounts before access resolves (#419)', async () => {
+    // #419 round 2 (JD-A-003): the cancellation guard had no test, which is
+    // how a by-value flag shipped as dead code. The discriminating scenario:
+    // unmount before checkAccess resolves, then let it resolve — the chain
+    // must not run loadData (no providers/projects fetch) after the boundary.
+    let resolveAccess: (v: { has_access: boolean; reason: string }) => void = () => {}
+    mockAiApi.checkAccess.mockImplementation(
+      () => new Promise((r) => { resolveAccess = r }),
+    )
+    const { unmount } = render(<AIAssistantPage />)
+    // Wiring, not negatives alone (round 2, JD-A2-001): if the mount effect
+    // ever stops calling checkAccess, the resolver stays its no-op default,
+    // the promise never settles, and both negatives below pass vacuously.
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(1)
+    unmount()
+    await act(async () => {
+      resolveAccess({ has_access: true, reason: 'staff' })
+    })
+    expect(mockAiApi.listProviders).not.toHaveBeenCalled()
+    expect(mockProjectsList).not.toHaveBeenCalled()
   })
 
   it('gates the assistant behind the access check, without loading data', async () => {

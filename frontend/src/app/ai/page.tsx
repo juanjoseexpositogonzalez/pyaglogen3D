@@ -124,6 +124,11 @@ export default function AIAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(new Set())
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
+  // #419 round 2: a ref, not a by-value flag — the first cut passed the
+  // boolean into the async chain, so the cleanup's assignment mutated the
+  // effect closure while the chain read its own frozen copy: an inert guard
+  // (JD-A-001 of the round-1 ledger). The ref is observed at each boundary.
+  const mountCancelled = useRef(false)
 
   // Conversation state
   const [conversation, setConversation] = useState<Conversation | null>(null)
@@ -171,7 +176,16 @@ export default function AIAssistantPage() {
 
   // Initial load
   useEffect(() => {
+    // No reset of the ref here (round 2, JD-A2-002): the app-router dev
+    // build runs React StrictMode (mount -> cleanup -> mount), so a reset
+    // would resurrect the first chain's continuation the first cleanup had
+    // cancelled, firing a duplicate access/providers round trip in next dev.
+    // The ref starts false per instance; this effect runs once per instance
+    // outside StrictMode.
     checkAccessAndLoadData()
+    return () => {
+      mountCancelled.current = true
+    }
   }, [])
 
   // Auto-scroll
@@ -186,9 +200,16 @@ export default function AIAssistantPage() {
     return () => clearInterval(interval)
   }, [hasAccess])
 
+  /*
+    #419: the mount chain is fire-and-forget, so its continuations can land
+    after the tree unmounted. (The flake itself was the still-mounted window
+    below — see the test file's comment — but doing no work after unmount is
+    correct for the app too, so the chain checks the ref at every boundary.)
+  */
   async function checkAccessAndLoadData() {
     try {
       const accessResponse = await aiApi.checkAccess()
+      if (mountCancelled.current) return
       setHasAccess(accessResponse.has_access)
       if (accessResponse.has_access) {
         await loadData()
@@ -196,6 +217,7 @@ export default function AIAssistantPage() {
         setIsLoading(false)
       }
     } catch {
+      if (mountCancelled.current) return
       setHasAccess(false)
       setIsLoading(false)
     }
@@ -208,6 +230,7 @@ export default function AIAssistantPage() {
         aiApi.listProviders(),
         projectsApi.list(),
       ])
+      if (mountCancelled.current) return
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
@@ -220,9 +243,9 @@ export default function AIAssistantPage() {
         loadNotifications(),
       ])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load data')
+      if (!mountCancelled.current) setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
-      setIsLoading(false)
+      if (!mountCancelled.current) setIsLoading(false)
     }
   }
 
