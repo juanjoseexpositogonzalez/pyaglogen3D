@@ -307,6 +307,39 @@ describe('AI Assistant', () => {
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
   })
 
+  it('a retry that reveals a dead session holds the redirecting screen, not the entitlement dead end (#428)', async () => {
+    // #428 round 3 (JD-A2-001/JD-B2-001 of the re-judgment): refreshUser can
+    // resolve having CLEARED the session (the refresh token was refused;
+    // the api layer wiped the credentials and the context dropped
+    // sessionFailed). The retry then re-runs the access gate with the
+    // session gone — its unauthenticated call 401s and settles
+    // hasAccess:false — but the page must never paint the "Access
+    // Required / contact an administrator" refusal on the way to the
+    // sign-in screen the guard is already navigating to. The `!user`
+    // branch holds the redirecting screen instead.
+    let settled = false
+    mockRefreshUser.mockImplementation(async () => {
+      settled = true
+    })
+    mockUseAuth.mockImplementation(() =>
+      settled
+        ? { user: null, isLoading: false, sessionFailed: false, refreshUser: mockRefreshUser }
+        : { user: null, isLoading: false, sessionFailed: true, refreshUser: mockRefreshUser },
+    )
+    mockAiApi.checkAccess.mockRejectedValue(new Error('401'))
+    render(<AIAssistantPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    // The retry settled with the session dead: the guard's push fired...
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/auth/login'))
+    // ...and the entitlement refusal never painted — the redirecting
+    // screen did.
+    expect(
+      screen.queryByRole('heading', { level: 2, name: /access required/i }),
+    ).toBeNull()
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+  })
+
   it('disables the retry while it is in flight — a double-click cannot race the restore (#428)', async () => {
     // #428 round 2 (JD-B-001/JD-A-004): single-use refresh tokens
     // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) make a second
@@ -335,6 +368,12 @@ describe('AI Assistant', () => {
       resolveRefresh()
     })
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+    // #428 round 3 (JD-A2-002): the flag resets after the run — a retry that
+    // failed again must leave the page's only control usable, not a
+    // permanently disabled Retrying that only a reload can escape (deleting
+    // the finally reset left every test green before this).
+    const again = screen.getByRole('button', { name: /try again/i }) as HTMLButtonElement
+    expect(again.disabled).toBe(false)
   })
 
   it('recovers the assistant after a successful retry re-runs the gate (#428)', async () => {

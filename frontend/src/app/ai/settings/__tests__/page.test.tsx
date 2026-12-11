@@ -179,6 +179,30 @@ describe('AI Settings', () => {
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
   })
 
+  it('a retry that reveals a dead session holds the redirecting screen, not the entitlement dead end (#428)', async () => {
+    // #428 round 3 (JD-A2-001/JD-B2-001): same contract as the assistant
+    // page — the `!user` branch holds the redirecting screen; the
+    // entitlement refusal never paints on the way out.
+    let settled = false
+    mockRefreshUser.mockImplementation(async () => {
+      settled = true
+    })
+    mockUseAuth.mockImplementation(() =>
+      settled
+        ? { user: null, isLoading: false, sessionFailed: false, refreshUser: mockRefreshUser }
+        : { user: null, isLoading: false, sessionFailed: true, refreshUser: mockRefreshUser },
+    )
+    mockAiApi.checkAccess.mockRejectedValue(new Error('401'))
+    render(<AISettingsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/auth/login'))
+    expect(
+      screen.queryByRole('heading', { level: 2, name: /access required/i }),
+    ).toBeNull()
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+  })
+
   it('disables the retry while it is in flight — a double-click cannot race the restore (#428)', async () => {
     // #428 round 2 (JD-B-001/JD-A-004): single-use refresh tokens make a
     // second concurrent refresh arrive with the already-rotated token and
@@ -206,6 +230,10 @@ describe('AI Settings', () => {
       resolveRefresh()
     })
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+    // #428 round 3 (JD-A2-002): the flag resets after the run — the control
+    // must come back enabled.
+    const again = screen.getByRole('button', { name: /try again/i }) as HTMLButtonElement
+    expect(again.disabled).toBe(false)
   })
 
   it('recovers the settings after a successful retry re-runs the gate (#428)', async () => {

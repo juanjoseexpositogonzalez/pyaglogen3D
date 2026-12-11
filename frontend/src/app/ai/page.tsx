@@ -249,12 +249,15 @@ export default function AIAssistantPage() {
     unchanged.
   */
   /*
-    #428 round 2 (JD-B-003): a retry that reveals a genuinely ended session
-    leaves `isLoading` true through the whole handler (the guard's push is
-    already travelling), so the ended-session window renders the
-    LoadingScreen, not the entitlement refusal. The one-tick flash the
-    round-1 row named is the mount-path variant's twin (pre-existing on
-    base); the in-flight flag below keeps this window covered.
+    #428 round 2 (JD-B-003, re-judged JD-A2-001/JD-B2-001): a retry that
+    reveals a genuinely ended session must not flash the entitlement
+    refusal. The re-run below still executes with the session gone — its
+    unauthenticated access check 401s and its catch settles hasAccess
+    false — but the render never reaches the entitlement branch for a
+    sessionless user: the `!user` branch below (the dashboard's own
+    pattern) holds the redirecting screen until the guard's route swap
+    lands, however long the 401 round trip takes. Closed at the render,
+    not at the timing.
   */
   async function handleRetryRestore() {
     setIsRetrying(true)
@@ -540,6 +543,19 @@ export default function AIAssistantPage() {
         session is still here — a retry may bring it back.
       </Callout>
     )
+  }
+
+  /*
+    #428 round 2 (JD-A2-001/JD-B2-001): a sessionless user is on the way
+    to the sign-in screen (the guard's push is travelling) — whatever the
+    access gate settled while the session was dying must not paint the
+    entitlement refusal on the way out. The dashboard's own pattern: hold
+    the redirecting screen.
+  */
+
+
+  if (!user) {
+    return <LoadingScreen message="Redirecting to login..." />
   }
 
   if (isLoading) {
