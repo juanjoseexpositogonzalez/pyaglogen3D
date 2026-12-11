@@ -435,23 +435,25 @@ describe('the stretched link covers the whole card (#178, round-2 regression)', 
       passes them green. The regression was a CLASS on the row, so the
       witness must look at the row's classes.
 
-      #429 round 2 (JD-A2-001/JD-A2-002/JD-B2-001, convergent): the first
-      cut matched only token-start plain classes, so a variant-qualified
-      re-introduction (`md:z-10`, `focus:relative`) slipped through, and
-      `closest('div')` silently retargeted on markup refactors (an inner
-      classless wrapper around the heading resolved the wrong node green
-      while the regression sat on the row). The regex now allows any
-      Tailwind variant prefixes before the class token, and the title
-      ITSELF is checked too — a stacking class on the h2 creates the same
-      stacking context above the overlay that the row-level regression
-      did. The delete control keeps its own relative z-10 — INSIDE the
-      row, not on it.
+      #429 rounds 2-3 (convergent re-judgment rows): the first cut matched
+      only token-start plain classes (`md:z-10` slipped through); the
+      second cut widened the variant prefixes but kept `closest('div')`,
+      which silently retargets on markup refactors — an inner wrapper
+      around the heading resolved the wrong node green while the stacking
+      class sat on the row. The witness now walks EVERY ancestor from the
+      title up to the card: no element on the path may carry a stacking
+      class (plain, variant-qualified `md:`, important-prefixed `!`, or
+      negative z). The delete control's own relative z-10 is a SIBLING of
+      the heading, never an ancestor, so the intentional exception stays
+      safe.
     */
     const stackingClass =
-      /(?:^|\s)(?:[\w-]+:)*(?:relative|absolute|fixed|sticky|z-\d|z-\[)/
-    const row = title.closest('div')
-    expect(row).toBeTruthy()
-    expect(row?.className).not.toMatch(stackingClass)
+      /(?:^|\s)!?(?:[\w-]+:)*!?(?:relative|absolute|fixed|sticky|-?z-\d|z-\[)/
+    const cardEl = title.closest('article')
+    expect(cardEl).toBeTruthy()
+    for (let el = title.parentElement; el && el !== cardEl; el = el.parentElement) {
+      expect(el.className).not.toMatch(stackingClass)
+    }
     expect(title.className).not.toMatch(stackingClass)
   })
 })
