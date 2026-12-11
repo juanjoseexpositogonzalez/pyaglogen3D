@@ -238,6 +238,10 @@ describe('AI Assistant', () => {
       () => new Promise((r) => { resolveAccess = r }),
     )
     const { unmount } = render(<AIAssistantPage />)
+    // Wiring, not negatives alone (round 2, JD-A2-001): if the mount effect
+    // ever stops calling checkAccess, the resolver stays its no-op default,
+    // the promise never settles, and both negatives below pass vacuously.
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(1)
     unmount()
     await act(async () => {
       resolveAccess({ has_access: true, reason: 'staff' })

@@ -176,7 +176,12 @@ export default function AIAssistantPage() {
 
   // Initial load
   useEffect(() => {
-    mountCancelled.current = false
+    // No reset of the ref here (round 2, JD-A2-002): the app-router dev
+    // build runs React StrictMode (mount -> cleanup -> mount), so a reset
+    // would resurrect the first chain's continuation the first cleanup had
+    // cancelled, firing a duplicate access/providers round trip in next dev.
+    // The ref starts false per instance; this effect runs once per instance
+    // outside StrictMode.
     checkAccessAndLoadData()
     return () => {
       mountCancelled.current = true

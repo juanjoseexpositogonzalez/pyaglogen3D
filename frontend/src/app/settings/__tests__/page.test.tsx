@@ -61,15 +61,19 @@ const sourceOf = async () => {
   return readFileSync(join(process.cwd(), 'src/app/settings/page.tsx'), 'utf8')
 }
 
+/*
+  #419: the mock clear runs at file level in beforeEach, not afterEach —
+  vitest runs a file's own afterEach before the global RTL cleanup, so a
+  late flush from the previous test could record a call after the clear.
+  File level (round 2, JD-A2-003): the second describe below shares the
+  module-level mocks and inherits this reset too.
+*/
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
 describe('Settings', () => {
-    /*
-    #419: the mock clear runs in beforeEach (prepended to the existing one),
-    not afterEach — vitest runs a file's own afterEach before the global RTL
-    cleanup, so a late flush from the previous test could record a call
-    after the clear.
-  */
-  beforeEach(() => {
-    vi.clearAllMocks()
+    beforeEach(() => {
     mockUpdateProfile.mockResolvedValue(undefined)
     mockUseAuth.mockReturnValue({
       user: user(),
