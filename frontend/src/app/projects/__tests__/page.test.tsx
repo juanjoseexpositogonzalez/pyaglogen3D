@@ -445,7 +445,11 @@ describe('the stretched link covers the whole card (#178, round-2 regression)', 
       class (plain, variant-qualified `md:`, important-prefixed `!`, or
       negative z). The delete control's own relative z-10 is a SIBLING of
       the heading, never an ancestor, so the intentional exception stays
-      safe.
+      safe. The grammar is position/z-index utilities — the utilities that
+      ALSO create stacking contexts but are not positioning classes
+      (`isolate`, transforms, `filter`, sub-1 opacity) are outside it; the
+      historical regression was a z-index class, and those forms on a
+      static layout row would be their own review question.
     */
     const stackingClass =
       /(?:^|\s)!?(?:[\w-]+:)*!?(?:relative|absolute|fixed|sticky|-?z-\d|z-\[)/
