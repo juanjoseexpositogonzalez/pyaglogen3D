@@ -161,10 +161,15 @@ export default function AISettingsPage() {
     stale answer is never shown while the re-check travels.
   */
   /*
-    #428 round 2 (JD-B-003): a retry that reveals a genuinely ended session
-    leaves `isLoading` true through the whole handler (the guard's push is
-    already travelling), so the ended-session window renders the
-    LoadingScreen, not the entitlement refusal.
+    #428 round 3 (JD-A2-001/JD-B2-001, re-judged): a retry that reveals a
+    genuinely ended session must not flash the entitlement refusal. The
+    re-run below still executes with the session gone — its unauthenticated
+    access check 401s and its catch settles hasAccess false — but the
+    render never reaches the entitlement branch for a sessionless user:
+    the `!user` branch below (the dashboard's own pattern) holds the
+    redirecting screen until the guard's route swap lands. Closed at the
+    render, not at the timing. (This replaces the round-2 comment, whose
+    timing claim the re-judgment refuted on both pages.)
   */
   async function handleRetryRestore() {
     setIsRetrying(true)
