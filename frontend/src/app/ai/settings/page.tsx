@@ -104,7 +104,7 @@ function DefaultPill() {
 
 export default function AISettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -146,6 +146,19 @@ export default function AISettingsPage() {
       setHasAccess(false)
       setIsLoading(false)
     }
+  }
+
+  /*
+    #428: the retry for a failed restore — the dashboard's issue-162 pattern
+    (`refreshUser` repeats the whole restore) plus this page's own gate
+    re-run, because the failed round already settled `hasAccess` from a call
+    that never was an entitlement answer. Back to loading first, so the
+    stale answer is never shown while the re-check travels.
+  */
+  async function handleRetryRestore() {
+    setIsLoading(true)
+    await refreshUser()
+    await checkAccessAndLoadProviders()
   }
 
   async function loadProviders() {
@@ -253,7 +266,32 @@ export default function AISettingsPage() {
 
   const selectedProviderConfig = PROVIDERS.find(p => p.value === newProvider)
 
-  if (authLoading || isLoading) {
+  if (authLoading) {
+    return <LoadingScreen />
+  }
+
+  if (sessionFailed && !user) {
+    // #428: a failed restore is not an entitlement answer. While the
+    // session could not be confirmed, whatever the access check returned
+    // says nothing about entitlement — the dashboard's issue-162 pattern
+    // applies: name the failure, offer the retry.
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button variant="outline" onClick={() => void handleRetryRestore()}>
+            Try again
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
+  }
+
+  if (isLoading) {
     return <LoadingScreen />
   }
 

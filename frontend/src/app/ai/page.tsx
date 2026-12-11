@@ -109,7 +109,7 @@ const SUGGESTIONS = [
 
 export default function AIAssistantPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -163,9 +163,15 @@ export default function AIAssistantPage() {
     Issue 162 (round-1 row JD-B-006 of ledger 357f353b): the expulsion path
     the issue names is unqualified by page — a failed restore (5xx with the
     credentials intact) must not land the user on the sign-in screen here
-    either. The AI page's own access gate (below) renders its named failure
-    for a session that could not be confirmed; the guard only redirects on a
-    genuinely ended session.
+    either. The guard only redirects on a genuinely ended session.
+
+    #428 corrected the claim this block used to carry — that the access gate
+    below "renders its named failure for a session that could not be
+    confirmed". It did not: the gate read the access check's outage failure
+    as an entitlement refusal and offered no way forward. Since #428 the
+    gate renders the session-failure callout (the dashboard's issue-162
+    retry) while `sessionFailed` stands, and the entitlement state only for
+    a genuine has_access: false.
   */
   // Auth redirect
   useEffect(() => {
@@ -221,6 +227,22 @@ export default function AIAssistantPage() {
       setHasAccess(false)
       setIsLoading(false)
     }
+  }
+
+  /*
+    #428: the retry for a failed restore. `refreshUser` repeats the whole
+    restore (the dashboard's issue-162 pattern); the gate re-run is this
+    page's own — the failed round already settled `hasAccess` from a call
+    that never was an entitlement answer, and a restored session alone would
+    leave that stale refusal on screen. Back to loading first, so the stale
+    answer is never shown while the re-check travels. The chain keeps its
+    #419 mount-cancellation guard: this reuses checkAccessAndLoadData
+    unchanged.
+  */
+  async function handleRetryRestore() {
+    setIsLoading(true)
+    await refreshUser()
+    await checkAccessAndLoadData()
   }
 
   async function loadData() {
@@ -469,7 +491,32 @@ export default function AIAssistantPage() {
     }
   }
 
-  if (authLoading || isLoading) {
+  if (authLoading) {
+    return <LoadingScreen />
+  }
+
+  if (sessionFailed && !user) {
+    // #428: a failed restore is not an entitlement answer. While the
+    // session could not be confirmed, whatever the access check returned
+    // says nothing about entitlement — the dashboard's issue-162 pattern
+    // applies: name the failure, offer the retry.
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button variant="outline" onClick={() => void handleRetryRestore()}>
+            Try again
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
+  }
+
+  if (isLoading) {
     return <LoadingScreen />
   }
 

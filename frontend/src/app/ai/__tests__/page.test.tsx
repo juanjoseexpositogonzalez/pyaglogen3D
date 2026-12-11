@@ -15,10 +15,11 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockPush, mockUseAuth, mockProjectsList, mockAiApi } = vi.hoisted(() => ({
+const { mockPush, mockUseAuth, mockProjectsList, mockAiApi, mockRefreshUser } = vi.hoisted(() => ({
   mockPush: vi.fn(),
   mockUseAuth: vi.fn(),
   mockProjectsList: vi.fn(),
+  mockRefreshUser: vi.fn(),
   mockAiApi: {
     checkAccess: vi.fn(),
     listProviders: vi.fn(),
@@ -269,6 +270,63 @@ describe('AI Assistant', () => {
     // gated by the same access check — without this witness a regression
     // passing enabled: true would fetch (and fail) on every refused visit.
     expect(mockAiApi.getRecentSimulations).not.toHaveBeenCalled()
+  })
+
+  it('names a failed restore instead of the entitlement dead end, and retries through refreshUser (#428)', async () => {
+    // #428: during a restore-failed outage (5xx, credentials intact) the
+    // access check fails too, and the old gate read that failure as an
+    // entitlement answer — telling a user with live AI access to go ask an
+    // administrator. The failure is the session's, and it must be named as
+    // such (the dashboard's issue-162 pattern), with a retry wired to the
+    // context — not the "Access Required" dead end.
+    mockAiApi.checkAccess.mockRejectedValue(new Error('Service unavailable'))
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      sessionFailed: true,
+      refreshUser: mockRefreshUser,
+    })
+    render(<AIAssistantPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(
+      /could not be reached|answered with an error/i,
+    )
+    expect(
+      screen.queryByRole('heading', { level: 2, name: /access required/i }),
+    ).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers the assistant after a successful retry re-runs the gate (#428)', async () => {
+    // Wiring, not just the call: a retry that only called refreshUser would
+    // strand the page on the failure callout with the access check's stale
+    // answer. The auth double flips to a restored session once refreshUser
+    // resolves, so a full recovery is observable: the gate re-runs and the
+    // assistant loads.
+    let restored = false
+    mockRefreshUser.mockImplementation(async () => {
+      restored = true
+    })
+    mockUseAuth.mockImplementation(() =>
+      restored
+        ? {
+            user: { id: 'u1', email: 'ada@example.com' },
+            isLoading: false,
+            sessionFailed: false,
+          }
+        : {
+            user: null,
+            isLoading: false,
+            sessionFailed: true,
+            refreshUser: mockRefreshUser,
+          },
+    )
+    render(<AIAssistantPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    expect(await titleAppears()).toBeTruthy()
   })
 
   it('asks for a provider through the empty state when none is configured', async () => {
