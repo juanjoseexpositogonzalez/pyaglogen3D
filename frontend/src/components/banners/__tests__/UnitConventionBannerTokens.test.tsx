@@ -134,6 +134,35 @@ describe('the banner is announced to assistive tech (#189, JD-A-002)', () => {
     expect(container.querySelector('[role="note"]')).toBeTruthy()
   })
 
+  it('the hidden region carries no class — no visual footprint before visibility resolves', () => {
+    // #429 round 2 (JD-A2-004): the component's contract says the region is
+    // empty and CLASSLESS until visible; nothing pinned that half. An
+    // unconditional `mb-6` would insert a 24px empty margin on every legacy
+    // page and every already-dismissed banner with every test green — the
+    // mutation witness only inspects child mutations. The hidden region's
+    // className must stay empty (undefined renders no class attribute).
+    // The dismissed user's DOM is the steady hidden state: the effect
+    // resolved invisible, so this asserts the SETTLED hidden region, not a
+    // pre-effect tick — stronger, because it is the state every
+    // already-dismissed banner on every legacy page carries forever.
+    window.localStorage.setItem(
+      'dismissed-banner:unit-convention:user-1',
+      'true',
+    )
+    const { container } = render(
+      <UnitConventionBanner
+        simulationId="sim-1"
+        schemaVersion="v1"
+        userId="user-1"
+      />,
+    )
+    const region = container.querySelector('[role="status"]') as HTMLElement
+    expect(region).toBeTruthy()
+    expect(region.className).toBe('')
+    // The note must not be there either — the hidden region is empty.
+    expect(region.querySelector('[role="note"]')).toBeNull()
+  })
+
   it('the status region PRE-EXISTS its text: the note arrives as a change, not an insertion', () => {
     // #429 (JD-A-005, ledger 3d93360a): a live region created together
     // with its content is generally not announced by assistive tech — the

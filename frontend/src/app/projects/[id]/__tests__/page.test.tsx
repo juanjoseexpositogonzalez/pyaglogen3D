@@ -632,8 +632,21 @@ describe('the simulations pagination surface (#190)', () => {
   })
 
   it('does not re-fire the cursor fetcher while a page is already loading', () => {
-    // #429 (JD-A-004, ledger 3d93360a), negative half: a control disabled
-    // mid-flight must not fire a second fetch for the same cursor.
+    /*
+      #429 (JD-A-004, ledger 3d93360a), negative half: a control disabled
+      mid-flight must not fire a second fetch for the same cursor.
+
+      #429 round 2 (JD-A2-003): the click leg of this negative is
+      tautological in jsdom — React does not dispatch click to a disabled
+      form control, so `not.toHaveBeenCalled` after `fireEvent.click`
+      carries no information. All the discriminating power lives in the
+      `disabled` assertion above it (verified: softening the component to
+      `disabled={!hasNextPage}` fails exactly there). If the control ever
+      switches to an honest alternative guard (aria-disabled plus an
+      onClick early-return, no disabled attribute), THIS test will report
+      it as a regression — swap the assertion to the handler-level guard
+      at that point, do not delete the witness.
+    */
     const page = paginated(20, 25, true, true)
     mockUseSimulations.mockReturnValue(page)
     renderPage()

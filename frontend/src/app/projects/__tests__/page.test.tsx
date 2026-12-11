@@ -433,15 +433,25 @@ describe('the stretched link covers the whole card (#178, round-2 regression)', 
       the round-2 regression — jsdom does no stacking or hit-testing, so a
       title lifted above the overlay by `relative z-10` on its row still
       passes them green. The regression was a CLASS on the row, so the
-      witness must look at the row's classes: the title's row (the div the
-      heading sits in) must carry no positioning or z-index class that
-      would stack it above the stretched link. The delete control keeps
-      its own relative z-10 — INSIDE the row, not on it.
+      witness must look at the row's classes.
+
+      #429 round 2 (JD-A2-001/JD-A2-002/JD-B2-001, convergent): the first
+      cut matched only token-start plain classes, so a variant-qualified
+      re-introduction (`md:z-10`, `focus:relative`) slipped through, and
+      `closest('div')` silently retargeted on markup refactors (an inner
+      classless wrapper around the heading resolved the wrong node green
+      while the regression sat on the row). The regex now allows any
+      Tailwind variant prefixes before the class token, and the title
+      ITSELF is checked too — a stacking class on the h2 creates the same
+      stacking context above the overlay that the row-level regression
+      did. The delete control keeps its own relative z-10 — INSIDE the
+      row, not on it.
     */
+    const stackingClass =
+      /(?:^|\s)(?:[\w-]+:)*(?:relative|absolute|fixed|sticky|z-\d|z-\[)/
     const row = title.closest('div')
     expect(row).toBeTruthy()
-    expect(row?.className).not.toMatch(
-      /(?:^|\s)(?:relative|absolute|fixed|sticky|z-\d|z-\[)/,
-    )
+    expect(row?.className).not.toMatch(stackingClass)
+    expect(title.className).not.toMatch(stackingClass)
   })
 })
