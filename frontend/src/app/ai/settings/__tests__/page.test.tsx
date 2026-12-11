@@ -13,7 +13,7 @@
  * Plain matchers only: this repository's vitest setup does not load
  * @testing-library/jest-dom.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -169,7 +169,42 @@ describe('AI Settings', () => {
     expect(
       screen.queryByRole('heading', { level: 2, name: /access required/i }),
     ).toBeNull()
+    // #428 round 2 (JD-B-004): the misleading sentence the issue quotes is
+    // absent too, not just the heading.
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+    // #428 round 2 (JD-A-001): the #162 expulsion suppression is pinned —
+    // deleting `!sessionFailed` from the guard is the mutation this catches.
+    expect(mockPush).not.toHaveBeenCalledWith('/auth/login')
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the retry while it is in flight — a double-click cannot race the restore (#428)', async () => {
+    // #428 round 2 (JD-B-001/JD-A-004): single-use refresh tokens make a
+    // second concurrent refresh arrive with the already-rotated token and
+    // expel a session that was recovering. The button must go disabled (and
+    // say so) for the whole retry.
+    let resolveRefresh: () => void = () => {}
+    mockRefreshUser.mockImplementation(
+      () => new Promise<void>((r) => { resolveRefresh = r }),
+    )
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      sessionFailed: true,
+      refreshUser: mockRefreshUser,
+    })
+    render(<AISettingsPage />)
+
+    const button = (await screen.findByRole('button', {
+      name: /try again/i,
+    })) as HTMLButtonElement
+    fireEvent.click(button)
+    const pending = screen.getByRole('button', { name: /retrying/i }) as HTMLButtonElement
+    expect(pending.disabled).toBe(true)
+    await act(async () => {
+      resolveRefresh()
+    })
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
   })
 
@@ -197,12 +232,20 @@ describe('AI Settings', () => {
             refreshUser: mockRefreshUser,
           },
     )
+    // #428 round 2 (JD-A-002): session-sensitive access check — rejects during
+    // the failed round, resolves only after the retry restored the session.
+    // The recovery now requires checkAccess to be called twice.
+    mockAiApi.checkAccess.mockImplementation(async () => {
+      if (!restored) throw new Error('Service unavailable')
+      return { has_access: true, reason: 'staff' }
+    })
     render(<AISettingsPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
     expect(
       await screen.findByRole('heading', { level: 1, name: /ai settings/i }),
     ).toBeTruthy()
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(2)
   })
 
   it('offers the add form from the no-providers empty state', async () => {

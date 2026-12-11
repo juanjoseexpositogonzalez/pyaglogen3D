@@ -107,6 +107,11 @@ export default function AISettingsPage() {
   const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // #428 round 2 (JD-B-001/JD-A-004): same in-flight guard as the assistant
+  // page — without it a double-click on Try again launched two concurrent
+  // restores, and with single-use refresh tokens the second one expels a
+  // session that was recovering.
+  const [isRetrying, setIsRetrying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
@@ -155,10 +160,21 @@ export default function AISettingsPage() {
     that never was an entitlement answer. Back to loading first, so the
     stale answer is never shown while the re-check travels.
   */
+  /*
+    #428 round 2 (JD-B-003): a retry that reveals a genuinely ended session
+    leaves `isLoading` true through the whole handler (the guard's push is
+    already travelling), so the ended-session window renders the
+    LoadingScreen, not the entitlement refusal.
+  */
   async function handleRetryRestore() {
+    setIsRetrying(true)
     setIsLoading(true)
-    await refreshUser()
-    await checkAccessAndLoadProviders()
+    try {
+      await refreshUser()
+      await checkAccessAndLoadProviders()
+    } finally {
+      setIsRetrying(false)
+    }
   }
 
   async function loadProviders() {
@@ -280,8 +296,12 @@ export default function AISettingsPage() {
         tone="danger"
         title="Your session could not be confirmed"
         action={
-          <Button variant="outline" onClick={() => void handleRetryRestore()}>
-            Try again
+          <Button
+            variant="outline"
+            onClick={() => void handleRetryRestore()}
+            disabled={isRetrying}
+          >
+            {isRetrying ? 'Retrying…' : 'Try again'}
           </Button>
         }
       >

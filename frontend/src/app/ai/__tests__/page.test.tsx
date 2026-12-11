@@ -295,7 +295,45 @@ describe('AI Assistant', () => {
     expect(
       screen.queryByRole('heading', { level: 2, name: /access required/i }),
     ).toBeNull()
+    // #428 round 2 (JD-B-004): the misleading sentence the issue quotes is
+    // absent too, not just the heading — a reword keeping the heading must
+    // still fail here.
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+    // #428 round 2 (JD-A-001): the #162 expulsion suppression is pinned, not
+    // assumed — deleting `!sessionFailed` from the guard is the mutation this
+    // catches (the dashboard's witness asserts the same).
+    expect(mockPush).not.toHaveBeenCalledWith('/auth/login')
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the retry while it is in flight — a double-click cannot race the restore (#428)', async () => {
+    // #428 round 2 (JD-B-001/JD-A-004): single-use refresh tokens
+    // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) make a second
+    // concurrent refresh arrive with the already-rotated token and expel a
+    // session that was recovering. The button must go disabled (and say so)
+    // for the whole retry.
+    let resolveRefresh: () => void = () => {}
+    mockRefreshUser.mockImplementation(
+      () => new Promise<void>((r) => { resolveRefresh = r }),
+    )
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      sessionFailed: true,
+      refreshUser: mockRefreshUser,
+    })
+    render(<AIAssistantPage />)
+
+    const button = (await screen.findByRole('button', {
+      name: /try again/i,
+    })) as HTMLButtonElement
+    fireEvent.click(button)
+    const pending = screen.getByRole('button', { name: /retrying/i }) as HTMLButtonElement
+    expect(pending.disabled).toBe(true)
+    await act(async () => {
+      resolveRefresh()
+    })
     expect(mockRefreshUser).toHaveBeenCalledTimes(1)
   })
 
@@ -323,10 +361,21 @@ describe('AI Assistant', () => {
             refreshUser: mockRefreshUser,
           },
     )
+    // #428 round 2 (JD-A-002): the access check is session-sensitive — it
+    // rejects during the failed round and resolves only after the retry
+    // restored the session. With a mount-round `has_access: true` the old
+    // witness could not tell a gate re-run from a bare `setIsLoading(false)`;
+    // now the recovery requires checkAccess to be called twice and to fail
+    // the first time.
+    mockAiApi.checkAccess.mockImplementation(async () => {
+      if (!restored) throw new Error('Service unavailable')
+      return { has_access: true, reason: 'staff' }
+    })
     render(<AIAssistantPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
     expect(await titleAppears()).toBeTruthy()
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(2)
   })
 
   it('asks for a provider through the empty state when none is configured', async () => {

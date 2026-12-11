@@ -124,6 +124,15 @@ export default function AIAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(new Set())
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
+  // #428 round 2 (JD-B-001/JD-A-004): the retry owns an in-flight flag — the
+  // Callout renders while `sessionFailed` stands, so without it the Try again
+  // stayed enabled for the whole retry and a double-click launched two
+  // concurrent restores. With single-use refresh tokens
+  // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) the second concurrent
+  // refresh arrives with the already-rotated token and expels a session that
+  // was recovering.
+  const [isRetrying, setIsRetrying] = useState(false)
+
   // #419 round 2: a ref, not a by-value flag — the first cut passed the
   // boolean into the async chain, so the cleanup's assignment mutated the
   // effect closure while the chain read its own frozen copy: an inert guard
@@ -239,10 +248,23 @@ export default function AIAssistantPage() {
     #419 mount-cancellation guard: this reuses checkAccessAndLoadData
     unchanged.
   */
+  /*
+    #428 round 2 (JD-B-003): a retry that reveals a genuinely ended session
+    leaves `isLoading` true through the whole handler (the guard's push is
+    already travelling), so the ended-session window renders the
+    LoadingScreen, not the entitlement refusal. The one-tick flash the
+    round-1 row named is the mount-path variant's twin (pre-existing on
+    base); the in-flight flag below keeps this window covered.
+  */
   async function handleRetryRestore() {
+    setIsRetrying(true)
     setIsLoading(true)
-    await refreshUser()
-    await checkAccessAndLoadData()
+    try {
+      await refreshUser()
+      await checkAccessAndLoadData()
+    } finally {
+      setIsRetrying(false)
+    }
   }
 
   async function loadData() {
@@ -505,8 +527,12 @@ export default function AIAssistantPage() {
         tone="danger"
         title="Your session could not be confirmed"
         action={
-          <Button variant="outline" onClick={() => void handleRetryRestore()}>
-            Try again
+          <Button
+            variant="outline"
+            onClick={() => void handleRetryRestore()}
+            disabled={isRetrying}
+          >
+            {isRetrying ? 'Retrying…' : 'Try again'}
           </Button>
         }
       >
