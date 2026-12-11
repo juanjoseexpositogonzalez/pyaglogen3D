@@ -46,8 +46,8 @@ export function UnitConventionBanner({
   onDismiss,
 }: UnitConventionBannerProps) {
   // Start hidden to avoid a flash before the localStorage check runs on the
-  // client; SSR renders nothing. The effect below flips to visible when the
-  // user has not previously dismissed the banner.
+  // client; SSR renders the empty region only. The effect below flips to
+  // visible when the user has not previously dismissed the banner.
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -61,8 +61,6 @@ export function UnitConventionBanner({
       setVisible(true);
     }
   }, [userId]);
-
-  if (!visible) return null;
 
   const handleDismiss = () => {
     if (typeof window !== "undefined") {
@@ -87,34 +85,46 @@ export function UnitConventionBanner({
       would not learn that Rg values previously displayed were 2× the
       correct value. The status wrapper makes the insertion announced
       (aria-live polite) while the note inside keeps the kit's semantics.
+
+      #429 (JD-A-005, ledger 3d93360a): a live region created together
+      with its content is generally not announced — AT implementations
+      announce CHANGES in an existing region, not the region's own birth.
+      So the region is ALWAYS mounted while this component is rendered
+      (empty and classless until visible — no visual footprint), and the
+      note arrives only after the visibility effect resolves, as a
+      content change inside a region that pre-existed it. The visible
+      rendering is unchanged: when visible, the same wrapper class and
+      Callout as before.
     */
-    <div role="status" className="mb-6">
-      <Callout
-        tone="info"
-        title="Unit convention updated"
-        action={
-          <div className="flex items-center gap-4">
-            {/*
-              #189 (round-1 row JD-B-001): the old "Learn more" link targeted
-              /docs/unit-convention — a route that does not exist (no docs
-              directory, no rewrites, no public asset): a 404 dressed as an
-              explanation. Removed; the banner's own text carries the
-              essential facts. A real docs page is a separate issue if wanted.
-            */}
-            <button
-              type="button"
-              onClick={handleDismiss}
-              aria-label="Dismiss banner"
-              className="rounded p-1 text-ink-muted hover:text-ink"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        }
-      >
-        Rg values previously displayed were 2× the correct nm value; display
-        is now corrected. Stored data unchanged.
-      </Callout>
+    <div role="status" className={visible ? "mb-6" : undefined}>
+      {visible && (
+        <Callout
+          tone="info"
+          title="Unit convention updated"
+          action={
+            <div className="flex items-center gap-4">
+              {/*
+                #189 (round-1 row JD-B-001): the old "Learn more" link targeted
+                /docs/unit-convention — a route that does not exist (no docs
+                directory, no rewrites, no public asset): a 404 dressed as an
+                explanation. Removed; the banner's own text carries the
+                essential facts. A real docs page is a separate issue if wanted.
+              */}
+              <button
+                type="button"
+                onClick={handleDismiss}
+                aria-label="Dismiss banner"
+                className="rounded p-1 text-ink-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          }
+        >
+          Rg values previously displayed were 2× the correct nm value; display
+          is now corrected. Stored data unchanged.
+        </Callout>
+      )}
     </div>
   );
 }

@@ -427,5 +427,21 @@ describe('the stretched link covers the whole card (#178, round-2 regression)', 
     expect(card?.querySelector('a')?.getAttribute('aria-label')).toBe(
       'Soot aggregates',
     )
+
+    /*
+      #429 (JD-A-003, ledger 3d93360a): the assertions above cannot catch
+      the round-2 regression — jsdom does no stacking or hit-testing, so a
+      title lifted above the overlay by `relative z-10` on its row still
+      passes them green. The regression was a CLASS on the row, so the
+      witness must look at the row's classes: the title's row (the div the
+      heading sits in) must carry no positioning or z-index class that
+      would stack it above the stretched link. The delete control keeps
+      its own relative z-10 — INSIDE the row, not on it.
+    */
+    const row = title.closest('div')
+    expect(row).toBeTruthy()
+    expect(row?.className).not.toMatch(
+      /(?:^|\s)(?:relative|absolute|fixed|sticky|z-\d|z-\[)/,
+    )
   })
 })

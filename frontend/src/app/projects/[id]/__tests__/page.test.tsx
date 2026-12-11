@@ -592,7 +592,12 @@ describe('the simulations pagination surface (#190)', () => {
     completed_at: null,
   })
 
-  const paginated = (loaded: number, total: number, hasNext: boolean) => ({
+  const paginated = (
+    loaded: number,
+    total: number,
+    hasNext: boolean,
+    fetching = false,
+  ) => ({
     data: {
       pages: [{ count: total, next: null, previous: null, results: Array.from({ length: loaded }, (_, i) => sim(i)) }],
     },
@@ -601,19 +606,43 @@ describe('the simulations pagination surface (#190)', () => {
     refetch: vi.fn(),
     fetchNextPage: vi.fn(),
     hasNextPage: hasNext,
-    isFetchingNextPage: false,
+    isFetchingNextPage: fetching,
   })
 
   it('says how many of N it is showing and offers Load more while pages remain', () => {
-    mockUseSimulations.mockReturnValue(paginated(20, 25, true))
+    const page = paginated(20, 25, true)
+    mockUseSimulations.mockReturnValue(page)
     renderPage()
 
     expect(screen.getByText(/Showing 20 of 25 simulations/i)).toBeTruthy()
     const loadMore = screen.getByRole('button', { name: /load more/i })
     expect(loadMore).toBeDefined()
     fireEvent.click(loadMore)
-    // The page wires the control to the hook's cursor fetcher.
-    expect(mockUseSimulations.mock.results.at(-1)?.value.fetchNextPage).toBeDefined()
+    /*
+      #429 (JD-A-004, ledger 3d93360a): the click must CALL the hook's
+      cursor fetcher. The previous witness asserted
+      `mockUseSimulations.mock.results.at(-1)?.value.fetchNextPage`
+      toBeDefined() — a property of the mock's own return value, true
+      whether the onClick was wired, the button disabled, or the click a
+      no-op (verified: with the onClick disconnected, the suite stayed
+      green). Holding the page object and spying on its fetchNextPage
+      makes the witness fail the day the control stops navigating.
+    */
+    expect(page.fetchNextPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not re-fire the cursor fetcher while a page is already loading', () => {
+    // #429 (JD-A-004, ledger 3d93360a), negative half: a control disabled
+    // mid-flight must not fire a second fetch for the same cursor.
+    const page = paginated(20, 25, true, true)
+    mockUseSimulations.mockReturnValue(page)
+    renderPage()
+
+    // In flight: the control says so and carries the disabled state.
+    const loading = screen.getByRole('button', { name: /loading/i }) as HTMLButtonElement
+    expect(loading.disabled).toBe(true)
+    fireEvent.click(loading)
+    expect(page.fetchNextPage).not.toHaveBeenCalled()
   })
 
   it('hides the caption and the control when everything is loaded', () => {
