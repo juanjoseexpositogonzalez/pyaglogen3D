@@ -249,7 +249,7 @@ export default function AIAssistantPage() {
     unchanged.
   */
   /*
-    #428 round 2 (JD-B-003, re-judged JD-A2-001/JD-B2-001): a retry that
+    #428 round 3 (JD-A2-001/JD-B2-001, re-judged): a retry that
     reveals a genuinely ended session must not flash the entitlement
     refusal. The re-run below still executes with the session gone — its
     unauthenticated access check 401s and its catch settles hasAccess
@@ -546,7 +546,7 @@ export default function AIAssistantPage() {
   }
 
   /*
-    #428 round 2 (JD-A2-001/JD-B2-001): a sessionless user is on the way
+    #428 round 3 (JD-A2-001/JD-B2-001): a sessionless user is on the way
     to the sign-in screen (the guard's push is travelling) — whatever the
     access gate settled while the session was dying must not paint the
     entitlement refusal on the way out. The dashboard's own pattern: hold

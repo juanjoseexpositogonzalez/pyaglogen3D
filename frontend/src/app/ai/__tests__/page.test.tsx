@@ -332,8 +332,9 @@ describe('AI Assistant', () => {
     fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
     // The retry settled with the session dead: the guard's push fired...
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/auth/login'))
-    // ...and the entitlement refusal never painted — the redirecting
-    // screen did.
+    // ...and the redirecting screen did (the positive half, JD-A3-001:
+    // a regression that blanked it passed the absence checks alone).
+    expect(screen.getByText(/redirecting to login/i)).toBeTruthy()
     expect(
       screen.queryByRole('heading', { level: 2, name: /access required/i }),
     ).toBeNull()

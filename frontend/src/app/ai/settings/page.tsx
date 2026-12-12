@@ -317,7 +317,7 @@ export default function AISettingsPage() {
   }
 
   /*
-    #428 round 2 (JD-A2-001/JD-B2-001): a sessionless user is on the way to
+    #428 round 3 (JD-A2-001/JD-B2-001): a sessionless user is on the way to
     the sign-in screen — whatever the access gate settled while the session
     was dying must not paint the entitlement refusal on the way out. The
     dashboard's own pattern: hold the redirecting screen.

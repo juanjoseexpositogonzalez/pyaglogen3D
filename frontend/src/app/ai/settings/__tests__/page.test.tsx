@@ -197,6 +197,9 @@ describe('AI Settings', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/auth/login'))
+    // The positive half (JD-A3-001): the redirecting screen is what the
+    // user sees during the route swap.
+    expect(screen.getByText(/redirecting to login/i)).toBeTruthy()
     expect(
       screen.queryByRole('heading', { level: 2, name: /access required/i }),
     ).toBeNull()
