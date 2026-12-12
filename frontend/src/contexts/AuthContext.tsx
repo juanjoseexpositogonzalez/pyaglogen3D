@@ -276,7 +276,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     setIsLoading(true)
     try {
-      await authApi.logout()
+      /*
+        #426 (owner's Option B: wipe local + inform): the wipe and the route
+        to the sign-in screen happen in ALL cases — a reader whose revocation
+        failed is never trapped at the keyboard. What the outcome decides is
+        only the LANDING URL: a revocation the server did not confirm (a 503
+        that survived its bounded retry window, or a request that never got
+        an answer) routes to /auth/login?logout=revocation-failed — the same
+        one-shot query-param read the OAuth ?error= already uses — so the
+        screen can say the one honest sentence the old flow dropped: you are
+        out on this device, but the session may live on the server for up to
+        seven days.
+      */
+      const outcome = await authApi.logout()
+      if (!outcome.revoked) {
+        router.push('/auth/login?logout=revocation-failed')
+        return
+      }
+      router.push('/auth/login')
     } finally {
       setUser(null)
       // Issue 162 (JD-B-005): a deliberate logout is a session change — the
@@ -284,7 +301,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // guards from expelling on the NEXT genuine end).
       setSessionFailed(false)
       setIsLoading(false)
-      router.push('/auth/login')
     }
   }, [router])
 
