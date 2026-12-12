@@ -104,9 +104,14 @@ function DefaultPill() {
 
 export default function AISettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // #428 round 2 (JD-B-001/JD-A-004): same in-flight guard as the assistant
+  // page — without it a double-click on Try again launched two concurrent
+  // restores, and with single-use refresh tokens the second one expels a
+  // session that was recovering.
+  const [isRetrying, setIsRetrying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
@@ -145,6 +150,35 @@ export default function AISettingsPage() {
     } catch {
       setHasAccess(false)
       setIsLoading(false)
+    }
+  }
+
+  /*
+    #428: the retry for a failed restore — the dashboard's issue-162 pattern
+    (`refreshUser` repeats the whole restore) plus this page's own gate
+    re-run, because the failed round already settled `hasAccess` from a call
+    that never was an entitlement answer. Back to loading first, so the
+    stale answer is never shown while the re-check travels.
+  */
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001, re-judged): a retry that reveals a
+    genuinely ended session must not flash the entitlement refusal. The
+    re-run below still executes with the session gone — its unauthenticated
+    access check 401s and its catch settles hasAccess false — but the
+    render never reaches the entitlement branch for a sessionless user:
+    the `!user` branch below (the dashboard's own pattern) holds the
+    redirecting screen until the guard's route swap lands. Closed at the
+    render, not at the timing. (This replaces the round-2 comment, whose
+    timing claim the re-judgment refuted on both pages.)
+  */
+  async function handleRetryRestore() {
+    setIsRetrying(true)
+    setIsLoading(true)
+    try {
+      await refreshUser()
+      await checkAccessAndLoadProviders()
+    } finally {
+      setIsRetrying(false)
     }
   }
 
@@ -253,7 +287,46 @@ export default function AISettingsPage() {
 
   const selectedProviderConfig = PROVIDERS.find(p => p.value === newProvider)
 
-  if (authLoading || isLoading) {
+  if (authLoading) {
+    return <LoadingScreen />
+  }
+
+  if (sessionFailed && !user) {
+    // #428: a failed restore is not an entitlement answer. While the
+    // session could not be confirmed, whatever the access check returned
+    // says nothing about entitlement — the dashboard's issue-162 pattern
+    // applies: name the failure, offer the retry.
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void handleRetryRestore()}
+            disabled={isRetrying}
+          >
+            {isRetrying ? 'Retrying…' : 'Try again'}
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
+  }
+
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001): a sessionless user is on the way to
+    the sign-in screen — whatever the access gate settled while the session
+    was dying must not paint the entitlement refusal on the way out. The
+    dashboard's own pattern: hold the redirecting screen.
+  */
+  if (!user) {
+    return <LoadingScreen message="Redirecting to login..." />
+  }
+
+  if (isLoading) {
     return <LoadingScreen />
   }
 

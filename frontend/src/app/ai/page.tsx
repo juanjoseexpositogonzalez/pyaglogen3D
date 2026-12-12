@@ -109,7 +109,7 @@ const SUGGESTIONS = [
 
 export default function AIAssistantPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -124,6 +124,15 @@ export default function AIAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(new Set())
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
+  // #428 round 2 (JD-B-001/JD-A-004): the retry owns an in-flight flag — the
+  // Callout renders while `sessionFailed` stands, so without it the Try again
+  // stayed enabled for the whole retry and a double-click launched two
+  // concurrent restores. With single-use refresh tokens
+  // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) the second concurrent
+  // refresh arrives with the already-rotated token and expels a session that
+  // was recovering.
+  const [isRetrying, setIsRetrying] = useState(false)
+
   // #419 round 2: a ref, not a by-value flag — the first cut passed the
   // boolean into the async chain, so the cleanup's assignment mutated the
   // effect closure while the chain read its own frozen copy: an inert guard
@@ -163,9 +172,15 @@ export default function AIAssistantPage() {
     Issue 162 (round-1 row JD-B-006 of ledger 357f353b): the expulsion path
     the issue names is unqualified by page — a failed restore (5xx with the
     credentials intact) must not land the user on the sign-in screen here
-    either. The AI page's own access gate (below) renders its named failure
-    for a session that could not be confirmed; the guard only redirects on a
-    genuinely ended session.
+    either. The guard only redirects on a genuinely ended session.
+
+    #428 corrected the claim this block used to carry — that the access gate
+    below "renders its named failure for a session that could not be
+    confirmed". It did not: the gate read the access check's outage failure
+    as an entitlement refusal and offered no way forward. Since #428 the
+    gate renders the session-failure callout (the dashboard's issue-162
+    retry) while `sessionFailed` stands, and the entitlement state only for
+    a genuine has_access: false.
   */
   // Auth redirect
   useEffect(() => {
@@ -220,6 +235,38 @@ export default function AIAssistantPage() {
       if (mountCancelled.current) return
       setHasAccess(false)
       setIsLoading(false)
+    }
+  }
+
+  /*
+    #428: the retry for a failed restore. `refreshUser` repeats the whole
+    restore (the dashboard's issue-162 pattern); the gate re-run is this
+    page's own — the failed round already settled `hasAccess` from a call
+    that never was an entitlement answer, and a restored session alone would
+    leave that stale refusal on screen. Back to loading first, so the stale
+    answer is never shown while the re-check travels. The chain keeps its
+    #419 mount-cancellation guard: this reuses checkAccessAndLoadData
+    unchanged.
+  */
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001, re-judged): a retry that
+    reveals a genuinely ended session must not flash the entitlement
+    refusal. The re-run below still executes with the session gone — its
+    unauthenticated access check 401s and its catch settles hasAccess
+    false — but the render never reaches the entitlement branch for a
+    sessionless user: the `!user` branch below (the dashboard's own
+    pattern) holds the redirecting screen until the guard's route swap
+    lands, however long the 401 round trip takes. Closed at the render,
+    not at the timing.
+  */
+  async function handleRetryRestore() {
+    setIsRetrying(true)
+    setIsLoading(true)
+    try {
+      await refreshUser()
+      await checkAccessAndLoadData()
+    } finally {
+      setIsRetrying(false)
     }
   }
 
@@ -469,7 +516,49 @@ export default function AIAssistantPage() {
     }
   }
 
-  if (authLoading || isLoading) {
+  if (authLoading) {
+    return <LoadingScreen />
+  }
+
+  if (sessionFailed && !user) {
+    // #428: a failed restore is not an entitlement answer. While the
+    // session could not be confirmed, whatever the access check returned
+    // says nothing about entitlement — the dashboard's issue-162 pattern
+    // applies: name the failure, offer the retry.
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void handleRetryRestore()}
+            disabled={isRetrying}
+          >
+            {isRetrying ? 'Retrying…' : 'Try again'}
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
+  }
+
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001): a sessionless user is on the way
+    to the sign-in screen (the guard's push is travelling) — whatever the
+    access gate settled while the session was dying must not paint the
+    entitlement refusal on the way out. The dashboard's own pattern: hold
+    the redirecting screen.
+  */
+
+
+  if (!user) {
+    return <LoadingScreen message="Redirecting to login..." />
+  }
+
+  if (isLoading) {
     return <LoadingScreen />
   }
 
