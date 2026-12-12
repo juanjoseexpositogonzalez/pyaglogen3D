@@ -97,6 +97,21 @@ export default function LoginPage() {
     const reason = new URLSearchParams(window.location.search).get('error')
     if (reason) setProviderError(reason)
   }, [])
+  /*
+    #426: a sign-out the server could not complete lands here with
+    ?logout=revocation-failed — written by the auth context's logout when the
+    revocation was not confirmed (a 503 that survived its bounded retry
+    window, or a request that never got an answer). Delivered exactly the way
+    the OAuth ?error= above arrives: read once on mount, rendered as text.
+    Persistent on purpose — the fact it names is still true on the second
+    look, so a toast that vanishes would un-say it. The local wipe already
+    happened (Option B: never a trap); this notice is the honesty half.
+  */
+  const [revocationNotice, setRevocationNotice] = useState(false)
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get('logout')
+    if (reason === 'revocation-failed') setRevocationNotice(true)
+  }, [])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
@@ -124,6 +139,23 @@ export default function LoginPage() {
               'Allow site data for this site and try again.'
             }
           />
+        )}
+
+        {/*
+          #426: both facts, honestly — the sign-out did not complete on the
+          server, and the session may remain active there (up to 7 days).
+          Warning, not danger: the reader is signed out on this device; what
+          remains is something to know, not something broken on this form.
+        */}
+        {revocationNotice && (
+          <Callout
+            tone="warning"
+            title="Your sign-out did not finish on the server."
+          >
+            The session may remain active there for up to 7 days. If this is
+            a shared computer, sign in again and sign out once the server
+            responds.
+          </Callout>
         )}
 
         {error ? (

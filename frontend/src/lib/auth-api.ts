@@ -128,6 +128,35 @@ async function authFetch<T>(
   return response.json()
 }
 
+/**
+ * #426: how many times a retryable sign-out answer gets one more chance.
+ * "A bounded retry or two" — two, so a 503 must persist through three
+ * attempts before it is the honest "the server could not revoke".
+ */
+const LOGOUT_RETRIES = 2
+
+/**
+ * #426: the pause between logout attempts. A heartbeat, not a wait: the
+ * #164 hygiene throttle is 30/min (one token every two seconds), so a burst
+ * of immediate retries would land in the same window and rescue nothing;
+ * a full minute of waiting would turn the sign-out click into a hang.
+ */
+const LOGOUT_RETRY_DELAY_MS = 1_000
+
+/**
+ * The outcome of a sign-out, as the SERVER confirmed it (#426).
+ *
+ * `revoked: false` is reserved for the two cases where the refresh token may
+ * stay live for its full seven-day lifetime: the server answered 503 (it
+ * tried and could not revoke) or never answered at all. A 200 whose body
+ * says `revoked: false` (invalid, expired or already-blacklisted token) is a
+ * SUCCESS here — the logout's own postcondition, "this session does not
+ * work", already holds.
+ */
+export interface LogoutOutcome {
+  revoked: boolean
+}
+
 export const authApi = {
   /**
    * Register a new user.
@@ -155,8 +184,13 @@ export const authApi = {
 
   /**
    * Logout and blacklist the refresh token.
+   *
+   * The answer is READ, not assumed (#426): a revocation the server did not
+   * confirm is reported through the outcome so the sign-in screen can say
+   * so — the user must never see a completed sign-out while the token stays
+   * live.
    */
-  async logout(): Promise<void> {
+  async logout(): Promise<LogoutOutcome> {
     // Both tokens are captured BEFORE invalidating. `authFetch` only sends an
     // Authorization header when one is in memory, so clearing first made the
     // request arrive unauthenticated: the server answered 401 and never
@@ -172,22 +206,59 @@ export const authApi = {
     refreshInFlight = null
     tokenStorage.clearTokens()
 
-    await fetch(`${API_URL}/auth/logout/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
-      body: JSON.stringify({ refresh: refreshToken }),
-    }).catch(() => {
-      // The local session is already gone. Failing to tell the server is
-      // worth neither an error to the user nor keeping them signed in.
-      //
-      // The backend now revokes by possession (issue 164): the refresh
-      // token in this body is the credential, and an expired access
-      // token in the Authorization header no longer stops the revocation
-      // (the endpoint runs no authenticator).
-    })
+    /*
+      #426: a bounded retry window — a retry or two, a second apart.
+
+      The 429 is the throttle (#164 hygiene, 30/min): transient by nature,
+      so the client retries it automatically rather than alarming the user
+      over a blip that recovers. The 503 shares the window because the
+      contract's own sentence is "a 503 that PERSISTS after the retry
+      window" — an infrastructure failure may be a blip (the DB catch that
+      just failed can be back a second later), and only one that survives
+      all three attempts is the server's considered "I could not revoke".
+      No other status retries: a 4xx answer is the server speaking, not a
+      hiccup to sleep off, and there is no shared retry machinery to reuse
+      — `request`'s retry is 401-with-a-fresh-token, a different mechanism
+      for a different failure.
+
+      A transport failure (`fetch` rejecting) needs no retry and gets none:
+      the request never got an answer, and hammering an unreachable server
+      is the outage amplification the #162 wave taught this layer to avoid.
+      It is, however, the same honesty as a 503 (#426): nobody revoked
+      anything, so the answer is "not revoked" — worth neither an error to
+      the user who asked to leave, nor a silent "completed" fiction about
+      the server. The local session is already gone; the outcome is what
+      the sign-in screen will say about the token's real state.
+
+      The backend revokes by possession (issue 164): the refresh token in the
+      body is the credential, and an expired access token in the Authorization
+      header no longer stops the revocation (the endpoint runs no
+      authenticator).
+    */
+    const post = (): Promise<Response | null> =>
+      fetch(`${API_URL}/auth/logout/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({ refresh: refreshToken }),
+      }).catch(() => null)
+
+    let response = await post()
+    for (
+      let retry = 0;
+      response && (response.status === 429 || response.status === 503) && retry < LOGOUT_RETRIES;
+      retry += 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, LOGOUT_RETRY_DELAY_MS))
+      response = await post()
+    }
+
+    if (!response || response.status === 503 || response.status === 429) {
+      return { revoked: false }
+    }
+    return { revoked: true }
   },
 
   /**
