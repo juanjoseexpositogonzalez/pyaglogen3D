@@ -10,7 +10,7 @@
  * AuthProvider, drives a 503 sign-out, and pins the NAVIGATION SEQUENCE: the
  * param route is the LAST navigation issued — no guard push may follow it.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -68,7 +68,7 @@ describe('#426: the guard must not supersede the sign-out landing', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    render(
+    const { rerender } = render(
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <AppShell>
@@ -77,6 +77,17 @@ describe('#426: the guard must not supersede the sign-out landing', () => {
         </AuthProvider>
       </QueryClientProvider>,
     )
+    const rerenderWithNewPathname = () => {
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <AppShell>
+              <DashboardPage />
+            </AppShell>
+          </AuthProvider>
+        </QueryClientProvider>,
+      )
+    }
 
     // The dashboard content mounts (the restore succeeded).
     await waitFor(() =>
@@ -97,5 +108,22 @@ describe('#426: the guard must not supersede the sign-out landing', () => {
       (c) => String(c[0]) === '/auth/login',
     )
     expect(guardPushAfter).toBe(false)
+
+    /*
+      #426 round 4 (JD-A3-001): the flag must not STRAND. The round-3 shape
+      (cleared only on session-return) left it true forever for a visitor
+      who signed out and did not sign back in — every guarded page spun a
+      permanent "Redirecting..." with no TopBar to escape through. The
+      flag now clears on the /auth/ landing (the pathname effect): after
+      the navigation settles, a genuinely sessionless visitor's guard must
+      fire again. Simulate the landing (the pathname changes to the
+      sign-in route) and the guard re-arms.
+    */
+    await act(async () => {
+      mockUsePathname.mockReturnValue('/auth/login')
+      rerenderWithNewPathname()
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(mockPush).toHaveBeenCalledWith('/auth/login')
   })
 })

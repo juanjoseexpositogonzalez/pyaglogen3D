@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockSearchParams = new Map<string, string>()
 
 vi.mock('next/navigation', () => ({
+  // #426 round 4: the context reads usePathname (the landing effect).
+  usePathname: () => '/dashboard',
   useSearchParams: () => ({
     get: (key: string) => mockSearchParams.get(key) ?? null,
   }),

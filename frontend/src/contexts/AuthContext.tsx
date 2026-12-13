@@ -7,7 +7,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 
 import type {
   LoginCredentials,
@@ -151,12 +151,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionFailed, setSessionFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
+  const pathname = usePathname()
 
   const isAuthenticated = !!user
   // #426 round 2 (JD-B-001): set before the request, cleared only after the
   // landing push has been issued (the finally below); the guards read it to
   // stay quiet while the sign-out navigates.
   const [isSigningOut, setIsSigningOut] = useState(false)
+  /*
+    #426 round 4 (JD-A3-001): the flag suppresses the guards only for as
+    long as the sign-out's landing navigation needs to win. Once the route
+    IS the sign-in screen there is no guard left to supersede anything —
+    and a flag that never cleared (the round-3 shape) stranded permanently
+    for a visitor who signed out and did not sign back in: every guarded
+    page rendered the "Redirecting..." spinner forever, with no TopBar to
+    escape through (showChrome needs a session). Clearing on the /auth/
+    landing keeps the race closed AND the guards armed again for the
+    genuinely sessionless visitor from then on.
+  */
+  useEffect(() => {
+    if (isSigningOut && pathname?.startsWith('/auth/')) {
+      setIsSigningOut(false)
+    }
+  }, [isSigningOut, pathname])
 
   /**
    * Try to restore session from refresh token on mount.
