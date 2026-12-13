@@ -104,7 +104,7 @@ function DefaultPill() {
 
 export default function AISettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser, isSigningOut } = useAuth()
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
   // #428 round 2 (JD-B-001/JD-A-004): same in-flight guard as the assistant
@@ -129,10 +129,14 @@ export default function AISettingsPage() {
     as every guarded page — a failed restore is not a sign-out.
   */
   useEffect(() => {
-    if (!authLoading && !user && !sessionFailed) {
+    // #426 round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !user && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
     }
-  }, [user, authLoading, sessionFailed, router])
+  }, [user, authLoading, sessionFailed, isSigningOut, router])
 
   useEffect(() => {
     checkAccessAndLoadProviders()

@@ -373,6 +373,32 @@ describe('sign-in screen', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/server_error/i)
   })
 
+  it('says when the previous sign-out did not finish on the server (#426)', () => {
+    // AuthContext's logout writes `?logout=revocation-failed` when the server
+    // could not revoke the refresh token (a 503 that survived its bounded
+    // retry window) — the same one-shot query-param read the OAuth `?error=`
+    // beside it uses. The notice must state BOTH facts honestly: the sign-out
+    // did not complete on the server, and the session may remain active there
+    // for up to 7 days. Persistent on purpose, not a toast that vanishes:
+    // the fact is still true on the second look.
+    window.history.replaceState({}, '', '/auth/login?logout=revocation-failed')
+
+    renderPage()
+
+    const notice = screen.getByRole('note')
+    expect(notice.textContent).toMatch(/did not finish on the server/i)
+    expect(notice.textContent).toMatch(/up to 7 days/i)
+  })
+
+  it('shows no revocation notice on an ordinary arrival (#426 regression guard)', () => {
+    // The notice appears ONLY on revocation-failed: a successful sign-out (or
+    // a throttled one a retry rescued) must land on a clean form, or the
+    // notice would stop meaning anything.
+    renderPage()
+
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('tells a password manager which field is which', () => {
     // Without these, browsers and password managers cannot fill the first
     // screen of the product reliably, and on registration they cannot tell

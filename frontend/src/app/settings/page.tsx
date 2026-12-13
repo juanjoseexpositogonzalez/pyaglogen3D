@@ -53,7 +53,7 @@ const delimiterOptions: { value: CsvColumnDelimiter; label: string }[] = [
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, updateProfile } = useAuth()
+  const { user, isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, updateProfile, isSigningOut } = useAuth()
 
   const [decimal, setDecimal] = useState<CsvDecimalSeparator>('.')
   const [delimiter, setDelimiter] = useState<CsvColumnDelimiter>(',')
@@ -66,10 +66,14 @@ export default function SettingsPage() {
   // #162: a failed restore (5xx, network) is not a sign-out — the session
   // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated && !sessionFailed) {
+    // #426 round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !isAuthenticated && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
     }
-  }, [authLoading, isAuthenticated, sessionFailed, router])
+  }, [authLoading, isAuthenticated, sessionFailed, isSigningOut, router])
 
   // Hydrate form state from the current user whenever it changes (initial
   // load + after a successful save when AuthContext refreshes the user).

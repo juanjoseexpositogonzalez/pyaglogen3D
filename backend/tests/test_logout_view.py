@@ -20,7 +20,7 @@ and nothing to leak. Throttled for hygiene.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.test import override_settings
@@ -40,7 +40,11 @@ def _make_user() -> User:
 
 
 def _logout(client: APIClient, body: dict[str, Any]) -> DRFResponse:
-    return client.post(reverse("auth-logout"), body, format="json")
+    # The cast is for the stricter static checkers only: DRF's test client
+    # returns the response the view built, and the annotation is the truth.
+    return cast(
+        DRFResponse, client.post(reverse("auth-logout"), body, format="json")
+    )
 
 
 @pytest.mark.django_db
@@ -180,3 +184,47 @@ class TestLogoutExpiredAccessHeader:
             reverse("token-refresh"), {"refresh": str(refresh)}, format="json"
         )
         assert refresh_response.status_code == 401
+
+
+@pytest.mark.django_db
+class TestLogoutInfraFailureShape:
+    """#426: the 503 answer is the contract the client consumes.
+
+    The #424 wave made an infrastructure failure inside token.blacklist()
+    answer 503 {"revoked": false} — but no client code read it: the frontend
+    dropped the answer and wiped anyway, and the user saw a completed sign-out
+    while the refresh token stayed live for up to seven days (#426, found by
+    the release review of PR #425 as convergent JD-A-001/JD-B-001 of frozen
+    ledger 3d93360a). These witnesses pin the SHAPE the client's honesty
+    depends on: a 503 whose body says revoked:false, with the token still
+    live afterwards — the exact harm the persistent login notice names.
+    """
+
+    def test_blacklist_infra_failure_answers_503_revoked_false(self) -> None:
+        """A DB failure inside token.blacklist() must surface, not pass: the
+        503 with {"revoked": false} is the honest answer the client reads."""
+        user = _make_user()
+        refresh = RefreshToken.for_user(user)
+        client = APIClient()
+
+        from unittest.mock import patch
+
+        with patch(
+            "apps.accounts.views.RefreshToken.blacklist",
+            side_effect=Exception("relation \"blacklisted_token\" does not exist"),
+        ):
+            response = _logout(client, {"refresh": str(refresh)})
+
+        assert response.status_code == 503
+        body = response.json()
+        assert body["revoked"] is False
+        assert body["detail"] == "Revocation failed"
+
+        # The harm the 503 exists to name: the token was NOT revoked, and it
+        # still refreshes. The client will say exactly this on the login
+        # screen — this witness keeps that sentence true.
+        refresh_client = APIClient()
+        refresh_response = refresh_client.post(
+            reverse("token-refresh"), {"refresh": str(refresh)}, format="json"
+        )
+        assert refresh_response.status_code == 200

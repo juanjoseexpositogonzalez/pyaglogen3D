@@ -30,6 +30,8 @@ const { mockVerifyEmail, mockParams } = vi.hoisted(() => ({
 }))
 
 vi.mock('next/navigation', () => ({
+  // #426 round 4: the context reads usePathname (the landing effect).
+  usePathname: () => '/dashboard',
   useSearchParams: () => ({
     get: (key: string) => mockParams.get(key) ?? null,
   }),
