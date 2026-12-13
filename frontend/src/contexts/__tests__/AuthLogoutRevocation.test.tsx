@@ -213,12 +213,20 @@ describe('#426 — the sign-out the server could not complete', () => {
       () => expect(state()).toBe('loading=false user=none'),
       { timeout: 12_000 },
     )
-    // The throw path lands on the sign-in screen — with the notice, because
-    // a rejected logout also never confirmed the revocation.
+    /*
+      #426 round 3 (JD-B2-002): the tightened claim. A rejected logout also
+      never confirmed the revocation, so the landing carries the notice
+      param — asserted SPECIFICALLY, not via an includes() that a clean
+      /auth/login would satisfy. The credential wipe is NOT asserted here
+      and that is honest: the throw fires in authApi.logout's first
+      statement, BEFORE its own clearTokens runs — a browser whose
+      localStorage read throws (the #302 class) could never have stored
+      the token, so there is nothing wipeable on this path; the context's
+      finally wipes the user state and routes, which is the never-a-trap
+      promise's reachable part.
+    */
     await waitFor(() =>
-      expect(
-        mockReplace.mock.calls.some((c) => String(c[0]).includes('/auth/login')),
-      ).toBe(true),
+      expect(mockReplace).toHaveBeenCalledWith('/auth/login?logout=revocation-failed'),
     )
   })
 
