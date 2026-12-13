@@ -141,7 +141,7 @@ const LOGOUT_RETRIES = 2
  * of immediate retries would land in the same window and rescue nothing;
  * a full minute of waiting would turn the sign-out click into a hang.
  */
-const LOGOUT_RETRY_DELAY_MS = 1_000
+const LOGOUT_RETRY_DELAY_MS = 2_500
 
 /**
  * The outcome of a sign-out, as the SERVER confirmed it (#426).
@@ -255,7 +255,20 @@ export const authApi = {
       response = await post()
     }
 
-    if (!response || response.status === 503 || response.status === 429) {
+    /*
+      #426 round 2 (JD-A-001/JD-B-004): the answer is honest about what it
+      knows. The first cut returned revoked:true for EVERY non-503/429
+      status — a 502/504 from the reverse proxy (the backend container
+      down or restarting; the request never reached the view) counted as
+      a completed revocation. Now: any non-ok response, and any transport
+      failure, mean the server did not confirm — revoked:false. A 200 is a
+      completed sign-out, including the view's own idempotent case
+      (revoked:false on an expired or already-blacklisted token —
+      nothing left to revoke), so the outcome field means "treated as a
+      completed sign-out", not "the server literally blacklisted a live
+      token" (JD-B-004's naming note).
+    */
+    if (!response || !response.ok) {
       return { revoked: false }
     }
     return { revoked: true }

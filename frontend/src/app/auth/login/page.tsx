@@ -152,9 +152,11 @@ export default function LoginPage() {
             tone="warning"
             title="Your sign-out did not finish on the server."
           >
-            The session may remain active there for up to 7 days. If this is
-            a shared computer, sign in again and sign out once the server
-            responds.
+            The session may remain active there for up to 7 days. Nothing is
+            left on this device — but no later sign-out ends that server
+            session either (each sign-out revokes only the token it
+            presents). If this computer is shared and that matters, the
+            server-side session ages out on its own within those 7 days.
           </Callout>
         )}
 

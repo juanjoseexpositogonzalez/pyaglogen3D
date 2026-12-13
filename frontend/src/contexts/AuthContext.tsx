@@ -114,6 +114,17 @@ interface AuthContextType {
    */
   sessionFailed: boolean
   isAuthenticated: boolean
+  /**
+   * #426 (round 2, JD-B-001): true while a deliberate sign-out is in flight —
+   * from the click to the landing on the sign-in screen. The route guards
+   * must not fire their own clean push during that window: the sign-out's
+   * push already carries the landing URL (with the revocation-failed param
+   * when the server could not confirm), and a guard push dispatched from
+   * the same wipe commit would supersede it (the app router processes the
+   * navigations in order), silently dropping the notice the flow exists to
+   * show.
+   */
+  isSigningOut: boolean
   error: string | null
   login: (credentials: LoginCredentials) => Promise<void>
   register: (data: RegisterData) => Promise<void>
@@ -142,6 +153,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter()
 
   const isAuthenticated = !!user
+  // #426 round 2 (JD-B-001): set before the request, cleared only after the
+  // landing push has been issued (the finally below); the guards read it to
+  // stay quiet while the sign-out navigates.
+  const [isSigningOut, setIsSigningOut] = useState(false)
 
   /**
    * Try to restore session from refresh token on mount.
@@ -274,26 +289,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [router])
 
   const logout = useCallback(async () => {
+    /*
+      #426 (owner's Option B: wipe local + inform): the wipe and the route
+      to the sign-in screen happen in ALL cases — a reader whose revocation
+      failed is never trapped at the keyboard. What the outcome decides is
+      only the LANDING URL: a revocation the server did not confirm (a 503
+      that survived its bounded retry window, or a request that never got
+      an answer) routes to /auth/login?logout=revocation-failed — the same
+      one-shot query-param read the OAuth ?error= already uses — so the
+      screen can say the one honest sentence the old flow dropped: you are
+      out on this device, but the session may live on the server for up to
+      seven days.
+
+      #426 round 2: the landing push is issued in the finally on EVERY path
+      (a rejection of authApi.logout — the storage-blocked read — no longer
+      strands the reader on a protected page, JD-A-003/JD-B-002); the param
+      entry is a replace, not a push (it must not survive as a history
+      entry a later back-navigation could resurrect, JD-A-007); and the
+      isSigningOut flag (set before the await) keeps the guards' own clean
+      push from superseding this one on the shared wipe commit (JD-B-001).
+    */
     setIsLoading(true)
+    setIsSigningOut(true)
+    let revoked = false
     try {
-      /*
-        #426 (owner's Option B: wipe local + inform): the wipe and the route
-        to the sign-in screen happen in ALL cases — a reader whose revocation
-        failed is never trapped at the keyboard. What the outcome decides is
-        only the LANDING URL: a revocation the server did not confirm (a 503
-        that survived its bounded retry window, or a request that never got
-        an answer) routes to /auth/login?logout=revocation-failed — the same
-        one-shot query-param read the OAuth ?error= already uses — so the
-        screen can say the one honest sentence the old flow dropped: you are
-        out on this device, but the session may live on the server for up to
-        seven days.
-      */
       const outcome = await authApi.logout()
-      if (!outcome.revoked) {
-        router.push('/auth/login?logout=revocation-failed')
-        return
-      }
-      router.push('/auth/login')
+      revoked = outcome.revoked
+    } catch {
+      // The wipe and the route still happen — Option B's never-a-trap.
     } finally {
       setUser(null)
       // Issue 162 (JD-B-005): a deliberate logout is a session change — the
@@ -301,6 +324,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // guards from expelling on the NEXT genuine end).
       setSessionFailed(false)
       setIsLoading(false)
+      if (revoked) {
+        router.push('/auth/login')
+      } else {
+        // replace: the notice URL must not live in history (JD-A-007).
+        router.replace('/auth/login?logout=revocation-failed')
+      }
+      setIsSigningOut(false)
     }
   }, [router])
 
@@ -393,6 +423,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         storageBlocked,
         sessionFailed,
         isAuthenticated,
+        isSigningOut,
         error,
         login,
         register,

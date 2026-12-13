@@ -64,7 +64,7 @@ import {
 
 export default function AdminPage() {
   const router = useRouter()
-  const { isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, user } = useAuth()
+  const { isLoading: authLoading, isAuthenticated, sessionFailed, refreshUser, user, isSigningOut } = useAuth()
   const [data, setData] = useState<AdminDashboardData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -74,7 +74,11 @@ export default function AdminPage() {
   // #162: a failed restore (5xx, network) is not a sign-out — the session
   // is intact; only a genuinely ended session redirects.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated && !sessionFailed) {
+    // #426 round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !isAuthenticated && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
       return
     }
@@ -83,7 +87,7 @@ export default function AdminPage() {
       router.push('/dashboard')
       return
     }
-  }, [authLoading, isAuthenticated, sessionFailed, user, router])
+  }, [authLoading, isAuthenticated, sessionFailed, user, isSigningOut, router])
 
   // Fetch admin data
   useEffect(() => {

@@ -26,14 +26,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockRefreshToken, mockGetMe, mockPush } = vi.hoisted(() => ({
+const { mockRefreshToken, mockGetMe, mockPush, mockReplace } = vi.hoisted(() => ({
   mockRefreshToken: vi.fn(),
   mockGetMe: vi.fn(),
   mockPush: vi.fn(),
+  mockReplace: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush, replace: vi.fn() }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   usePathname: () => '/dashboard',
 }))
 
@@ -129,14 +130,14 @@ describe('#426 — the sign-out the server could not complete', () => {
     // Option B: the wipe happens in ALL cases — user gone, credential gone.
     await waitFor(
       () => expect(state()).toBe('loading=false user=none'),
-      { timeout: 5000 },
+      { timeout: 12_000 },
     )
     expect(localStorage.getItem('pyaglogen3d_refresh_token')).toBeNull()
     // The bounded retry window ran its course before honesty was served.
     expect(logoutCalls()).toHaveLength(3)
     // And the route carries the fact: the same one-shot query-param read
     // the OAuth ?error= uses.
-    expect(mockPush).toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
+    expect(mockReplace).toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
 
     // The screen that URL mounts: the notice, with both of its facts —
     // the sign-out did not complete on the server, and the session may
@@ -150,6 +151,75 @@ describe('#426 — the sign-out the server could not complete', () => {
     const notice = screen.getByRole('note')
     expect(notice.textContent).toMatch(/did not finish on the server/i)
     expect(notice.textContent).toMatch(/up to 7 days/i)
+  })
+
+  it('a transient 503 that a retry rescues completes with no notice (#426 round 2, JD-A-005)', { timeout: 15_000 }, async () => {
+    await renderSignedIn()
+    // The branch the retry window exists for: a DB blip on the first
+    // attempt, health on the second. Nothing would go red if the loop
+    // stopped retrying the 503 while still retrying the 429 — this pins it.
+    fetchMock().mockImplementation(async (url: unknown, init?: RequestInit) => {
+      if (!String(url).includes('/auth/logout/')) return jsonResponse(200)
+      const called = logoutCalls().length
+      void init
+      return called <= 1
+        ? jsonResponse(503, { revoked: false, detail: 'Revocation failed' })
+        : jsonResponse(200, { revoked: true })
+    })
+
+    fireEvent.click(screen.getByText('sign out'))
+
+    await waitFor(
+      () => expect(state()).toBe('loading=false user=none'),
+      { timeout: 12_000 },
+    )
+    expect(logoutCalls()).toHaveLength(2)
+    expect(mockPush).toHaveBeenCalledWith('/auth/login')
+    expect(mockReplace).not.toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
+  })
+
+  it('a 429 that outlives the retry window surfaces the notice (#426 round 2, JD-B-005)', { timeout: 15_000 }, async () => {
+    await renderSignedIn()
+    // The contract lists a 429 that PERSISTS as a revoked:false case and the
+    // terminal check treats it distinctly — this pins that branch: without
+    // it a persistent throttle routes to the clean success URL.
+    fetchMock().mockImplementation(async (url: unknown) =>
+      String(url).includes('/auth/logout/')
+        ? jsonResponse(429, { detail: 'Request was throttled.' })
+        : jsonResponse(200),
+    )
+
+    fireEvent.click(screen.getByText('sign out'))
+
+    await waitFor(
+      () => expect(state()).toBe('loading=false user=none'),
+      { timeout: 12_000 },
+    )
+    expect(logoutCalls()).toHaveLength(3)
+    expect(mockReplace).toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
+  })
+
+  it('a rejection inside logout still lands on the sign-in screen (#426 round 2, JD-A-003/JD-B-002)', { timeout: 15_000 }, async () => {
+    await renderSignedIn()
+    // The storage-blocked read (#302) makes authApi.logout() itself reject.
+    // Option B's never-a-trap promise: the wipe and the route still happen.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('StorageBlockedError')
+    })
+
+    fireEvent.click(screen.getByText('sign out'))
+
+    await waitFor(
+      () => expect(state()).toBe('loading=false user=none'),
+      { timeout: 12_000 },
+    )
+    // The throw path lands on the sign-in screen — with the notice, because
+    // a rejected logout also never confirmed the revocation.
+    await waitFor(() =>
+      expect(
+        mockReplace.mock.calls.some((c) => String(c[0]).includes('/auth/login')),
+      ).toBe(true),
+    )
   })
 
   it('a throttled first attempt that a retry rescues completes with no notice', { timeout: 15_000 }, async () => {
@@ -168,7 +238,7 @@ describe('#426 — the sign-out the server could not complete', () => {
 
     await waitFor(
       () => expect(state()).toBe('loading=false user=none'),
-      { timeout: 5000 },
+      { timeout: 12_000 },
     )
     // The retry actually happened: two attempts, not one.
     expect(logoutCalls()).toHaveLength(2)
@@ -197,7 +267,7 @@ describe('#426 — the sign-out the server could not complete', () => {
 
     await waitFor(
       () => expect(state()).toBe('loading=false user=none'),
-      { timeout: 5000 },
+      { timeout: 12_000 },
     )
     expect(logoutCalls()).toHaveLength(1)
     expect(mockPush).toHaveBeenCalledWith('/auth/login')
@@ -217,10 +287,10 @@ describe('#426 — the sign-out the server could not complete', () => {
 
     await waitFor(
       () => expect(state()).toBe('loading=false user=none'),
-      { timeout: 5000 },
+      { timeout: 12_000 },
     )
     expect(localStorage.getItem('pyaglogen3d_refresh_token')).toBeNull()
-    expect(mockPush).toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
+    expect(mockReplace).toHaveBeenCalledWith('/auth/login?logout=revocation-failed')
   })
 
   it('a 200 that says revoked:false (nothing left to revoke) is a success, not a failure', { timeout: 15_000 }, async () => {
@@ -239,7 +309,7 @@ describe('#426 — the sign-out the server could not complete', () => {
 
     await waitFor(
       () => expect(state()).toBe('loading=false user=none'),
-      { timeout: 5000 },
+      { timeout: 12_000 },
     )
     expect(mockPush).toHaveBeenCalledWith('/auth/login')
     expect(mockPush).not.toHaveBeenCalledWith('/auth/login?logout=revocation-failed')

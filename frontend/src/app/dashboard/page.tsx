@@ -17,7 +17,7 @@ import { FolderOpen, Plus, Atom, ImageIcon } from 'lucide-react'
 
 export default function DashboardPage() {
   const router = useRouter()
-  const { isAuthenticated, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
+  const { isAuthenticated, isLoading: authLoading, sessionFailed, refreshUser, isSigningOut } = useAuth()
   const { data, isLoading, error } = useProjects()
 
   useEffect(() => {
@@ -25,10 +25,14 @@ export default function DashboardPage() {
     // session's credentials are intact; expelling the user onto the sign-in
     // screen for a server hiccup was the defect. Only a genuinely ended
     // session redirects.
-    if (!authLoading && !isAuthenticated && !sessionFailed) {
+    // Issue 426, round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !isAuthenticated && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
     }
-  }, [authLoading, isAuthenticated, sessionFailed, router])
+  }, [authLoading, isAuthenticated, sessionFailed, isSigningOut, router])
 
   if (authLoading) {
     return <LoadingScreen message="Checking authentication..." />

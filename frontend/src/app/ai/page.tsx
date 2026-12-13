@@ -109,7 +109,7 @@ const SUGGESTIONS = [
 
 export default function AIAssistantPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed, refreshUser } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser, isSigningOut } = useAuth()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -184,10 +184,14 @@ export default function AIAssistantPage() {
   */
   // Auth redirect
   useEffect(() => {
-    if (!authLoading && !user && !sessionFailed) {
+    // #426 round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !user && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
     }
-  }, [user, authLoading, sessionFailed, router])
+  }, [user, authLoading, sessionFailed, isSigningOut, router])
 
   // Initial load
   useEffect(() => {
