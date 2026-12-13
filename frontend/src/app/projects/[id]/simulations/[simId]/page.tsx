@@ -481,14 +481,23 @@ export default function SimulationDetailPage({
         query's 3-segment key.
       */
       await queryClient.resetQueries({
-        queryKey: ['simulations', id],
-        exact: false,
         predicate: (q) => {
           const key = q.queryKey as unknown[]
+          /*
+            #427 round 3 (JD-A2-001): the list and the detail share the
+            three-segment shape — ['simulations', projectId, params] vs
+            ['simulations', projectId, simId] — so a length check cannot
+            tell them apart (the round-2 predicate was a no-op filter and
+            the awaited reset still refetched the just-deleted record).
+            The discriminator is the third segment: the list's is the
+            params object (undefined on this page's own use), the
+            detail's is the simulation id string. Only a string third
+            segment identifies a single-record query.
+          */
           return (
             key[0] === 'simulations' &&
             key[1] === id &&
-            key.length === 2 + 1 // the list's [prefix, projectId, params] — never the detail's 4-segment key
+            !(typeof key[2] === 'string')
           )
         },
       })

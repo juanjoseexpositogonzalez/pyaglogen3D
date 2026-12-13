@@ -16,7 +16,7 @@
  * @testing-library/jest-dom.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -649,6 +649,68 @@ describe('the actions on the run', () => {
     expect(
       queryClient.getQueryData(['simulations', 'p1', undefined]),
     ).toBeUndefined()
+  })
+
+  it('the reset never touches the detail query the page has mounted (#427 round 3)', async () => {
+    /*
+      #427 rounds 2-3 (JD-A2-001/JD-A2-002/JD-B2-001, convergent): the
+      awaited resetQueries is a prefix trap — the list and the detail
+      share the three-segment shape (['simulations', projectId, params]
+      vs ['simulations', projectId, simId]), so the round-2 length
+      predicate was a NO-OP filter and the reset refetched the
+      just-deleted record (4 doomed 404s, ~7s under production retry
+      defaults) while the page showed the loading screen. The fix
+      discriminates the third segment's TYPE (the list's params object
+      or undefined vs the detail's id string). This witness pins it with
+      a REAL active observer on the detail key — a refetch of it makes
+      this assertion fail, which is what both judges' probes measured
+      against the round-2 predicate.
+    */
+    const { queryClient } = renderPage()
+
+    // A real active observer on the detail key, with a fetch that must
+    // never run (the record is being deleted — the reset must not ask).
+    const detailFetch = vi.fn(async () => ({
+      id: 's1',
+      status: 'completed',
+    }))
+    const detailObserver = new QueryObserver(queryClient, {
+      queryKey: ['simulations', 'p1', 's1'],
+      queryFn: detailFetch,
+      retry: false,
+      enabled: true,
+    })
+    const unsubscribe = detailObserver.subscribe(() => {})
+    // The observer's OWN initial fetch settles (a fresh observer on an
+    // empty cache fetches once on subscribe — that fetch is not the reset's;
+    // everything counted after this line is). A plain await of the pending
+    // microtasks: no act needed (the observer's callback is inert here).
+    await new Promise((r) => setTimeout(r, 0))
+    await vi.waitFor(() => expect(detailFetch).toHaveBeenCalledTimes(1))
+    // Seed the list cache so the reset has real work to do.
+    queryClient.setQueryData(['simulations', 'p1', undefined], {
+      pages: [{ count: 20, next: null, previous: null, results: [{ id: 'r1' }] }],
+      pageParams: [null],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }))
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('p1', 's1'))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/projects/p1'))
+
+    // The list cache was reset...
+    expect(
+      queryClient.getQueryData(['simulations', 'p1', undefined]),
+    ).toBeUndefined()
+    // ...and the detail query's data SURVIVED the reset untouched: the
+    // only fetch is the observer's own initial one (counted before the
+    // delete) — the reset added NOTHING against the just-deleted record.
+    expect(detailFetch).toHaveBeenCalledTimes(1)
+    expect(
+      queryClient.getQueryData(['simulations', 'p1', 's1']),
+    ).toBeDefined()
+    unsubscribe()
   })
 })
 
