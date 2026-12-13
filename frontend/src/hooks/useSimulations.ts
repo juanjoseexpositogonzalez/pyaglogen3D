@@ -84,13 +84,25 @@ export function useSimulations(projectId: string, params?: Record<string, string
     so a reset that lands on a gone page 1 surfaces the error instead of
     looping.
   */
+  /*
+    #427 round 2 (JD-A-001/JD-B-001, convergent, probe-verified): the guard
+    must be keyed to the FAILED FETCH, not to any null-error render — the
+    first cut cleared `recoveringRef` on the error:null state the recovery's
+    own reset produces, so a persistent page-1 404 re-armed the guard each
+    cycle and looped (~4 requests per ~7s under the production retry
+    defaults; 58 resets in 3s in the judge's probe). The episode ends only
+    when a fetch SUCCEEDS (data arrived: a new shrink can be recovered
+    again); a reset that lands on another 404 keeps the guard armed and
+    the error stands — the honest state, no storm.
+  */
   const recoveringRef = useRef(false)
   useEffect(() => {
-    if (!query.error) {
+    if (query.isSuccess) {
       recoveringRef.current = false
       return
     }
     if (
+      !query.error ||
       !(query.error instanceof ApiError) ||
       query.error.status !== 404 ||
       recoveringRef.current
@@ -99,7 +111,7 @@ export function useSimulations(projectId: string, params?: Record<string, string
     }
     recoveringRef.current = true
     void queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
-  }, [query.error, queryClient, projectId, params])
+  }, [query.isSuccess, query.error, queryClient, projectId, params])
 
   return { ...query, reload }
 }

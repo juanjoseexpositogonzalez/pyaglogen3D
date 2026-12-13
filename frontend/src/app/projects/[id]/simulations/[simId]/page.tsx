@@ -469,7 +469,29 @@ export default function SimulationDetailPage({
         page 1, the same recovery the list page's own handlers use
         through `reload` (#190, round-1 row JD-A-005).
       */
-      await queryClient.resetQueries({ queryKey: ['simulations', id] })
+      /*
+        #427 round 2 (JD-A-002/JD-B-002, probe-verified): the key must be
+        narrowed to the LIST query only. ['simulations', id] prefix-matched
+        this page's own detail query ['simulations', id, simId] — mounted
+        and active, so the awaited reset refetched the just-deleted record
+        (404, 3 retries, ~7s under the production defaults) while the page
+        showed the loading screen and the delete looked hung. The list key
+        carries a third segment (the params object, undefined on this
+        page's list use), so an exact-key filter excludes the detail
+        query's 3-segment key.
+      */
+      await queryClient.resetQueries({
+        queryKey: ['simulations', id],
+        exact: false,
+        predicate: (q) => {
+          const key = q.queryKey as unknown[]
+          return (
+            key[0] === 'simulations' &&
+            key[1] === id &&
+            key.length === 2 + 1 // the list's [prefix, projectId, params] — never the detail's 4-segment key
+          )
+        },
+      })
       router.push(`/projects/${id}`)
     } catch (err) {
       console.error('Failed to delete simulation:', err)

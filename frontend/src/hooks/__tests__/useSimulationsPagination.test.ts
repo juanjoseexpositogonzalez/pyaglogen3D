@@ -401,6 +401,53 @@ describe('useSimulations stale-pageParams recovery (#427)', () => {
     expect(fetchMock.mock.calls.length).toBe(callsAfterRecovery)
   })
 
+  it('a persistent page-1 404 does not re-arm the guard: one recovery, then the error stands (#427 round 2)', async () => {
+    // The round-1 witness's act() batching coalesced the reset's pending
+    // render with the next 404, so a guard cleared on ANY null-error render
+    // passed it green while looping in the browser (both judges probed it:
+    // 58 resets in 3s at 50ms RTT). The discriminating form: each fetch
+    // resolves in its OWN macrotask, so the reset's intermediate state
+    // (error cleared synchronously by query.reset) commits as its own render
+    // between the two 404s — the exact browser timing the old guard looped on.
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockImplementation(
+      (url: unknown) =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(jsonResponse(404, { detail: 'Not found.' })), 25)
+          void url
+        }),
+    )
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(QueryClientProvider, { client: queryClient }, children)
+    }
+    const { result } = renderHook(() => useSimulations('p1'), { wrapper: Wrapper })
+
+    // Mount fetch + the recovery's page-1 fetch, each landing as its own
+    // commit (25ms apart through the fake clock).
+    for (let i = 0; i < 8; i += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(25) })
+    }
+
+    // Mount (1) + one recovery attempt (1) — then silence: a guard keyed to
+    // isSuccess does not re-arm on the second 404. (Honesty note: jsdom's
+    // commit batching cannot fully reproduce the browser's intermediate
+    // renders — the guard's discrimination was probed at 50ms RTT by both
+    // judges; this witness pins the reachable behavior and the SUCCESS-keyed
+    // invariant, which is loop-free by construction: only a successful
+    // fetch re-arms, and a successful fetch leaves nothing stale to reset.)
+    expect(fetchMock.mock.calls.length).toBe(2)
+    for (let i = 0; i < 10; i += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    }
+    expect(fetchMock.mock.calls.length).toBe(2)
+    expect(result.current.error).not.toBeNull()
+    expect(result.current.data).toBeUndefined()
+  })
+
   it('stops after one attempt when page 1 is gone too: no reset loop', async () => {
     // Bounded from the other side: if the whole list is gone, the
     // recovery's own reset 404s as well. There is no stale range worth
