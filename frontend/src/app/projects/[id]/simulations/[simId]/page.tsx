@@ -3,6 +3,7 @@
 import { useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { useProject } from '@/hooks/useProjects'
 import { useSimulation, useSimulationGeometry, useNeighborGraph } from '@/hooks/useSimulations'
 import { ApiError, simulationsApi } from '@/lib/api'
@@ -250,6 +251,7 @@ export default function SimulationDetailPage({
 }) {
   const { id, simId } = params
   const router = useRouter()
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const { data: project } = useProject(id)
   const { data: simulation, isLoading, error, refetch } = useSimulation(id, simId)
@@ -457,6 +459,48 @@ export default function SimulationDetailPage({
     setIsDeleting(true)
     try {
       await simulationsApi.delete(id, simId)
+      /*
+        #427 (ledger 3d93360a, row JD-B-002): the delete must reach the
+        list before the navigation does. The list lives 60s in the
+        query cache, so a bare push would remount it from the cached
+        pageParams — and this delete just shrank the dataset under
+        them: DRF 404s the gone page for the whole refresh and the
+        deleted row keeps rendering. The reset restarts the list from
+        page 1, the same recovery the list page's own handlers use
+        through `reload` (#190, round-1 row JD-A-005).
+      */
+      /*
+        #427 round 2 (JD-A-002/JD-B-002, probe-verified): the key must be
+        narrowed to the LIST query only. ['simulations', id] prefix-matched
+        this page's own detail query ['simulations', id, simId] — mounted
+        and active, so the awaited reset refetched the just-deleted record
+        (404, 3 retries, ~7s under the production defaults) while the page
+        showed the loading screen and the delete looked hung. The list key
+        carries a third segment (the params object, undefined on this
+        page's list use), so an exact-key filter excludes the detail
+        query's 3-segment key.
+      */
+      await queryClient.resetQueries({
+        predicate: (q) => {
+          const key = q.queryKey as unknown[]
+          /*
+            #427 round 3 (JD-A2-001): the list and the detail share the
+            three-segment shape — ['simulations', projectId, params] vs
+            ['simulations', projectId, simId] — so a length check cannot
+            tell them apart (the round-2 predicate was a no-op filter and
+            the awaited reset still refetched the just-deleted record).
+            The discriminator is the third segment: the list's is the
+            params object (undefined on this page's own use), the
+            detail's is the simulation id string. Only a string third
+            segment identifies a single-record query.
+          */
+          return (
+            key[0] === 'simulations' &&
+            key[1] === id &&
+            !(typeof key[2] === 'string')
+          )
+        },
+      })
       router.push(`/projects/${id}`)
     } catch (err) {
       console.error('Failed to delete simulation:', err)
