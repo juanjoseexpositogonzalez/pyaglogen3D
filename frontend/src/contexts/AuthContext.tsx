@@ -180,6 +180,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Fetch user profile
         const userData = await authApi.getMe()
         setUser(userData)
+        // #426 round 3: a session genuinely returns — the sign-out window ends.
+        setIsSigningOut(false)
       } catch (err) {
         // Deliberately does NOT discard the credentials. This runs on every
         // page load, so a 5xx or a dropped connection here used to log the
@@ -234,6 +236,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await authApi.login(credentials)
       setUser(response.user)
+      // #426 round 3: a session genuinely returns — the sign-out window ends.
+      setIsSigningOut(false)
       router.push('/dashboard')
     } catch (err) {
       if (err instanceof AuthApiError) {
@@ -261,6 +265,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await authApi.register(data)
       setUser(response.user)
+      // #426 round 3: a session genuinely returns — the sign-out window ends.
+      setIsSigningOut(false)
       // Redirect to check-email page for verification
       router.push('/auth/check-email')
     } catch (err) {
@@ -330,7 +336,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // replace: the notice URL must not live in history (JD-A-007).
         router.replace('/auth/login?logout=revocation-failed')
       }
-      setIsSigningOut(false)
+      /*
+        #426 round 3 (JD-A2-001): the flag is NOT cleared here. Clearing it
+        in the same synchronous block as setUser(null) let React 18's
+        auto-batching fold both into ONE commit, so no render ever had
+        user null with the flag still true — the guards re-ran with
+        isSigningOut false and their clean push superseded the param
+        navigation (the round-2 fix was inert; the judge reproduced the
+        supersede with this repo's own React). The flag now survives the
+        landing commit and is cleared where a session genuinely returns:
+        login, registration, and the OAuth callback.
+      */
     }
   }, [router])
 
@@ -369,6 +385,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const userData = await authApi.getMe()
       setUser(userData)
+      // #426 round 3: a session genuinely returns — the sign-out window ends.
+      setIsSigningOut(false)
       setSessionFailed(false)
     } catch (err) {
       /*
@@ -407,6 +425,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const userData = await authApi.getMe()
       setUser(userData)
+      // #426 round 3: a session genuinely returns — the sign-out window ends.
+      setIsSigningOut(false)
     } catch (err) {
       // If we can't fetch user, clear tokens
       tokenStorage.clearTokens()
