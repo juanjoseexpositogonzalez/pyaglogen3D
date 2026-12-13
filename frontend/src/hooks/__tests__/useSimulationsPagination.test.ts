@@ -225,3 +225,237 @@ describe('useSimulations pagination (#190)', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useSimulations stale-pageParams recovery (#427)', () => {
+  /*
+    The regression #427 exists to fix (ledger 3d93360a, row JD-B-002):
+    #190 moved the list onto useInfiniteQuery, and the paths that bypass
+    `reload` still carry the old cursor. A structural refetch follows the
+    FRESH `next` chain, so a shrink that page 1 already reflects trims on
+    its own — but the page-gone 404 is still reachable: «Load more»
+    walks the OLD stored cursor (a cross-tab deletion can remove exactly
+    the page it would ask), and a refresh whose page 1 was cut just
+    before the deletion lands 404s on the page 2 it then asks. In both
+    shapes the whole fetch fails while React Query retains the old data:
+    the deleted row keeps rendering, `hasNextPage` keeps offering the
+    gone page, and with no pending rows nothing ever re-asks. These
+    witnesses pin the recovery: on that error shape, drop the stale
+    pages and come back from page 1 — once, without a storm.
+  */
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.useFakeTimers()
+    global.fetch = vi.fn()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('recovers when «Load more» asks the page a cross-tab deletion removed', async () => {
+    // The same numbers as the issue, one page further in: 61 rows, two
+    // pages loaded (40 rows) with page 3 still reachable — «Load more»
+    // stays clickable. A deletion in another tab shrinks the dataset to
+    // 20, so page=3 is out of DRF's range — but «Load more» walks the
+    // cursor page 2 handed out BEFORE the deletion, its ask is the stale
+    // one, and with every row terminal nothing ever re-asks it: the
+    // deleted rows kept rendering until a full browser reload.
+    let shrunk = false
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockImplementation(async (url: unknown) => {
+      const u = String(url)
+      if (u.includes('page=3')) {
+        if (shrunk) return jsonResponse(404, { detail: 'Invalid page.' })
+        return jsonResponse(200, pageBody(3, 61))
+      }
+      if (u.includes('page=2')) return jsonResponse(200, pageBody(2, 61))
+      return jsonResponse(200, shrunk ? pageBody(1, 20) : pageBody(1, 61))
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(QueryClientProvider, { client: queryClient }, children)
+    }
+    const { result } = renderHook(() => useSimulations('p1'), { wrapper: Wrapper })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await result.current.fetchNextPage()
+    })
+    // Asserted against the QUERY CACHE: the observer notification is a
+    // macrotask fake timers make flaky (see the #190 witnesses above).
+    const loaded = queryClient.getQueryData<{
+      pages: Array<{ results: Array<{ id: string }> }>
+    }>(['simulations', 'p1', undefined])
+    expect(loaded?.pages.length).toBe(2)
+    expect(loaded?.pages.flatMap((page) => page.results)).toHaveLength(40)
+
+    // The deletion lands in the other tab.
+    shrunk = true
+
+    // A rejected «Load more» is the expected failure this witness exists
+    // for; the catch keeps the rejection from escaping act as an unrelated
+    // error before the recovery can run.
+    await act(async () => {
+      await result.current.fetchNextPage().catch(() => undefined)
+    })
+    // Flush the recovery chain: the error lands → the hook resets → a
+    // fresh page 1 arrives — and the observer's notification of the rebuilt
+    // cache lands one macrotask later than the write (fake timers make the
+    // single-flush version flaky; see the #190 witnesses above).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // Self-recovered with no manual action beyond the click: one page,
+    // the 20 rows that exist, the deleted row gone, no error standing.
+    expect(result.current.data?.pages.length).toBe(1)
+    const rows = result.current.data?.pages.flatMap((page) => page.results) ?? []
+    expect(rows).toHaveLength(20)
+    expect(rows.some((row) => row.id === 'sim-20')).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('recovers when an invalidation hits the page a deletion removed mid-refresh', async () => {
+    // The other shape that reaches the page-gone 404: a mutation's
+    // invalidation starts a refresh, page 1 is cut just BEFORE the
+    // deletion lands (it still hands out the page-2 cursor), and the
+    // page 2 the same refresh then asks is already gone. The whole
+    // refresh 404s — and with every row terminal, nothing would ever
+    // re-ask. The hook must recover, not sit on the retained data, and
+    // the recovery must not fight the invalidation in a loop.
+    let deleted = false
+    let pageOneFetches = 0
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockImplementation(async (url: unknown) => {
+      const u = String(url)
+      if (u.includes('page=2')) {
+        if (deleted) return jsonResponse(404, { detail: 'Invalid page.' })
+        return jsonResponse(200, pageBody(2, 21))
+      }
+      pageOneFetches++
+      if (pageOneFetches === 2) {
+        // The refresh's page 1, cut right before the deletion lands.
+        deleted = true
+        return jsonResponse(200, pageBody(1, 21))
+      }
+      return jsonResponse(200, deleted ? pageBody(1, 20) : pageBody(1, 21))
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(QueryClientProvider, { client: queryClient }, children)
+    }
+    const { result } = renderHook(() => useSimulations('p1'), { wrapper: Wrapper })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await result.current.fetchNextPage()
+    })
+
+    // The mutation elsewhere invalidates the family; its refresh asks
+    // page 1 (pre-deletion body) and then the gone page 2.
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['simulations', 'p1'] })
+    })
+    // Flush the recovery chain: the error lands, the hook resets, a fresh
+    // page 1 arrives — and the observer's notification of the rebuilt cache
+    // lands one macrotask later than the write (fake timers make the
+    // single-flush version flaky; see the #190 witnesses above).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // Recovered: the reset rebuilt the list from a fresh page 1 — one
+    // page, the 20 rows that exist, the deleted row gone, no error.
+    expect(result.current.data?.pages.length).toBe(1)
+    const rows = result.current.data?.pages.flatMap((page) => page.results) ?? []
+    expect(rows).toHaveLength(20)
+    expect(rows.some((row) => row.id === 'sim-20')).toBe(false)
+    expect(result.current.error).toBeNull()
+
+    // And bounded: five asks in total (initial, Load more, the
+    // invalidation's page 1 and gone page 2, the recovery's page 1) —
+    // then silence, not a reset loop against the same error.
+    expect(fetchMock.mock.calls.length).toBe(5)
+    const callsAfterRecovery = fetchMock.mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(fetchMock.mock.calls.length).toBe(callsAfterRecovery)
+  })
+
+  it('stops after one attempt when page 1 is gone too: no reset loop', async () => {
+    // Bounded from the other side: if the whole list is gone, the
+    // recovery's own reset 404s as well. There is no stale range worth
+    // dropping then, so the hook must not reset again — the error is
+    // the honest state, and a fetch storm is not.
+    let gone = false
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (gone) return jsonResponse(404, { detail: 'Not found.' })
+      const u = String(url)
+      if (u.includes('page=2')) return jsonResponse(200, pageBody(2, 21))
+      return jsonResponse(200, pageBody(1, 21))
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(QueryClientProvider, { client: queryClient }, children)
+    }
+    const { result } = renderHook(() => useSimulations('p1'), { wrapper: Wrapper })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await result.current.fetchNextPage()
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+
+    gone = true
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['simulations', 'p1'] })
+    })
+    // Flush the recovery chain: the error lands, the hook resets, a fresh
+    // page 1 arrives — and the observer's notification of the rebuilt cache
+    // lands one macrotask later than the write (fake timers make the
+    // single-flush version flaky; see the #190 witnesses above).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // The failed refresh plus exactly ONE recovery attempt — then
+    // silence: the invalidation's refetch (page 1, 404) and the reset's
+    // refetch (page 1, 404 again).
+    expect(global.fetch).toHaveBeenCalledTimes(4)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(4)
+    expect(result.current.error).not.toBeNull()
+    expect(result.current.data).toBeUndefined()
+  })
+})

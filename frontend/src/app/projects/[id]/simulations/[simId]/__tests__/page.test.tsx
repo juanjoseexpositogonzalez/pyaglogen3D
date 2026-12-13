@@ -16,6 +16,7 @@
  * @testing-library/jest-dom.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -172,7 +173,23 @@ const simulation = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-const renderPage = () => render(<SimulationDetailPage params={{ id: 'p1', simId: 's1' }} />)
+/*
+ * #427: the page reaches into the query cache when it deletes (the list's
+ * stale pageParams must not survive the navigation back), so it renders
+ * inside a real query client. The data hooks it reads stay mocked — the
+ * client here is only the page's own write surface.
+ */
+const renderPage = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <SimulationDetailPage params={{ id: 'p1', simId: 's1' }} />
+    </QueryClientProvider>,
+  )
+  return { ...utils, queryClient }
+}
 
 /**
  * Two particles in dimensionless engine units. The record's 50 nm diameter
@@ -587,6 +604,51 @@ describe('the actions on the run', () => {
     fireEvent.click(screen.getByRole('button', { name: /analyze projections/i }))
 
     expect(mockPush).toHaveBeenCalledWith('/projects/p1/fraktal/batch?origin=simulation&sim_id=s1')
+  })
+
+  it('resets the cached list before going back, so the remount cannot replay stale pages (#427)', async () => {
+    const { queryClient } = renderPage()
+
+    /*
+      The list as this tab left it (#427, ledger 3d93360a row JD-B-002):
+      21 rows cached as 2 pages, and the record this page is about to
+      delete is the one that makes page 2 exist — deleting it shrinks the
+      dataset to 20, and a remount that replays the cached pageParams
+      gets DRF's page-gone 404 for the whole refresh, keeping the deleted
+      row on screen. The push back must arrive with that cache already
+      reset, or the list remounts from the stale pageParams.
+    */
+    const nextPage = 'http://localhost:8000/api/v1/projects/p1/simulations/?page=2'
+    queryClient.setQueryData(['simulations', 'p1', undefined], {
+      pages: [
+        {
+          count: 21,
+          next: nextPage,
+          previous: null,
+          results: Array.from({ length: 20 }, (_, i) => ({ id: `sim-${i}` })),
+        },
+        {
+          count: 21,
+          next: null,
+          previous: 'http://localhost:8000/api/v1/projects/p1/simulations/',
+          results: [{ id: 's1' }],
+        },
+      ],
+      pageParams: [null, nextPage],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }))
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('p1', 's1'))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/projects/p1'))
+
+    // The navigation happened with the list's cache reset: going back to
+    // the list starts from page 1, not from the pageParams this delete
+    // just made stale.
+    expect(
+      queryClient.getQueryData(['simulations', 'p1', undefined]),
+    ).toBeUndefined()
   })
 })
 

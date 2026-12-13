@@ -6,7 +6,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { simulationsApi } from '@/lib/api'
+import { useEffect, useRef } from 'react'
+import { ApiError, simulationsApi } from '@/lib/api'
 import type { CreateSimulationInput } from '@/lib/types'
 
 export function useSimulations(projectId: string, params?: Record<string, string>) {
@@ -69,6 +70,36 @@ export function useSimulations(projectId: string, params?: Record<string, string
   const reload = async () => {
     await queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
   }
+
+  /*
+    #427 (ledger 3d93360a, row JD-B-002): a fetch that asks a page the
+    dataset's shrink removed fails as a WHOLE — DRF PageNumberPagination
+    answers the gone page with a 404 — while React Query retains the
+    previous data, so the deleted row keeps rendering and, with no row
+    pending, nothing ever re-asks it. The hook owns its own recovery: on
+    that error shape, drop the stale pages and rebuild from page 1 (the
+    reset re-runs this query from initialPageParam). Bounded in both
+    directions: only a 404 — the page-gone shape, not a transport
+    failure a retry could still fix — and only once per error episode,
+    so a reset that lands on a gone page 1 surfaces the error instead of
+    looping.
+  */
+  const recoveringRef = useRef(false)
+  useEffect(() => {
+    if (!query.error) {
+      recoveringRef.current = false
+      return
+    }
+    if (
+      !(query.error instanceof ApiError) ||
+      query.error.status !== 404 ||
+      recoveringRef.current
+    ) {
+      return
+    }
+    recoveringRef.current = true
+    void queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
+  }, [query.error, queryClient, projectId, params])
 
   return { ...query, reload }
 }

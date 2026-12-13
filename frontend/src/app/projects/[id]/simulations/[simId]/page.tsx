@@ -3,6 +3,7 @@
 import { useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { useProject } from '@/hooks/useProjects'
 import { useSimulation, useSimulationGeometry, useNeighborGraph } from '@/hooks/useSimulations'
 import { ApiError, simulationsApi } from '@/lib/api'
@@ -250,6 +251,7 @@ export default function SimulationDetailPage({
 }) {
   const { id, simId } = params
   const router = useRouter()
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const { data: project } = useProject(id)
   const { data: simulation, isLoading, error, refetch } = useSimulation(id, simId)
@@ -457,6 +459,17 @@ export default function SimulationDetailPage({
     setIsDeleting(true)
     try {
       await simulationsApi.delete(id, simId)
+      /*
+        #427 (ledger 3d93360a, row JD-B-002): the delete must reach the
+        list before the navigation does. The list lives 60s in the
+        query cache, so a bare push would remount it from the cached
+        pageParams — and this delete just shrank the dataset under
+        them: DRF 404s the gone page for the whole refresh and the
+        deleted row keeps rendering. The reset restarts the list from
+        page 1, the same recovery the list page's own handlers use
+        through `reload` (#190, round-1 row JD-A-005).
+      */
+      await queryClient.resetQueries({ queryKey: ['simulations', id] })
       router.push(`/projects/${id}`)
     } catch (err) {
       console.error('Failed to delete simulation:', err)

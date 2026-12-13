@@ -116,13 +116,30 @@ vi.mock('@/components/analysis', () => ({
   LIMITING_CASES: [],
 }))
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
 import { ApiError } from '@/lib/api'
 import SimulationDetailPage from '../page'
 
-const renderPage = () =>
-  render(
-    React.createElement(SimulationDetailPage, { params: { id: 'p1', simId: 's1' } }),
+/*
+  #427: the page became a react-query consumer (the delete flow resets the
+  list cache before going back), so its render needs a client — same fresh
+  per-render client as the page's own test file. No assertion changes.
+*/
+const renderPage = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(SimulationDetailPage, {
+        params: { id: 'p1', simId: 's1' },
+      }),
+    ),
   )
+}
 
 const simulation = (overrides: Record<string, unknown> = {}) => ({
   id: 's1',
