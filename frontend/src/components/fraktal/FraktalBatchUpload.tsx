@@ -306,7 +306,7 @@ export function FraktalBatchUpload({
           onCheckedChange={setAutocalibrateDpo}
         />
         <Label htmlFor="autocalibrate" className="font-normal">
-          Auto-calibrate dpo from image 0
+          Auto-calibrate dpo per image
         </Label>
       </div>
 
