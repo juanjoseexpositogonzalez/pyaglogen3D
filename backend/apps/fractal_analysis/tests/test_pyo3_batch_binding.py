@@ -75,7 +75,9 @@ class TestAnalyzeFraktalBatchBinding:
         assert len(result["results"]) == 1
         assert result["autocalibrate_source"] == "manual"
 
-    def test_autocalibrate_happy_reports_image0(self) -> None:
+    def test_autocalibrate_reports_per_image(self) -> None:
+        """R3 per-image calibration (#433): each image resolves its own
+        dpo; identical images calibrate identically."""
         images = [_make_grayscale_with_particles() for _ in range(2)]
         result = aglogen_core.analyze_fraktal_batch(
             images,
@@ -84,9 +86,16 @@ class TestAnalyzeFraktalBatchBinding:
             0.0,
             "granulated_2012",
         )
-        assert result["autocalibrate_source"] == "image0"
-        assert result["autocalibrate_image_index"] == 0
-        assert result["dpo_used"] > 0.0
+        assert result["autocalibrate_source"] == "per_image"
+        assert result["autocalibrate_image_index"] is None
+        # The batch-level dpo_used carries the starting hint; each
+        # result carries what its image actually used.
+        assert result["dpo_used"] == 0.0
+        assert all(r["dpo_used"] > 0.0 for r in result["results"])
+        assert (
+            result["results"][0]["dpo_used"]
+            == result["results"][1]["dpo_used"]
+        )
 
     def test_invalid_algorithm_raises(self) -> None:
         images = [_make_grayscale_with_particles()]

@@ -101,7 +101,8 @@ class TestFraktalDetectorPixelAccuracy:
         )
 
     def test_autocalibrate_source_is_image0(self) -> None:
-        """Assert autocalibrate ran on image[0] and produced a valid result."""
+        """R3 per-image calibration (#433): the source reports per_image
+        and the single image's result carries its own resolved dpo."""
         import aglogen_core
 
         binary_img = self._build_synthetic_image()
@@ -115,35 +116,44 @@ class TestFraktalDetectorPixelAccuracy:
             input_variants=["scientific"],
         )
 
-        # Autocalibrate must have succeeded on image[0]
-        assert result["autocalibrate_source"] == "image0", (
-            f"Expected autocalibrate_source='image0', "
+        # Per-image calibration is the R3 contract (#433)
+        assert result["autocalibrate_source"] == "per_image", (
+            f"Expected autocalibrate_source='per_image', "
             f"got '{result['autocalibrate_source']}'"
         )
+        assert result["autocalibrate_image_index"] is None
 
-        # dpo_used must be positive and finite (detector found peaks)
-        dpo = result["dpo_used"]
-        assert dpo > 0 and np.isfinite(dpo), f"Invalid dpo_used={dpo}"
+        # The image's own calibration must be positive and finite
+        dpo = result["results"][0]["dpo_used"]
+        assert dpo > 0 and np.isfinite(dpo), f"Invalid per-image dpo_used={dpo}"
 
     def test_presentation_path_fails_on_binary_image(self) -> None:
         """Verify presentation path misdetects a pure binary image.
 
         A binary (0/255) image fed as "presentation" undergoes Otsu
         segmentation which inverts the polarity (selects background as
-        foreground), causing autocalibrate to fail.  This validates that
-        the scientific input path (P2) is essential for accurate
+        foreground), so per-image calibration cannot resolve particles
+        and the image falls back to dpo_hint (#433: the batch-level
+        ValueError is gone — the fallback is per-image). This validates
+        that the scientific input path (P2) is essential for accurate
         detection on binary images — the fix wouldn't work without it.
         """
         import aglogen_core
 
         binary_img = self._build_synthetic_image()
 
-        with pytest.raises(ValueError, match="no primary particles detected"):
-            aglogen_core.analyze_fraktal_batch_per_image_scale(
-                images=[binary_img],
-                pixels_per_100nm=[PIXELS_PER_100NM],
-                autocalibrate_dpo=True,
-                dpo_hint=TRUE_DPO_NM,
-                algorithm="granulated_2012",
-                input_variants=["presentation"],
-            )
+        result = aglogen_core.analyze_fraktal_batch_per_image_scale(
+            images=[binary_img],
+            pixels_per_100nm=[PIXELS_PER_100NM],
+            autocalibrate_dpo=True,
+            dpo_hint=TRUE_DPO_NM,
+            algorithm="granulated_2012",
+            input_variants=["presentation"],
+        )
+        # Per-image calibration could not resolve particles → the
+        # image fell back to the hint (no batch-level failure).
+        assert result["autocalibrate_source"] == "per_image"
+        assert result["results"][0]["dpo_used"] == TRUE_DPO_NM
+        # The analyzer itself fails on the misdetection — captured in
+        # the per-image error (R6), not raised.
+        assert result["results"][0]["error"] is not None

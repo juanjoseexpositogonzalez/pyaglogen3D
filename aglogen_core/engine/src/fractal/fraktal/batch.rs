@@ -58,6 +58,11 @@ pub enum AutocalibrateSource {
     Image0,
     /// image[0] autocalibrate failed, succeeded on image[N/2].
     ImageNHalf,
+    /// Every image was calibrated independently (#433 A1): each
+    /// image's dpo comes from its own particle estimation (falling
+    /// back to `dpo_hint` for images whose particles cannot be
+    /// resolved).
+    PerImage,
 }
 
 impl AutocalibrateSource {
@@ -67,6 +72,7 @@ impl AutocalibrateSource {
             AutocalibrateSource::Manual => "manual",
             AutocalibrateSource::Image0 => "image0",
             AutocalibrateSource::ImageNHalf => "image_n_half",
+            AutocalibrateSource::PerImage => "per_image",
         }
     }
 
@@ -77,6 +83,7 @@ impl AutocalibrateSource {
             AutocalibrateSource::Manual => None,
             AutocalibrateSource::Image0 => Some(0),
             AutocalibrateSource::ImageNHalf => Some(n / 2),
+            AutocalibrateSource::PerImage => None,
         }
     }
 }
@@ -189,13 +196,34 @@ pub fn analyze_batch(input: BatchInput) -> Result<BatchOutput, String> {
         input.input_variants.clone()
     };
 
-    let (dpo, source) = resolve_dpo(&input, &variants)?;
+    let (dpo, source) = if input.autocalibrate_dpo {
+        // #433 A1: per-image calibration. A single batch-wide dpo
+        // (the old one-shot policy) cannot serve images whose
+        // particles render at different pixel sizes — the Phase 0
+        // corpus measured 19.5% failures with one dpo for all 31
+        // views where per-image calibration gives 3.1% (the single
+        // path has always swept per image). Each image resolves its
+        // own dpo from its own particles; images whose particles
+        // cannot be resolved fall back to `dpo_hint` (the batch
+        // reports what each image actually used via
+        // `BatchImageResult::dpo_used`).
+        (input.dpo_hint, AutocalibrateSource::PerImage)
+    } else {
+        (input.dpo_hint, AutocalibrateSource::Manual)
+    };
 
     let mut results = Vec::with_capacity(input.images.len());
     for (i, img) in input.images.iter().enumerate() {
         let scale_i = input.pixels_per_100nm[i];
         let variant_i = variants[i];
-        let res = run_one_image(i, img, scale_i, dpo, input.algorithm, variant_i);
+        let dpo_i = if input.autocalibrate_dpo {
+            let pre_thresh_i = variant_i == ImageInputVariant::Scientific;
+            try_autocalibrate(img, scale_i, pre_thresh_i)
+                .unwrap_or(input.dpo_hint)
+        } else {
+            dpo
+        };
+        let res = run_one_image(i, img, scale_i, dpo_i, input.algorithm, variant_i);
         results.push(res);
     }
 
@@ -205,6 +233,10 @@ pub fn analyze_batch(input: BatchInput) -> Result<BatchOutput, String> {
         autocalibrate_source: source,
     })
 }
+
+// NOTE (#433 A1): the one-shot dpo policy (`resolve_dpo` — image[0],
+// retry image[N/2], fatal on double failure) was removed with the
+// per-image calibration contract change; the R3 delta records why.
 
 /// Convenience wrapper: broadcast a single `pixels_per_100nm` scalar
 /// to all images, then run `analyze_batch`.
@@ -228,44 +260,6 @@ pub fn analyze_batch_broadcast(
         dpo_hint,
         algorithm,
     })
-}
-
-/// R3 one-shot dpo policy: try image[0]; on failure retry image[N/2];
-/// on second failure, error the whole batch.
-///
-/// Uses the per-image scale of the calibration candidate (image\[0\] or
-/// image\[N/2\]) for the autocalibrate computation.
-fn resolve_dpo(
-    input: &BatchInput,
-    variants: &[ImageInputVariant],
-) -> Result<(f64, AutocalibrateSource), String> {
-    if !input.autocalibrate_dpo {
-        return Ok((input.dpo_hint, AutocalibrateSource::Manual));
-    }
-
-    let pre_thresh_0 = variants[0] == ImageInputVariant::Scientific;
-    match try_autocalibrate(&input.images[0], input.pixels_per_100nm[0], pre_thresh_0) {
-        Ok(dpo) => Ok((dpo, AutocalibrateSource::Image0)),
-        Err(e0) => {
-            let n = input.images.len();
-            if n <= 1 {
-                return Err(format!("autocalibrate failed on image[0]: {}", e0));
-            }
-            let mid = n / 2;
-            let pre_thresh_mid = variants[mid] == ImageInputVariant::Scientific;
-            match try_autocalibrate(
-                &input.images[mid],
-                input.pixels_per_100nm[mid],
-                pre_thresh_mid,
-            ) {
-                Ok(dpo) => Ok((dpo, AutocalibrateSource::ImageNHalf)),
-                Err(e_mid) => Err(format!(
-                    "autocalibrate failed on image[0] ({}) and image[{}] ({})",
-                    e0, mid, e_mid
-                )),
-            }
-        }
-    }
 }
 
 /// Segment the image and run `estimate_particles_and_dpo`, translating
@@ -690,15 +684,16 @@ mod tests {
             algorithm: BatchAlgorithm::Granulated2012,
         };
         let out = analyze_batch(input).expect("presentation autocalibrate must succeed");
-        assert!(
-            out.dpo_used > 0.0,
-            "autocalibrate must produce positive dpo"
-        );
         assert_eq!(
             out.autocalibrate_source,
-            AutocalibrateSource::Image0,
-            "autocalibrate should succeed on image[0]"
+            AutocalibrateSource::PerImage,
+            "per-image calibration is the R3 contract (#433)"
         );
+        // Per-image calibration: each result carries its own positive
+        // dpo (the batch-level field is the starting hint, #433).
+        for r in &out.results {
+            assert!(r.dpo_used > 0.0, "per-image dpo must be positive");
+        }
     }
 
     /// T2.4 triangulation: Scientific variant through autocalibrate path.
@@ -735,8 +730,12 @@ mod tests {
             algorithm: BatchAlgorithm::Granulated2012,
         };
         let out = analyze_batch(input).expect("autocalibrate with scientific variant must succeed");
-        assert!(out.dpo_used > 0.0, "dpo must be positive");
-        assert_eq!(out.autocalibrate_source, AutocalibrateSource::Image0);
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::PerImage);
+        // Per-image calibration: each result carries its own positive
+        // dpo (the batch-level field is the starting hint, #433).
+        for r in &out.results {
+            assert!(r.dpo_used > 0.0, "per-image dpo must be positive");
+        }
     }
 
     #[test]
@@ -794,7 +793,9 @@ mod tests {
 
     #[test]
     fn test_batch_oneshot_dpo_image0_happy() {
-        // image[0] autocalibrates cleanly → all images share that dpo.
+        // R3 per-image (#433): every image calibrates its own dpo. With
+        // identical images each calibration yields the same value — the
+        // happy path degenerates to the old shared-dpo observable.
         let centers: Vec<(usize, usize)> = (0..6)
             .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
             .collect();
@@ -807,21 +808,22 @@ mod tests {
             dpo_hint: 0.0,
             algorithm: BatchAlgorithm::Granulated2012,
         };
-        let out = analyze_batch(input).expect("autocalibrate on image[0] should work");
-        assert_eq!(out.autocalibrate_source, AutocalibrateSource::Image0);
-        assert!(out.dpo_used > 0.0);
+        let out = analyze_batch(input).expect("per-image autocalibrate should work");
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::PerImage);
         assert_eq!(out.results.len(), 3);
-        // All three images share the same dpo (one-shot reuse, R3).
+        // Identical images → identical per-image calibrations.
         for r in &out.results {
-            assert_eq!(r.dpo_used, out.dpo_used);
+            assert!(r.dpo_used > 0.0, "per-image dpo must be positive");
+            assert_eq!(r.dpo_used, out.results[0].dpo_used);
         }
     }
 
     #[test]
     fn test_batch_oneshot_dpo_image0_fails_retries_image_half() {
-        // image[0] is pure noise (no particles) → image[1] (mid of N=3)
-        // has a valid particle cluster → autocalibrate retries and
-        // reports ImageNHalf.
+        // R3 per-image (#433): a noise image no longer poisons the
+        // batch — it falls back to dpo_hint while its calibrable
+        // sibling calibrates its own dpo. The old one-shot retry on
+        // image[N/2] is superseded: every image gets its own chance.
         let centers: Vec<(usize, usize)> = (0..6)
             .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
             .collect();
@@ -832,33 +834,39 @@ mod tests {
             pixels_per_100nm: vec![50.0, 50.0, 50.0],
             input_variants: vec![],
             autocalibrate_dpo: true,
-            dpo_hint: 0.0,
+            dpo_hint: 25.0,
             algorithm: BatchAlgorithm::Granulated2012,
         };
-        let out = analyze_batch(input).expect("retry on image[N/2] should rescue the batch");
-        assert_eq!(out.autocalibrate_source, AutocalibrateSource::ImageNHalf);
-        assert!(out.dpo_used > 0.0);
+        let out = analyze_batch(input).expect("per-image calibration must not fail on noise");
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::PerImage);
+        // The good image calibrated its own positive dpo.
+        assert!(out.results[1].dpo_used > 0.0);
+        // The noise images fell back to the hint.
+        assert!((out.results[0].dpo_used - 25.0).abs() < 1e-12);
+        assert!((out.results[2].dpo_used - 25.0).abs() < 1e-12);
     }
 
     #[test]
     fn test_batch_oneshot_dpo_double_failure_errors() {
-        // Both image[0] and image[N/2] are noise → batch-level error.
+        // R3 per-image (#433): double calibration failure no longer
+        // errors the batch — each unresolvable image falls back to the
+        // hint and the batch completes (the images will fail in the
+        // analyzer with captured per-image errors, not a batch error).
         let bad = make_noise_image(64, 200);
         let input = BatchInput {
             images: vec![bad.clone(), bad.clone(), bad.clone(), bad],
             pixels_per_100nm: vec![50.0, 50.0, 50.0, 50.0],
             input_variants: vec![],
             autocalibrate_dpo: true,
-            dpo_hint: 0.0,
+            dpo_hint: 25.0,
             algorithm: BatchAlgorithm::Granulated2012,
         };
-        let err = analyze_batch(input).unwrap_err();
-        assert!(err.contains("image[0]"));
-        assert!(
-            err.contains("image["),
-            "expected retry attempt mentioned: {}",
-            err
-        );
+        let out = analyze_batch(input).expect("per-image fallback must complete the batch");
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::PerImage);
+        assert_eq!(out.results.len(), 4);
+        for r in &out.results {
+            assert!((r.dpo_used - 25.0).abs() < 1e-12);
+        }
     }
 
     #[test]
@@ -1032,5 +1040,136 @@ mod tests {
                 dfh
             );
         }
+    }
+
+    // ── #433 Phase 0 / A1: per-image dpo autocalibration ────────────
+
+    /// A two-particle-diameter batch: one image whose particles render
+    /// large (high px-per-100nm) and one whose particles render small
+    /// (low scale). A single batch-wide dpo cannot serve both — the
+    /// per-image calibration must resolve each image's own dpo.
+    fn make_two_scale_batch() -> (Array2<u8>, Array2<u8>) {
+        // Same physical cluster, two rasterizations at different scales.
+        // 6x6 grid of particles, radius 3px each.
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let high_res = make_particle_image(64, &centers, 3.0);
+        // Low-res: same geometry at half the pixel density.
+        let mut low = Array2::<u8>::from_elem((64, 64), 220);
+        let centers_small: Vec<(usize, usize)> = centers
+            .iter()
+            .map(|&(y, x)| (y * 64 / 56, x * 64 / 56))
+            .collect();
+        for (cy, cx) in &centers_small {
+            for i in 0..64 {
+                for j in 0..64 {
+                    let dy = i as f64 - *cy as f64;
+                    let dx = j as f64 - *cx as f64;
+                    if (dy * dy + dx * dx).sqrt() <= 1.5 {
+                        low[[i, j]] = 30;
+                    }
+                }
+            }
+        }
+        (high_res, low)
+    }
+
+    #[test]
+    fn test_autocalibrate_uses_per_image_dpo() {
+        // The batch-level `dpo_used` one-shot policy (image[0] for the
+        // whole batch) cannot serve images whose particles render at
+        // very different pixel sizes. Per-image calibration resolves
+        // each image's dpo from its own particles (#433 A1).
+        let (high_res, low) = make_two_scale_batch();
+        let input = BatchInput {
+            images: vec![high_res, low],
+            pixels_per_100nm: vec![400.0, 100.0],
+            input_variants: vec![],
+            autocalibrate_dpo: true,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert_eq!(out.results.len(), 2);
+        // Each image's dpo_used reflects its own calibration, not a
+        // single batch-wide value: the two resolutions imply different
+        // dpo in pixels (dpo_px = dpo_nm * px_per_100nm / 100), and the
+        // per-image calibration must honor that.
+        let d0 = out.results[0].dpo_used;
+        let d1 = out.results[1].dpo_used;
+        assert!(
+            (d0 - d1).abs() > 1e-9,
+            "per-image calibration must resolve different dpos for different-scale images (got {} and {})",
+            d0,
+            d1
+        );
+    }
+
+    #[test]
+    fn test_autocalibrate_source_reports_per_image() {
+        // With per-image calibration the batch-level source becomes
+        // PerImage (each image calibrated its own dpo).
+        let (high_res, low) = make_two_scale_batch();
+        let input = BatchInput {
+            images: vec![high_res, low],
+            pixels_per_100nm: vec![400.0, 100.0],
+            input_variants: vec![],
+            autocalibrate_dpo: true,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::PerImage);
+    }
+
+    #[test]
+    fn test_manual_mode_unchanged_by_per_image_calibration() {
+        // autocalibrate_dpo=false keeps the exact previous behavior:
+        // dpo_hint applied to every image, source Manual.
+        let (high_res, low) = make_two_scale_batch();
+        let input = BatchInput {
+            images: vec![high_res, low],
+            pixels_per_100nm: vec![400.0, 100.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert_eq!(out.autocalibrate_source, AutocalibrateSource::Manual);
+        assert!((out.dpo_used - 25.0).abs() < 1e-12);
+        for r in &out.results {
+            assert!((r.dpo_used - 25.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_autocalibrate_unresolvable_image_falls_back_to_hint()
+    {
+        // An image whose particles cannot be resolved (noise) must not
+        // kill the batch nor the sibling image: per-image calibration
+        // falls back to dpo_hint for that image and the batch source
+        // still reflects calibration where it worked.
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let good = make_particle_image(64, &centers, 3.0);
+        let noise = make_noise_image(64, 200);
+        let input = BatchInput {
+            images: vec![good, noise],
+            pixels_per_100nm: vec![400.0, 400.0],
+            input_variants: vec![],
+            autocalibrate_dpo: true,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        // The noise image falls back to the hint.
+        assert!((out.results[1].dpo_used - 25.0).abs() < 1e-12);
+        // The good image calibrated its own dpo (different from hint in
+        // pixels at this scale — the visual estimator sees 6px-radius
+        // particles at 400px/100nm).
+        assert!(out.results[0].dpo_used > 0.0);
     }
 }

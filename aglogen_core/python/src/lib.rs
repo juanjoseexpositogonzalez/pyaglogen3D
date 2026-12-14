@@ -1729,7 +1729,7 @@ fn analyze_fraktal_batch<'py>(
     dict.set_item("dpo_used", output.dpo_used)?;
     dict.set_item("autocalibrate_source", output.autocalibrate_source.as_str())?;
     let image_idx: Option<usize> = match output.autocalibrate_source {
-        AutocalibrateSource::Manual => None,
+        AutocalibrateSource::Manual | AutocalibrateSource::PerImage => None,
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;
@@ -1868,7 +1868,7 @@ fn analyze_fraktal_batch_per_image_scale<'py>(
     dict.set_item("dpo_used", output.dpo_used)?;
     dict.set_item("autocalibrate_source", output.autocalibrate_source.as_str())?;
     let image_idx: Option<usize> = match output.autocalibrate_source {
-        AutocalibrateSource::Manual => None,
+        AutocalibrateSource::Manual | AutocalibrateSource::PerImage => None,
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;
