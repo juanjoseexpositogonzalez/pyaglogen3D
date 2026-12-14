@@ -69,6 +69,15 @@ fn riccati_bessel_xi(n_max: usize, z: Complex64) -> Vec<Complex64> {
 /// Logarithmic derivative D_n(z) = d/dz [ln(ψ_n(z))] = ψ'_n(z)/ψ_n(z)
 /// Uses downward recurrence (Lentz-Thompson method) for numerical stability
 fn log_derivative_d(n_max: usize, z: Complex64) -> Vec<Complex64> {
+    /*
+      #444 (the Phase-0 finding, owner-approved): the recurrence computes
+      D_{n-1} = n/z - 1/(D_n + n/z) - the loop's induction variable is the
+      order you compute FROM, not the order you PRODUCE. The first cut stored
+      d_n at index [n], a clean one-order shift: every Mie coefficient used
+      D_{n-1}(mx) in place of D_n(mx), measured at +271% Q_sca in the
+      Rayleigh regime the app targets. The store index is [n-1].
+      (The boundary: the loop runs down to n=1, producing D_0; d has room.)
+    */
     let mut d = vec![Complex64::new(0.0, 0.0); n_max + 2];
 
     // Starting value at n_max + 15 for convergence
@@ -79,8 +88,10 @@ fn log_derivative_d(n_max: usize, z: Complex64) -> Vec<Complex64> {
     for n in (1..=n_start).rev() {
         let n_f = n as f64;
         d_n = (n_f / z) - Complex64::new(1.0, 0.0) / (d_n + n_f / z);
-        if n <= n_max + 1 {
-            d[n] = d_n;
+        // Only the orders the coefficients consume (d[1..=n_max]) are
+        // stored; the warm-up orders above n_max are the convergence ramp.
+        if n - 1 <= n_max {
+            d[n - 1] = d_n;
         }
     }
 
@@ -236,6 +247,70 @@ mod tests {
         assert!(c_abs.abs() < 1e-10);
         assert!((q_ext - q_sca).abs() < 1e-10);
         assert!(q_abs.abs() < 1e-10);
+    }
+
+    /*
+      #444 (the Phase-0 findings, owner-approved): the engine is validated
+      against the physics itself - the analytic Rayleigh limits and an
+      exact-oracle case - not just internal invariants. The anchors and their
+      measured tolerances come from the Phase-0 oracle (mpmath, 40 digits,
+      direct Bessel functions per Bohren & Huffman 4.56; the session record
+      holds the derivations). Before the off-by-one fix these failed by
+      +271% / -32% / -18.5% - the witnesses pin the physics, not shapes.
+    */
+    #[test]
+    fn test_rayleigh_scattering_limit_444() {
+        // x -> 0: Q_sca = (8/3)x^4 |(m^2-1)/(m^2+2)|^2. r=5nm, lambda=550nm,
+        // m=1.55 (real index, non-absorbing probe).
+        let (r, lam) = (5.0, 550.0);
+        let m = Complex64::new(1.55, 0.0);
+        let x = size_parameter(r, lam, 1.0);
+        let m2 = m * m;
+        let ratio = (m2 - 1.0) / (m2 + 2.0);
+        let q_sca_rayleigh = (8.0 / 3.0) * x.powi(4) * ratio.norm_sqr();
+        let (_, _, _, _, q_sca, _, _) = mie_sphere(r, lam, m, 1.0);
+        let rel = (q_sca - q_sca_rayleigh) / q_sca_rayleigh;
+        assert!(
+            rel.abs() < 1e-3,
+            "Rayleigh Q_sca off by {:+.3e} (engine {:.4e} vs analytic {:.4e}) - the #444 regression is live",
+            rel, q_sca, q_sca_rayleigh
+        );
+    }
+
+    #[test]
+    fn test_rayleigh_absorption_limit_444() {
+        // x -> 0: Q_abs = 4x Im{(m^2-1)/(m^2+2)}. The soot index.
+        let (r, lam) = (5.0, 550.0);
+        let m = Complex64::new(1.95, 0.79);
+        let x = size_parameter(r, lam, 1.0);
+        let m2 = m * m;
+        let ratio = (m2 - 1.0) / (m2 + 2.0);
+        let q_abs_rayleigh = 4.0 * x * ratio.im;
+        let (_, _, _, _, _, q_abs, _) = mie_sphere(r, lam, m, 1.0);
+        let rel = (q_abs - q_abs_rayleigh) / q_abs_rayleigh;
+        assert!(
+            rel.abs() < 5e-3,
+            "Rayleigh Q_abs off by {:+.3e} (engine {:.4e} vs analytic {:.4e})",
+            rel, q_abs, q_abs_rayleigh
+        );
+    }
+
+    #[test]
+    fn test_oracle_x10_m150_444() {
+        // The exact-oracle case: Q_ext(x=10, m=1.50+0i) = 2.8819995 (mpmath,
+        // 40 digits, B&H 4.56 with the h^(1) outgoing convention the engine
+        // uses). This is the value the Phase-0 review initially misquoted
+        // from memory as "3.6091" - the oracle, not recall, is the anchor.
+        let lam = 550.0;
+        let r = 10.0 * lam / (2.0 * std::f64::consts::PI);
+        let m = Complex64::new(1.5, 0.0);
+        let (_, _, _, q_ext, _, _, _) = mie_sphere(r, lam, m, 1.0);
+        let rel = (q_ext - 2.8819995) / 2.8819995;
+        assert!(
+            rel.abs() < 1e-3,
+            "Q_ext(x=10, m=1.5) off by {:+.3e} (engine {:.6} vs oracle 2.8819995)",
+            rel, q_ext
+        );
     }
 
     #[test]
