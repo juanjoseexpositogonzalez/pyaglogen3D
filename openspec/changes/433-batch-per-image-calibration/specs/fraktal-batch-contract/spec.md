@@ -8,7 +8,7 @@
 **WHEN** the orchestrator prepares the batch,
 **THEN** `estimate_particles_and_dpo` SHALL be called on **each image** with that image's own scale, resolving a per-image dpo,
 **AND** each image's analyzer call uses that image's resolved dpo,
-**AND** when an image's particles cannot be resolved, that image SHALL fall back to the request's `dpo_hint` (the batch continues; no batch-level failure arises from calibration),
+**AND** when an image's particles cannot be resolved, that image SHALL fall back to the request's `dpo_hint` when a positive hint exists — otherwise the image records a per-image error naming the missing hint (the batch continues; no batch-level failure arises from calibration),
 **AND** the batch-level `dpo_used` field carries the starting `dpo_hint`, while each per-image result's `dpo_used` carries the dpo that image actually used,
 **AND** `autocalibrate_source` is `"per_image"` with `autocalibrate_image_index` null (no single calibration frame).
 

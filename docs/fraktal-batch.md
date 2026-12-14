@@ -35,7 +35,10 @@ actually used (`dpo_used` per image).
 
 If an image's autocalibrate fails (e.g., pure noise), that image falls
 back to the batch's `dpo_hint` and the batch continues — an
-unresolvable image no longer fails the whole batch.
+unresolvable image no longer fails the whole batch. When no positive
+`dpo_hint` was supplied (the default external flow sends none), the
+image records an error naming the missing hint instead of analyzing
+with dpo=0.
 
 ## Sync vs async
 

@@ -463,6 +463,42 @@ class TestReanalyzeFailedContractPins:
         row = batch.images.get(index=0)
         assert row.dpo_used == 33.0
 
+    def test_per_image_batch_reanalysis_calibrates_per_image(self) -> None:
+        """#433 round-2 JD fix (JD2-A-002/JD2-B-002): a per-image-calibrated
+        batch's re-analysis mirrors its mode — autocalibrate=True with the
+        batch dpo as fallback hint — NOT the forced-manual re-fail the
+        first cut shipped (R13 silent no-op)."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(
+            project,
+            user,
+            dpo_used=25.0,
+            autocalibrate_source="per_image",
+        )
+        _make_row(batch, 0, quality="failed")
+
+        from apps.fractal_analysis.services.batch import reanalyze_failed_images
+
+        result = _fake_engine_result(1)
+        # Per-image calibration resolved 18.5 nm for this image.
+        result["dpo_used"] = 25.0
+        result["results"][0]["dpo_used"] = 18.5
+        with patch(
+            "aglogen_core.analyze_fraktal_batch_per_image_scale",
+            return_value=result,
+        ) as mock_engine:
+            reanalyze_failed_images(batch)
+
+        args = mock_engine.call_args.args
+        # The mode mirrors the batch: per-image calibration is ON.
+        assert args[2] is True, "per_image batch must re-calibrate per image"
+        # The batch dpo rides as the fallback hint.
+        assert args[3] == 25.0
+        # The row persists what THIS image used (18.5), not the hint.
+        row = batch.images.get(index=0)
+        assert row.dpo_used == 18.5
+
     def test_read_derived_quartiles_not_written(self) -> None:
         """The recompute touches EXACTLY the 7 persisted columns."""
         user = _make_user()

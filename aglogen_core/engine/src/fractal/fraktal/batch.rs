@@ -303,8 +303,10 @@ pub fn analyze_batch_broadcast(
 }
 
 /// Segment the image and run `estimate_particles_and_dpo`, translating
-/// "no particles detected" into an `Err` so the caller can decide to
-/// retry on a different frame.
+/// "no particles detected" into an `Err` so the caller can decide the
+/// per-image fallback (#433: the batch falls back to `dpo_hint` for
+/// this image, or records a clear per-image error when no positive
+/// hint exists).
 fn try_autocalibrate(
     image: &Array2<u8>,
     pixels_per_100nm: f64,
@@ -1110,8 +1112,7 @@ mod tests {
         // fails if the engine applies one image's scale to the other
         // (the low-res one would report ~6 nm) and if it returns the
         // hint (25.0) instead of a calibration.
-        let (high_res, low_res, scale_hi, scale_lo) =
-            make_same_particles_two_scales();
+        let (high_res, low_res, scale_hi, scale_lo) = make_same_particles_two_scales();
         let input = BatchInput {
             images: vec![high_res, low_res],
             pixels_per_100nm: vec![scale_hi, scale_lo],
@@ -1146,8 +1147,7 @@ mod tests {
     fn test_autocalibrate_source_reports_per_image() {
         // With per-image calibration the batch-level source becomes
         // PerImage (each image calibrated its own dpo).
-        let (high_res, low_res, scale_hi, scale_lo) =
-            make_same_particles_two_scales();
+        let (high_res, low_res, scale_hi, scale_lo) = make_same_particles_two_scales();
         let input = BatchInput {
             images: vec![high_res, low_res],
             pixels_per_100nm: vec![scale_hi, scale_lo],
@@ -1164,8 +1164,7 @@ mod tests {
     fn test_manual_mode_unchanged_by_per_image_calibration() {
         // autocalibrate_dpo=false keeps the exact previous behavior:
         // dpo_hint applied to every image, source Manual.
-        let (high_res, low_res, scale_hi, scale_lo) =
-            make_same_particles_two_scales();
+        let (high_res, low_res, scale_hi, scale_lo) = make_same_particles_two_scales();
         let input = BatchInput {
             images: vec![high_res, low_res],
             pixels_per_100nm: vec![scale_hi, scale_lo],
@@ -1211,8 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn test_autocalibrate_unresolvable_image_falls_back_to_hint()
-    {
+    fn test_autocalibrate_unresolvable_image_falls_back_to_hint() {
         // An image whose particles cannot be resolved (noise) must not
         // kill the batch nor the sibling image: per-image calibration
         // falls back to dpo_hint for that image and the batch source

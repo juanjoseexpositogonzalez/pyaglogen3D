@@ -707,8 +707,11 @@ def reanalyze_failed_images(
     re-rasterization — the PNG endpoint serves ``Cache-Control: immutable``
     and canonical persistence requires hash-equal bytes),
     ``analysis_input_variant`` (reused as engine input), ``filename``,
-    ``azimuth``, ``elevation``, ``index``. Inputs: ``dpo = batch.dpo_used``,
-    ``autocalibrate_dpo = False``.
+    ``azimuth``, ``elevation``, ``index``. Inputs (#433): ``dpo =
+    batch.dpo_used`` rides as the fallback hint; ``autocalibrate_dpo``
+    MIRRORS the batch's own mode — a per-image-calibrated batch
+    (``autocalibrate_source == "per_image"``) re-calibrates its failed
+    rows per image; manual/legacy batches keep their fixed dpo.
 
     Calibration: uses the persisted per-image ``pixels_per_100nm`` when
     present, else the batch scale; the batch-level ``calibration_source`` is

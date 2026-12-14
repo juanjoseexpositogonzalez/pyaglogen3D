@@ -399,6 +399,28 @@ class TestReanalyzeEndpoint:
         assert analysis.project_id == project.id
         assert analysis.dpo == pytest.approx(25.0)  # inherited from batch dpo_used
 
+    def test_reanalyze_uses_image_dpo_over_batch_hint(self) -> None:
+        """#433 round-2 JD fix (JD2-A-002/JD2-B-002): the drill-in
+        FraktalAnalysis inherits the ROW's calibrated dpo — the batch-level
+        value under per-image calibration is just the starting hint
+        (0.0 in the default autocalibrate flow)."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user, dpo_used=0.0)
+        _add_images(batch, 1)
+        # The row calibrated its own dpo (per-image mode).
+        row = batch.images.get(index=0)
+        row.dpo_used = 18.5
+        row.save(update_fields=["dpo_used"])
+        client = _authed_client(user)
+
+        resp = client.post(_reanalyze_url(project.id, batch.id, 0))
+        assert resp.status_code == 201
+        analysis = FraktalAnalysis.objects.get(id=resp.json()["id"])
+        assert analysis.dpo == pytest.approx(
+            18.5
+        ), "drill-in must use the row's calibrated dpo, not the batch hint"
+
     def test_reanalyze_missing_png_returns_400(self) -> None:
         """Scenario 5.2 — empty PNG bytes."""
         user = _make_user()
