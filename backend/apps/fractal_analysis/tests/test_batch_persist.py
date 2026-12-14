@@ -40,8 +40,8 @@ def _make_project(user: User):
     return Project.objects.create(name="test-persist", owner=user)
 
 
-def _make_batch(project, user: User) -> FraktalBatch:
-    return FraktalBatch.objects.create(
+def _make_batch(project, user: User, **overrides) -> FraktalBatch:
+    defaults = dict(
         project=project,
         created_by=user,
         algorithm="granulated_2012",
@@ -49,6 +49,8 @@ def _make_batch(project, user: User) -> FraktalBatch:
         pixels_per_100nm=500.0,
         dpo_used=25.0,
     )
+    defaults.update(overrides)
+    return FraktalBatch.objects.create(**defaults)
 
 
 def _make_png(size: int = 32) -> bytes:
@@ -134,6 +136,47 @@ class TestPersistBatchResults:
         assert img0.error == ""
         assert img0.azimuth == pytest.approx(0.0)
         assert img0.elevation == pytest.approx(0.0)
+
+    def test_persists_per_image_dpo_over_batch_hint(self) -> None:
+        """#433 round-2 JD fix (JD2-A-002/JD2-B-002): under per-image
+        calibration each row stores the dpo ITS engine result used, not
+        the batch-level starting hint."""
+        from apps.fractal_analysis.services.batch import persist_batch_results
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user, dpo_used=0.0)
+        image_results = _make_image_results(3)
+        # Per-image calibration resolved three different dpos.
+        image_results[0]["dpo_used"] = 18.5
+        image_results[1]["dpo_used"] = 21.0
+        image_results[2]["dpo_used"] = 19.25
+        png_list = [_make_png() for _ in range(3)]
+
+        persist_batch_results(batch, image_results, png_list, dpo_used=0.0)
+
+        for index, expected in [(0, 18.5), (1, 21.0), (2, 19.25)]:
+            row = FraktalBatchImage.objects.get(batch=batch, index=index)
+            assert row.dpo_used == pytest.approx(
+                expected
+            ), f"row {index} must persist its own calibrated dpo, not the hint"
+
+    def test_persist_falls_back_to_batch_dpo_without_per_image_field(self) -> None:
+        """Legacy callers that emit no per-image dpo_used keep the batch
+        value (backward compatibility of the same fix)."""
+        from apps.fractal_analysis.services.batch import persist_batch_results
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user, dpo_used=25.0)
+        image_results = _make_image_results(2)  # no dpo_used keys
+        png_list = [_make_png() for _ in range(2)]
+
+        persist_batch_results(batch, image_results, png_list, dpo_used=25.0)
+
+        for index in (0, 1):
+            row = FraktalBatchImage.objects.get(batch=batch, index=index)
+            assert row.dpo_used == pytest.approx(25.0)
 
     def test_png_bytes_round_trip(self) -> None:
         from apps.fractal_analysis.services.batch import persist_batch_results

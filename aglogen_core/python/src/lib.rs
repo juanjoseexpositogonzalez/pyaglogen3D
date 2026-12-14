@@ -1653,19 +1653,22 @@ fn parse_image_input_variant(s: &str) -> Result<ImageInputVariant, String> {
 /// caller is responsible for decoding PNG/TIFF bytes with Pillow before
 /// calling this). `pixels_per_100nm` is the scale shared by every image.
 ///
-/// When `autocalibrate_dpo` is True, the one-shot policy from R3 applies:
-/// dpo is estimated on `image[0]`; on failure it is retried on
-/// `image[N/2]`; on a second failure this function raises `ValueError`.
-/// When False, `dpo_hint` is used as the dpo for every image.
+/// When `autocalibrate_dpo` is True, per-image calibration applies
+/// (#433 / R3): EACH image resolves its own dpo from its own particles;
+/// an image whose particles cannot be resolved falls back to `dpo_hint`
+/// (the batch continues — no batch-level calibration failure). When
+/// False, `dpo_hint` is used as the dpo for every image.
 ///
 /// Returns a dict with keys:
 ///   - `results`: list of per-image dicts `{index, fractal_dimension,
 ///     prefactor, r_squared, n_particles_counted, dpo_used, error}`
-///   - `dpo_used`: float — the dpo value actually used
-///   - `autocalibrate_source`: one of `"manual" | "image0" |
-///     "image_n_half"`
-///   - `autocalibrate_image_index`: int | None — which image provided
-///     the dpo (None when `autocalibrate_source == "manual"`)
+///     where each `dpo_used` is the dpo THAT image actually used
+///   - `dpo_used`: float — the starting `dpo_hint` under per-image
+///     calibration (the manual dpo when `autocalibrate_dpo` is False)
+///   - `autocalibrate_source`: one of `"manual" | "per_image"`
+///   - `autocalibrate_image_index`: int | None — always None under the
+///     current sources (`manual` and `per_image` have no single
+///     calibration frame)
 #[pyfunction]
 #[pyo3(signature = (images, pixels_per_100nm, autocalibrate_dpo, dpo_hint, algorithm))]
 fn analyze_fraktal_batch<'py>(
@@ -1729,7 +1732,7 @@ fn analyze_fraktal_batch<'py>(
     dict.set_item("dpo_used", output.dpo_used)?;
     dict.set_item("autocalibrate_source", output.autocalibrate_source.as_str())?;
     let image_idx: Option<usize> = match output.autocalibrate_source {
-        AutocalibrateSource::Manual => None,
+        AutocalibrateSource::Manual | AutocalibrateSource::PerImage => None,
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;
@@ -1868,7 +1871,7 @@ fn analyze_fraktal_batch_per_image_scale<'py>(
     dict.set_item("dpo_used", output.dpo_used)?;
     dict.set_item("autocalibrate_source", output.autocalibrate_source.as_str())?;
     let image_idx: Option<usize> = match output.autocalibrate_source {
-        AutocalibrateSource::Manual => None,
+        AutocalibrateSource::Manual | AutocalibrateSource::PerImage => None,
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;

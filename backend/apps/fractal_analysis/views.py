@@ -565,6 +565,13 @@ def _build_batch_response(
                 "r_squared": json_safe_float(r.get("r_squared")),
                 "n_particles_counted": r.get("n_particles_counted"),
                 "rg_nm": json_safe_float(r.get("rg_nm")),
+                # #433 round-1 JD fix (JD-A-001): the per-image dpo is part
+                # of the R3 contract — without it the batch-level field
+                # (the starting hint) is the only dpo on the wire and
+                # per-image provenance is unobservable end to end.
+                "dpo_used": json_safe_float(  # type: ignore[no-untyped-call]
+                    r.get("dpo_used")
+                ),
                 "error": r.get("error"),
                 # PYA-13: bisection diagnostic fields from engine result.
                 # Fix round F3: builder 1 derives quality with the SAME rule
@@ -1283,12 +1290,19 @@ def batch_image_reanalyze_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Create a persistent FraktalAnalysis row with inherited dpo from batch
+    # Create a persistent FraktalAnalysis row with the image's OWN dpo
+    # (#433 round-1 JD fix, JD-A-003/JD-B-002): a per-image-calibrated
+    # batch's batch-level dpo_used is the starting hint (possibly 0.0 in
+    # the default autocalibrate flow) — the deterministic re-run Q3
+    # locked must use what this image actually calibrated, which is
+    # persisted on the row. Legacy/zero values fall back to the batch
+    # level (pre-#433 batches).
+    img_dpo = img.dpo_used if img.dpo_used and img.dpo_used > 0 else batch.dpo_used
     analysis = FraktalAnalysis.objects.create(
         project_id=project_pk,
         model=batch.algorithm,
         npix=batch.pixels_per_100nm,
-        dpo=batch.dpo_used,
+        dpo=img_dpo,
         original_image=png_bytes,
         original_filename=img.filename,
         original_content_type="image/png",

@@ -26,16 +26,19 @@ collections), the upload form shows a manual `pixels_per_100nm` input.
 
 ## Autocalibrate dpo
 
-Optional. When enabled, the first image in the ZIP is analyzed with the
-existing autocalibrate routine (Otsu + particle counting) to derive the
-primary particle diameter. That single value is then reused for all
-images in the batch — the aggregate is the same from every viewing
-angle, so its dpo doesn't change per projection. Saves ~4N seconds vs
-per-image calibration.
+Optional. When enabled, EACH image in the ZIP is analyzed with the
+existing autocalibrate routine (Otsu + particle counting) to derive its
+own primary particle diameter (#433) — a dpo resolved on one projection
+does not serve the others (projections overlap particles differently at
+every viewing angle). Each per-image result reports the dpo its image
+actually used (`dpo_used` per image).
 
-If image[0]'s autocalibrate fails (e.g., pure noise, odd edge cases),
-the system retries on image[N/2]. If both fail, the batch errors out
-with a clear message.
+If an image's autocalibrate fails (e.g., pure noise), that image falls
+back to the batch's `dpo_hint` and the batch continues — an
+unresolvable image no longer fails the whole batch. When no positive
+`dpo_hint` was supplied (the default external flow sends none), the
+image records an error naming the missing hint instead of analyzing
+with dpo=0.
 
 ## Sync vs async
 
