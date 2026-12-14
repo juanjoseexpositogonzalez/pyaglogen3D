@@ -137,7 +137,22 @@ export default function AIAssistantPage() {
   // boolean into the async chain, so the cleanup's assignment mutated the
   // effect closure while the chain read its own frozen copy: an inert guard
   // (JD-A-001 of the round-1 ledger). The ref is observed at each boundary.
-  const mountCancelled = useRef(false)
+  /*
+    #419's guard, release-round shape (PR #439, JD-A-001): a generation
+    token, not a boolean. The boolean had two failure shapes that are each
+    other's fix: resetting it in the effect resurrected a still-in-flight
+    OLD continuation under StrictMode's mount -> cleanup -> mount (the
+    round-2 row), and never resetting it killed the SECOND chain too —
+    the first cleanup's `true` outlived it and /ai stayed on the loading
+    screen forever in `next dev` (the release-review row). A token does
+    both: each effect invocation takes the next generation; a
+    continuation compares its captured generation against the current
+    one — an old chain dies the moment ANY newer chain exists (no
+    resurrection), and the newest chain is always alive (no dead dev
+    screen). Production (no StrictMode) behaves identically: one mount,
+    one generation, alive until unmount.
+  */
+  const mountGenerationRef = useRef(0)
 
   // Conversation state
   const [conversation, setConversation] = useState<Conversation | null>(null)
@@ -195,15 +210,13 @@ export default function AIAssistantPage() {
 
   // Initial load
   useEffect(() => {
-    // No reset of the ref here (round 2, JD-A2-002): the app-router dev
-    // build runs React StrictMode (mount -> cleanup -> mount), so a reset
-    // would resurrect the first chain's continuation the first cleanup had
-    // cancelled, firing a duplicate access/providers round trip in next dev.
-    // The ref starts false per instance; this effect runs once per instance
-    // outside StrictMode.
-    checkAccessAndLoadData()
+    const generation = ++mountGenerationRef.current
+    checkAccessAndLoadData(generation)
     return () => {
-      mountCancelled.current = true
+      // Any cleanup advances the token: an in-flight old chain dies on
+      // its next boundary (generation mismatch), and the next mount's
+      // chain takes a fresh token — StrictMode's double mount included.
+      mountGenerationRef.current += 1
     }
   }, [])
 
@@ -225,18 +238,18 @@ export default function AIAssistantPage() {
     below — see the test file's comment — but doing no work after unmount is
     correct for the app too, so the chain checks the ref at every boundary.)
   */
-  async function checkAccessAndLoadData() {
+  async function checkAccessAndLoadData(generation: number) {
     try {
       const accessResponse = await aiApi.checkAccess()
-      if (mountCancelled.current) return
+      if (mountGenerationRef.current !== generation) return
       setHasAccess(accessResponse.has_access)
       if (accessResponse.has_access) {
-        await loadData()
+        await loadData(generation)
       } else {
         setIsLoading(false)
       }
     } catch {
-      if (mountCancelled.current) return
+      if (mountGenerationRef.current !== generation) return
       setHasAccess(false)
       setIsLoading(false)
     }
@@ -268,20 +281,22 @@ export default function AIAssistantPage() {
     setIsLoading(true)
     try {
       await refreshUser()
-      await checkAccessAndLoadData()
+      // The retry's chain rides the CURRENT generation — the page is
+      // mounted and alive; only an unmount (or a newer chain) may cancel it.
+      await checkAccessAndLoadData(mountGenerationRef.current)
     } finally {
       setIsRetrying(false)
     }
   }
 
-  async function loadData() {
+  async function loadData(generation: number) {
     try {
       setIsLoading(true)
       const [providersRes, projectsRes] = await Promise.all([
         aiApi.listProviders(),
         projectsApi.list(),
       ])
-      if (mountCancelled.current) return
+      if (mountGenerationRef.current !== generation) return
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
@@ -294,9 +309,9 @@ export default function AIAssistantPage() {
         loadNotifications(),
       ])
     } catch (err) {
-      if (!mountCancelled.current) setError(err instanceof Error ? err.message : 'Failed to load data')
+      if (mountGenerationRef.current === generation) setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
-      if (!mountCancelled.current) setIsLoading(false)
+      if (mountGenerationRef.current === generation) setIsLoading(false)
     }
   }
 
