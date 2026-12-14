@@ -61,14 +61,22 @@ function renderAt(path: string) {
   )
 }
 
+/*
+  #419: this reset lives at file level, not inside one describe, because the
+  sibling describes (the drawer, the theme control) have no beforeEach of
+  their own: a test that overwrites `auth.current` (the frame test sets
+  `isLoading: true`) left the overwritten double for whichever test a
+  shuffled order ran next in a describe without its own reset.
+*/
+beforeEach(() => {
+  auth.current = {
+    user: { email: 'a@b.c', first_name: 'Ada', full_name: 'Ada Lovelace', is_staff: false },
+    isAuthenticated: true,
+    logout: () => {},
+  }
+})
+
 describe('AppShell', () => {
-  beforeEach(() => {
-    auth.current = {
-      user: { email: 'a@b.c', first_name: 'Ada', full_name: 'Ada Lovelace', is_staff: false },
-      isAuthenticated: true,
-      logout: () => {},
-    }
-  })
 
   it('keeps the page frame before the session resolves, because the frame follows the route', () => {
     // `isLoading` is true during the server render and the first client render of

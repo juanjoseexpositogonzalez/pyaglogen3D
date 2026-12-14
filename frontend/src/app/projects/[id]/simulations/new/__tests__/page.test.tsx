@@ -30,6 +30,8 @@ const mockFormProps: Array<Record<string, unknown>> = []
 let mockInitialPending = false
 
 vi.mock('next/navigation', () => ({
+  // #426 round 4: the context reads usePathname (the landing effect).
+  usePathname: () => '/dashboard',
   useRouter: () => ({ push: mockPush, replace: vi.fn() }),
 }))
 

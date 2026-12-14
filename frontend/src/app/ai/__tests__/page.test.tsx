@@ -10,15 +10,16 @@
  * Plain matchers only: this repository's vitest setup does not load
  * @testing-library/jest-dom.
  */
-import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockPush, mockUseAuth, mockProjectsList, mockAiApi } = vi.hoisted(() => ({
+const { mockPush, mockUseAuth, mockProjectsList, mockAiApi, mockRefreshUser } = vi.hoisted(() => ({
   mockPush: vi.fn(),
   mockUseAuth: vi.fn(),
   mockProjectsList: vi.fn(),
+  mockRefreshUser: vi.fn(),
   mockAiApi: {
     checkAccess: vi.fn(),
     listProviders: vi.fn(),
@@ -173,7 +174,16 @@ describe('AI Assistant', () => {
     mockAiApi.markAllNotificationsRead.mockResolvedValue({ message: 'ok' })
   })
 
-  afterEach(() => {
+  /*
+    #419: vitest runs a file's own afterEach (this mock clear) before the
+    setup's global RTL cleanup, so under load a late flush from the previous
+    test's mount chain could record a call AFTER the count was cleared and
+    the next test would see it. Clearing in beforeEach instead resets history
+    only after the previous test's teardown has flushed. The assertion below
+    is unchanged: a gate regression still fires the fetch from this test's
+    own render and must fail here.
+  */
+  beforeEach(() => {
     vi.clearAllMocks()
   })
 
@@ -219,6 +229,28 @@ describe('AI Assistant', () => {
     expect(await titleAppears()).toBeTruthy()
   })
 
+  it('stops the mount chain when the page unmounts before access resolves (#419)', async () => {
+    // #419 round 2 (JD-A-003): the cancellation guard had no test, which is
+    // how a by-value flag shipped as dead code. The discriminating scenario:
+    // unmount before checkAccess resolves, then let it resolve — the chain
+    // must not run loadData (no providers/projects fetch) after the boundary.
+    let resolveAccess: (v: { has_access: boolean; reason: string }) => void = () => {}
+    mockAiApi.checkAccess.mockImplementation(
+      () => new Promise((r) => { resolveAccess = r }),
+    )
+    const { unmount } = render(<AIAssistantPage />)
+    // Wiring, not negatives alone (round 2, JD-A2-001): if the mount effect
+    // ever stops calling checkAccess, the resolver stays its no-op default,
+    // the promise never settles, and both negatives below pass vacuously.
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(1)
+    unmount()
+    await act(async () => {
+      resolveAccess({ has_access: true, reason: 'staff' })
+    })
+    expect(mockAiApi.listProviders).not.toHaveBeenCalled()
+    expect(mockProjectsList).not.toHaveBeenCalled()
+  })
+
   it('gates the assistant behind the access check, without loading data', async () => {
     mockAiApi.checkAccess.mockResolvedValue({
       has_access: false,
@@ -238,6 +270,152 @@ describe('AI Assistant', () => {
     // gated by the same access check — without this witness a regression
     // passing enabled: true would fetch (and fail) on every refused visit.
     expect(mockAiApi.getRecentSimulations).not.toHaveBeenCalled()
+  })
+
+  it('names a failed restore instead of the entitlement dead end, and retries through refreshUser (#428)', async () => {
+    // #428: during a restore-failed outage (5xx, credentials intact) the
+    // access check fails too, and the old gate read that failure as an
+    // entitlement answer — telling a user with live AI access to go ask an
+    // administrator. The failure is the session's, and it must be named as
+    // such (the dashboard's issue-162 pattern), with a retry wired to the
+    // context — not the "Access Required" dead end.
+    mockAiApi.checkAccess.mockRejectedValue(new Error('Service unavailable'))
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      sessionFailed: true,
+      refreshUser: mockRefreshUser,
+    })
+    render(<AIAssistantPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(
+      /could not be reached|answered with an error/i,
+    )
+    expect(
+      screen.queryByRole('heading', { level: 2, name: /access required/i }),
+    ).toBeNull()
+    // #428 round 2 (JD-B-004): the misleading sentence the issue quotes is
+    // absent too, not just the heading — a reword keeping the heading must
+    // still fail here.
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+    // #428 round 2 (JD-A-001): the #162 expulsion suppression is pinned, not
+    // assumed — deleting `!sessionFailed` from the guard is the mutation this
+    // catches (the dashboard's witness asserts the same).
+    expect(mockPush).not.toHaveBeenCalledWith('/auth/login')
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('a retry that reveals a dead session holds the redirecting screen, not the entitlement dead end (#428)', async () => {
+    // #428 round 3 (JD-A2-001/JD-B2-001 of the re-judgment): refreshUser can
+    // resolve having CLEARED the session (the refresh token was refused;
+    // the api layer wiped the credentials and the context dropped
+    // sessionFailed). The retry then re-runs the access gate with the
+    // session gone — its unauthenticated call 401s and settles
+    // hasAccess:false — but the page must never paint the "Access
+    // Required / contact an administrator" refusal on the way to the
+    // sign-in screen the guard is already navigating to. The `!user`
+    // branch holds the redirecting screen instead.
+    let settled = false
+    mockRefreshUser.mockImplementation(async () => {
+      settled = true
+    })
+    mockUseAuth.mockImplementation(() =>
+      settled
+        ? { user: null, isLoading: false, sessionFailed: false, refreshUser: mockRefreshUser }
+        : { user: null, isLoading: false, sessionFailed: true, refreshUser: mockRefreshUser },
+    )
+    mockAiApi.checkAccess.mockRejectedValue(new Error('401'))
+    render(<AIAssistantPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    // The retry settled with the session dead: the guard's push fired...
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/auth/login'))
+    // ...and the redirecting screen did (the positive half, JD-A3-001:
+    // a regression that blanked it passed the absence checks alone).
+    expect(screen.getByText(/redirecting to login/i)).toBeTruthy()
+    expect(
+      screen.queryByRole('heading', { level: 2, name: /access required/i }),
+    ).toBeNull()
+    expect(screen.queryByText(/contact an administrator/i)).toBeNull()
+  })
+
+  it('disables the retry while it is in flight — a double-click cannot race the restore (#428)', async () => {
+    // #428 round 2 (JD-B-001/JD-A-004): single-use refresh tokens
+    // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) make a second
+    // concurrent refresh arrive with the already-rotated token and expel a
+    // session that was recovering. The button must go disabled (and say so)
+    // for the whole retry.
+    let resolveRefresh: () => void = () => {}
+    mockRefreshUser.mockImplementation(
+      () => new Promise<void>((r) => { resolveRefresh = r }),
+    )
+    mockUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      sessionFailed: true,
+      refreshUser: mockRefreshUser,
+    })
+    render(<AIAssistantPage />)
+
+    const button = (await screen.findByRole('button', {
+      name: /try again/i,
+    })) as HTMLButtonElement
+    fireEvent.click(button)
+    const pending = screen.getByRole('button', { name: /retrying/i }) as HTMLButtonElement
+    expect(pending.disabled).toBe(true)
+    await act(async () => {
+      resolveRefresh()
+    })
+    expect(mockRefreshUser).toHaveBeenCalledTimes(1)
+    // #428 round 3 (JD-A2-002): the flag resets after the run — a retry that
+    // failed again must leave the page's only control usable, not a
+    // permanently disabled Retrying that only a reload can escape (deleting
+    // the finally reset left every test green before this).
+    const again = screen.getByRole('button', { name: /try again/i }) as HTMLButtonElement
+    expect(again.disabled).toBe(false)
+  })
+
+  it('recovers the assistant after a successful retry re-runs the gate (#428)', async () => {
+    // Wiring, not just the call: a retry that only called refreshUser would
+    // strand the page on the failure callout with the access check's stale
+    // answer. The auth double flips to a restored session once refreshUser
+    // resolves, so a full recovery is observable: the gate re-runs and the
+    // assistant loads.
+    let restored = false
+    mockRefreshUser.mockImplementation(async () => {
+      restored = true
+    })
+    mockUseAuth.mockImplementation(() =>
+      restored
+        ? {
+            user: { id: 'u1', email: 'ada@example.com' },
+            isLoading: false,
+            sessionFailed: false,
+          }
+        : {
+            user: null,
+            isLoading: false,
+            sessionFailed: true,
+            refreshUser: mockRefreshUser,
+          },
+    )
+    // #428 round 2 (JD-A-002): the access check is session-sensitive — it
+    // rejects during the failed round and resolves only after the retry
+    // restored the session. With a mount-round `has_access: true` the old
+    // witness could not tell a gate re-run from a bare `setIsLoading(false)`;
+    // now the recovery requires checkAccess to be called twice and to fail
+    // the first time.
+    mockAiApi.checkAccess.mockImplementation(async () => {
+      if (!restored) throw new Error('Service unavailable')
+      return { has_access: true, reason: 'staff' }
+    })
+    render(<AIAssistantPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }))
+    expect(await titleAppears()).toBeTruthy()
+    expect(mockAiApi.checkAccess).toHaveBeenCalledTimes(2)
   })
 
   it('asks for a provider through the empty state when none is configured', async () => {

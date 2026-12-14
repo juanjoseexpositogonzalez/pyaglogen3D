@@ -18,6 +18,8 @@ const mockGetMe = vi.fn()
 const mockLogin = vi.fn()
 
 vi.mock('next/navigation', () => ({
+  // #426 round 4: the context reads usePathname now (the landing effect).
+  usePathname: () => '/auth/login',
   useRouter: () => ({ push: mockPush, replace: vi.fn() }),
 }))
 

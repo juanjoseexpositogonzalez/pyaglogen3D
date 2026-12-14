@@ -6,7 +6,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { simulationsApi } from '@/lib/api'
+import { useEffect, useRef } from 'react'
+import { ApiError, simulationsApi } from '@/lib/api'
 import type { CreateSimulationInput } from '@/lib/types'
 
 export function useSimulations(projectId: string, params?: Record<string, string>) {
@@ -69,6 +70,48 @@ export function useSimulations(projectId: string, params?: Record<string, string
   const reload = async () => {
     await queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
   }
+
+  /*
+    #427 (ledger 3d93360a, row JD-B-002): a fetch that asks a page the
+    dataset's shrink removed fails as a WHOLE — DRF PageNumberPagination
+    answers the gone page with a 404 — while React Query retains the
+    previous data, so the deleted row keeps rendering and, with no row
+    pending, nothing ever re-asks it. The hook owns its own recovery: on
+    that error shape, drop the stale pages and rebuild from page 1 (the
+    reset re-runs this query from initialPageParam). Bounded in both
+    directions: only a 404 — the page-gone shape, not a transport
+    failure a retry could still fix — and only once per error episode,
+    so a reset that lands on a gone page 1 surfaces the error instead of
+    looping.
+  */
+  /*
+    #427 round 2 (JD-A-001/JD-B-001, convergent, probe-verified): the guard
+    must be keyed to the FAILED FETCH, not to any null-error render — the
+    first cut cleared `recoveringRef` on the error:null state the recovery's
+    own reset produces, so a persistent page-1 404 re-armed the guard each
+    cycle and looped (~4 requests per ~7s under the production retry
+    defaults; 58 resets in 3s in the judge's probe). The episode ends only
+    when a fetch SUCCEEDS (data arrived: a new shrink can be recovered
+    again); a reset that lands on another 404 keeps the guard armed and
+    the error stands — the honest state, no storm.
+  */
+  const recoveringRef = useRef(false)
+  useEffect(() => {
+    if (query.isSuccess) {
+      recoveringRef.current = false
+      return
+    }
+    if (
+      !query.error ||
+      !(query.error instanceof ApiError) ||
+      query.error.status !== 404 ||
+      recoveringRef.current
+    ) {
+      return
+    }
+    recoveringRef.current = true
+    void queryClient.resetQueries({ queryKey: ['simulations', projectId, params] })
+  }, [query.isSuccess, query.error, queryClient, projectId, params])
 
   return { ...query, reload }
 }

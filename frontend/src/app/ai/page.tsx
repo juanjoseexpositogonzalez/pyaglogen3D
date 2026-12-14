@@ -109,7 +109,7 @@ const SUGGESTIONS = [
 
 export default function AIAssistantPage() {
   const router = useRouter()
-  const { user, isLoading: authLoading, sessionFailed } = useAuth()
+  const { user, isLoading: authLoading, sessionFailed, refreshUser, isSigningOut } = useAuth()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -124,6 +124,35 @@ export default function AIAssistantPage() {
   const [error, setError] = useState<string | null>(null)
   const [expandedToolCalls, setExpandedToolCalls] = useState<Set<string>>(new Set())
   const [hasAccess, setHasAccess] = useState<boolean | null>(null)
+  // #428 round 2 (JD-B-001/JD-A-004): the retry owns an in-flight flag — the
+  // Callout renders while `sessionFailed` stands, so without it the Try again
+  // stayed enabled for the whole retry and a double-click launched two
+  // concurrent restores. With single-use refresh tokens
+  // (ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION) the second concurrent
+  // refresh arrives with the already-rotated token and expels a session that
+  // was recovering.
+  const [isRetrying, setIsRetrying] = useState(false)
+
+  // #419 round 2: a ref, not a by-value flag — the first cut passed the
+  // boolean into the async chain, so the cleanup's assignment mutated the
+  // effect closure while the chain read its own frozen copy: an inert guard
+  // (JD-A-001 of the round-1 ledger). The ref is observed at each boundary.
+  /*
+    #419's guard, release-round shape (PR #439, JD-A-001): a generation
+    token, not a boolean. The boolean had two failure shapes that are each
+    other's fix: resetting it in the effect resurrected a still-in-flight
+    OLD continuation under StrictMode's mount -> cleanup -> mount (the
+    round-2 row), and never resetting it killed the SECOND chain too —
+    the first cleanup's `true` outlived it and /ai stayed on the loading
+    screen forever in `next dev` (the release-review row). A token does
+    both: each effect invocation takes the next generation; a
+    continuation compares its captured generation against the current
+    one — an old chain dies the moment ANY newer chain exists (no
+    resurrection), and the newest chain is always alive (no dead dev
+    screen). Production (no StrictMode) behaves identically: one mount,
+    one generation, alive until unmount.
+  */
+  const mountGenerationRef = useRef(0)
 
   // Conversation state
   const [conversation, setConversation] = useState<Conversation | null>(null)
@@ -158,20 +187,37 @@ export default function AIAssistantPage() {
     Issue 162 (round-1 row JD-B-006 of ledger 357f353b): the expulsion path
     the issue names is unqualified by page — a failed restore (5xx with the
     credentials intact) must not land the user on the sign-in screen here
-    either. The AI page's own access gate (below) renders its named failure
-    for a session that could not be confirmed; the guard only redirects on a
-    genuinely ended session.
+    either. The guard only redirects on a genuinely ended session.
+
+    #428 corrected the claim this block used to carry — that the access gate
+    below "renders its named failure for a session that could not be
+    confirmed". It did not: the gate read the access check's outage failure
+    as an entitlement refusal and offered no way forward. Since #428 the
+    gate renders the session-failure callout (the dashboard's issue-162
+    retry) while `sessionFailed` stands, and the entitlement state only for
+    a genuine has_access: false.
   */
   // Auth redirect
   useEffect(() => {
-    if (!authLoading && !user && !sessionFailed) {
+    // #426 round 2 (JD-B-001): a deliberate sign-out already carries
+    // its landing URL (with the revocation-failed param when the
+    // server could not confirm) — this guard's clean push would
+    // supersede it on the same wipe commit.
+    if (!authLoading && !user && !sessionFailed && !isSigningOut) {
       router.push('/auth/login')
     }
-  }, [user, authLoading, sessionFailed, router])
+  }, [user, authLoading, sessionFailed, isSigningOut, router])
 
   // Initial load
   useEffect(() => {
-    checkAccessAndLoadData()
+    const generation = ++mountGenerationRef.current
+    checkAccessAndLoadData(generation)
+    return () => {
+      // Any cleanup advances the token: an in-flight old chain dies on
+      // its next boundary (generation mismatch), and the next mount's
+      // chain takes a fresh token — StrictMode's double mount included.
+      mountGenerationRef.current += 1
+    }
   }, [])
 
   // Auto-scroll
@@ -186,28 +232,71 @@ export default function AIAssistantPage() {
     return () => clearInterval(interval)
   }, [hasAccess])
 
-  async function checkAccessAndLoadData() {
+  /*
+    #419: the mount chain is fire-and-forget, so its continuations can land
+    after the tree unmounted. (The flake itself was the still-mounted window
+    below — see the test file's comment — but doing no work after unmount is
+    correct for the app too, so the chain checks the ref at every boundary.)
+  */
+  async function checkAccessAndLoadData(generation: number) {
     try {
       const accessResponse = await aiApi.checkAccess()
+      if (mountGenerationRef.current !== generation) return
       setHasAccess(accessResponse.has_access)
       if (accessResponse.has_access) {
-        await loadData()
+        await loadData(generation)
       } else {
         setIsLoading(false)
       }
     } catch {
+      if (mountGenerationRef.current !== generation) return
       setHasAccess(false)
       setIsLoading(false)
     }
   }
 
-  async function loadData() {
+  /*
+    #428: the retry for a failed restore. `refreshUser` repeats the whole
+    restore (the dashboard's issue-162 pattern); the gate re-run is this
+    page's own — the failed round already settled `hasAccess` from a call
+    that never was an entitlement answer, and a restored session alone would
+    leave that stale refusal on screen. Back to loading first, so the stale
+    answer is never shown while the re-check travels. The chain keeps its
+    #419 mount-cancellation guard: this reuses checkAccessAndLoadData
+    unchanged.
+  */
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001, re-judged): a retry that
+    reveals a genuinely ended session must not flash the entitlement
+    refusal. The re-run below still executes with the session gone — its
+    unauthenticated access check 401s and its catch settles hasAccess
+    false — but the render never reaches the entitlement branch for a
+    sessionless user: the `!user` branch below (the dashboard's own
+    pattern) holds the redirecting screen until the guard's route swap
+    lands, however long the 401 round trip takes. Closed at the render,
+    not at the timing.
+  */
+  async function handleRetryRestore() {
+    setIsRetrying(true)
+    setIsLoading(true)
+    try {
+      await refreshUser()
+      // The retry's chain rides the CURRENT generation — the page is
+      // mounted and alive; only an unmount (or a newer chain) may cancel it.
+      await checkAccessAndLoadData(mountGenerationRef.current)
+    } finally {
+      setIsRetrying(false)
+    }
+  }
+
+  async function loadData(generation: number) {
     try {
       setIsLoading(true)
       const [providersRes, projectsRes] = await Promise.all([
         aiApi.listProviders(),
         projectsApi.list(),
       ])
+      if (mountGenerationRef.current !== generation) return
       setProviders(providersRes.results || [])
       setProjects(projectsRes.results || [])
 
@@ -220,9 +309,9 @@ export default function AIAssistantPage() {
         loadNotifications(),
       ])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load data')
+      if (mountGenerationRef.current === generation) setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
-      setIsLoading(false)
+      if (mountGenerationRef.current === generation) setIsLoading(false)
     }
   }
 
@@ -446,7 +535,49 @@ export default function AIAssistantPage() {
     }
   }
 
-  if (authLoading || isLoading) {
+  if (authLoading) {
+    return <LoadingScreen />
+  }
+
+  if (sessionFailed && !user) {
+    // #428: a failed restore is not an entitlement answer. While the
+    // session could not be confirmed, whatever the access check returned
+    // says nothing about entitlement — the dashboard's issue-162 pattern
+    // applies: name the failure, offer the retry.
+    return (
+      <Callout
+        tone="danger"
+        title="Your session could not be confirmed"
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void handleRetryRestore()}
+            disabled={isRetrying}
+          >
+            {isRetrying ? 'Retrying…' : 'Try again'}
+          </Button>
+        }
+      >
+        The server could not be reached, or answered with an error. Your
+        session is still here — a retry may bring it back.
+      </Callout>
+    )
+  }
+
+  /*
+    #428 round 3 (JD-A2-001/JD-B2-001): a sessionless user is on the way
+    to the sign-in screen (the guard's push is travelling) — whatever the
+    access gate settled while the session was dying must not paint the
+    entitlement refusal on the way out. The dashboard's own pattern: hold
+    the redirecting screen.
+  */
+
+
+  if (!user) {
+    return <LoadingScreen message="Redirecting to login..." />
+  }
+
+  if (isLoading) {
     return <LoadingScreen />
   }
 

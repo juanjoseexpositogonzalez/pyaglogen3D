@@ -133,4 +133,104 @@ describe('the banner is announced to assistive tech (#189, JD-A-002)', () => {
     // And the note lives inside it — the kit's semantics preserved.
     expect(container.querySelector('[role="note"]')).toBeTruthy()
   })
+
+  it('the hidden region carries no class — no visual footprint before visibility resolves', () => {
+    // #429 round 2 (JD-A2-004): the component's contract says the region is
+    // empty and CLASSLESS until visible; nothing pinned that half. An
+    // unconditional `mb-6` would insert a 24px empty margin on every legacy
+    // page and every already-dismissed banner with every test green — the
+    // mutation witness only inspects child mutations. The hidden region's
+    // className must stay empty (undefined renders no class attribute).
+    // The dismissed user's DOM is the steady hidden state: the effect
+    // resolved invisible, so this asserts the SETTLED hidden region, not a
+    // pre-effect tick — stronger, because it is the state every
+    // already-dismissed banner on every legacy page carries forever.
+    window.localStorage.setItem(
+      'dismissed-banner:unit-convention:user-1',
+      'true',
+    )
+    const { container } = render(
+      <UnitConventionBanner
+        simulationId="sim-1"
+        schemaVersion="v1"
+        userId="user-1"
+      />,
+    )
+    const region = container.querySelector('[role="status"]') as HTMLElement
+    expect(region).toBeTruthy()
+    expect(region.className).toBe('')
+    // The note must not be there either — the hidden region is empty.
+    expect(region.querySelector('[role="note"]')).toBeNull()
+  })
+
+  it('the status region PRE-EXISTS its text: the note arrives as a change, not an insertion', () => {
+    // #429 (JD-A-005, ledger 3d93360a): a live region created together
+    // with its content is generally not announced by assistive tech — the
+    // component used to return null until the visibility effect resolved,
+    // then mount the wrapper and its text in the SAME commit, which is
+    // exactly that case. The region must commit EMPTY first and receive
+    // the note afterwards, so the text's arrival is a content change in a
+    // region that already existed.
+    //
+    // Mutation records make the commit order observable from outside:
+    // React builds a fresh subtree off-DOM before attaching it, so a
+    // same-commit mount leaves ONE record (the region arriving with the
+    // note inside); a pre-existing region leaves TWO — the empty region's
+    // insertion, then a LATER record adding the note into that same,
+    // already-connected region. That second record is the announcement
+    // trigger; without it there is nothing to announce.
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+
+    const observer = new MutationObserver(() => {})
+    observer.observe(container, { childList: true, subtree: true })
+
+    const { unmount } = render(
+      <UnitConventionBanner
+        simulationId="sim-1"
+        schemaVersion="v1"
+        userId="user-1"
+      />,
+      { container },
+    )
+
+    // takeRecords(): the queued mutations, before any microtask delivers
+    // them — the commits as they happened, in order.
+    const records = observer.takeRecords()
+    observer.disconnect()
+
+    const regionInsert = records.findIndex((record) =>
+      Array.from(record.addedNodes).some(
+        (node) =>
+          node instanceof HTMLElement && node.getAttribute('role') === 'status',
+      ),
+    )
+    expect(regionInsert).toBeGreaterThanOrEqual(0)
+
+    const region = Array.from(records[regionInsert].addedNodes).find(
+      (node) =>
+        node instanceof HTMLElement && node.getAttribute('role') === 'status',
+    ) as HTMLElement
+
+    // The note's arrival must be a SEPARATE, LATER mutation whose target
+    // is the region itself: content added to a live region that
+    // pre-existed it. A same-commit mount has no such record.
+    const noteArrival = records.slice(regionInsert + 1).find((record) => {
+      if (record.target !== region) return false
+      return Array.from(record.addedNodes).some(
+        (node) =>
+          node instanceof HTMLElement &&
+          (node.getAttribute('role') === 'note' ||
+            !!node.querySelector('[role="note"]')),
+      )
+    })
+    expect(noteArrival).toBeTruthy()
+
+    // And the region that pre-existed is the one that ends up carrying the
+    // note (live node: it now holds the rendered Callout).
+    expect(region.querySelector('[role="note"]')).toBeTruthy()
+
+    unmount()
+    container.remove()
+  })
 })

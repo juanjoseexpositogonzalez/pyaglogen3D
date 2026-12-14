@@ -11,7 +11,7 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockPush = vi.fn()
 const mockUpdateProfile = vi.fn()
@@ -61,8 +61,19 @@ const sourceOf = async () => {
   return readFileSync(join(process.cwd(), 'src/app/settings/page.tsx'), 'utf8')
 }
 
+/*
+  #419: the mock clear runs at file level in beforeEach, not afterEach —
+  vitest runs a file's own afterEach before the global RTL cleanup, so a
+  late flush from the previous test could record a call after the clear.
+  File level (round 2, JD-A2-003): the second describe below shares the
+  module-level mocks and inherits this reset too.
+*/
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
 describe('Settings', () => {
-  beforeEach(() => {
+    beforeEach(() => {
     mockUpdateProfile.mockResolvedValue(undefined)
     mockUseAuth.mockReturnValue({
       user: user(),
@@ -72,9 +83,7 @@ describe('Settings', () => {
     })
   })
 
-  afterEach(() => {
-    vi.clearAllMocks()
-  })
+
 
   it('draws no navigation of its own: the shell owns the only one', () => {
     const { container } = render(<SettingsPage />)

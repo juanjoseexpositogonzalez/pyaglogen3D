@@ -427,5 +427,37 @@ describe('the stretched link covers the whole card (#178, round-2 regression)', 
     expect(card?.querySelector('a')?.getAttribute('aria-label')).toBe(
       'Soot aggregates',
     )
+
+    /*
+      #429 (JD-A-003, ledger 3d93360a): the assertions above cannot catch
+      the round-2 regression — jsdom does no stacking or hit-testing, so a
+      title lifted above the overlay by `relative z-10` on its row still
+      passes them green. The regression was a CLASS on the row, so the
+      witness must look at the row's classes.
+
+      #429 rounds 2-3 (convergent re-judgment rows): the first cut matched
+      only token-start plain classes (`md:z-10` slipped through); the
+      second cut widened the variant prefixes but kept `closest('div')`,
+      which silently retargets on markup refactors — an inner wrapper
+      around the heading resolved the wrong node green while the stacking
+      class sat on the row. The witness now walks EVERY ancestor from the
+      title up to the card: no element on the path may carry a stacking
+      class (plain, variant-qualified `md:`, important-prefixed `!`, or
+      negative z). The delete control's own relative z-10 is a SIBLING of
+      the heading, never an ancestor, so the intentional exception stays
+      safe. The grammar is position/z-index utilities — the utilities that
+      ALSO create stacking contexts but are not positioning classes
+      (`isolate`, transforms, `filter`, sub-1 opacity) are outside it; the
+      historical regression was a z-index class, and those forms on a
+      static layout row would be their own review question.
+    */
+    const stackingClass =
+      /(?:^|\s)!?(?:[\w-]+:)*!?(?:relative|absolute|fixed|sticky|-?z-\d|z-\[)/
+    const cardEl = title.closest('article')
+    expect(cardEl).toBeTruthy()
+    for (let el = title.parentElement; el && el !== cardEl; el = el.parentElement) {
+      expect(el.className).not.toMatch(stackingClass)
+    }
+    expect(title.className).not.toMatch(stackingClass)
   })
 })
