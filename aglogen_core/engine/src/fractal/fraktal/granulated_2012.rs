@@ -262,17 +262,23 @@ pub fn analyze_granulated_2012(
     let apo_simple = PI / 4.0 * params.dpo.powi(2);
     let npo_from_geometry = (ap / apo_simple).max(10.0).min(100_000.0);
 
-    // Build initial estimates, prioritizing visual estimate if reliable
+    // Build initial estimates, prioritizing the visual estimate.
+    // #433 A2: seed from npo_visual ALWAYS when it is available (the
+    // Phase 0 forensics: the failing cases carried a correct npo_visual
+    // the old `> 5` gate ignored, falling to [50, 100, 200...] — a list
+    // that cannot bracket a 10-particle cluster); the fixed list stays
+    // as the tail fallback for visual=0 images.
     let mut initial_estimates: Vec<f64> = Vec::new();
 
-    // Primary: Use visual estimate with ±30% margin (if we have enough particles)
-    if npo_visual > 5 {
-        initial_estimates.push((npo_visual as f64 * 0.7).max(5.0));
-        initial_estimates.push(npo_visual as f64);
-        initial_estimates.push(npo_visual as f64 * 1.3);
+    if npo_visual > 0 {
+        let v = npo_visual as f64;
+        initial_estimates.push((v * 0.5).max(5.0));
+        initial_estimates.push(v);
+        initial_estimates.push(v * 2.0);
     }
 
-    // Fallback: Original estimates for robustness
+    // Fallback: geometry-derived and fixed estimates for robustness
+    // (images whose particles the visual detector cannot resolve).
     initial_estimates.extend_from_slice(&[
         50.0,
         100.0,
@@ -319,25 +325,18 @@ pub fn analyze_granulated_2012(
                 (lhs - rhs, kf)
             };
 
-            // The kf polynomial often goes negative in the middle (around Df=1.3-1.8)
-            // but is positive at both ends. We need to search in the UPPER region
-            // where kf > 0 (typically Df > 1.85) since that's where physical solutions lie.
-            // Find the lower bound where kf becomes positive (searching from high to low)
-            let mut df_min_valid = 3.0;
-            for i in 0..40 {
-                let test_df = 3.0 - 0.05 * (i as f64);
-                let test_kf = calculate_kf(test_df, akf, bkf, ckf);
-                if test_kf > 0.01 {
-                    df_min_valid = test_df;
-                } else {
-                    break; // Found where kf goes negative, stop
-                }
-            }
-            // Add small margin to ensure we're in positive kf region
-            let df_search_min = (df_min_valid + 0.05).min(2.5);
-
+            // #433 A2: sweep the FULL [1, 3] range like buscafractal2012.m
+            // (dfmat = 1:0.05:3). The old pre-cut — start the search only
+            // where kf > 0.01 — HID the physical root: the Phase 0 corpus
+            // traced failing cases whose root sits at df≈1.1, below the
+            // kf-positive region, so the sweep never saw the sign change
+            // and reported NoConvergence with npo=0. The unphysical
+            // negative-kf roots are still rejected AFTER the solve by the
+            // `result.kf <= 0.0` guard below, and the ascending sweep
+            // returns the smallest root first (MATLAB's «menor de las
+            // soluciones»).
             let solver = BisectionSolver::default();
-            let result = solver.solve(objective, df_search_min, 3.0);
+            let result = solver.solve(objective, 1.0, 3.0);
 
             // Capture diagnostic data from every bisection attempt (PYA-13)
             last_bisection_iterations = result.iterations;
@@ -561,6 +560,66 @@ mod tests {
     }
 
     // ── classify_quality tests (T1.5) ─────────────────────────────
+
+    // ── #433 A2: seeding + full-range sweep ─────────────────────
+
+    /// Build a grayscale image with a small loose cluster (10 particles)
+    /// that the visual detector can resolve.
+    fn make_small_cluster_image(size: usize) -> (ndarray::Array2<u8>, f64, f64) {
+        // 3x3 grid + 1 offset particle, radius 3px, spacing 8px — 10
+        // resolvable particles, no overlap. Scale: 50 px/100nm →
+        // length_per_pixel = 2 nm/px → dpo = 2 * 3px * 2nm/px = 12 nm.
+        let mut img = ndarray::Array2::<u8>::from_elem((size, size), 220);
+        let mut centers: Vec<(usize, usize)> = Vec::new();
+        for r in 0..3 {
+            for c in 0..3 {
+                centers.push((10 + r * 8, 10 + c * 8));
+            }
+        }
+        centers.push((36, 12));
+        for (cy, cx) in &centers {
+            for i in 0..size {
+                for j in 0..size {
+                    let dy = i as f64 - *cy as f64;
+                    let dx = j as f64 - *cx as f64;
+                    if (dy * dy + dx * dx).sqrt() <= 3.0 {
+                        img[[i, j]] = 30;
+                    }
+                }
+            }
+        }
+        (img, 12.0, 50.0)
+    }
+
+    #[test]
+    fn test_small_cluster_with_true_dpo_converges() {
+        // #433 A2: a 10-particle cluster analyzed with its TRUE dpo must
+        // converge. The old code seeded [50, 100, 200...] for small
+        // visual counts and pre-cut the sweep below the kf-positive
+        // region — the Phase 0 corpus traced np0=10 cases failing
+        // NoConvergence with a correct npo_visual=9 in hand.
+        let (img, dpo_true, scale) = make_small_cluster_image(64);
+        let params = Granulated2012Params {
+            npix: scale,
+            dpo: dpo_true,
+            delta: 1.0,
+            correction_3d: true,
+            pixel_min: 10,
+            pixel_max: 240,
+            npo_limit: 5,
+            escala: 100.0,
+            auto_threshold: true,
+        };
+        let r = analyze_granulated_2012(img.view(), &params);
+        assert!(
+            r.status == FraktalStatus::Success,
+            "10-particle cluster with its true dpo must converge, got {:?} (npo={}, visual={})",
+            r.status, r.npo, r.npo_visual
+        );
+        // The visual detector sees ~10 particles; the analysis must not
+        // be far off.
+        assert!(r.npo >= 3, "npo must be in the particle-count ballpark, got {}", r.npo);
+    }
 
     #[test]
     fn test_classify_quality_converged() {
