@@ -279,36 +279,52 @@ mod tests {
 
     #[test]
     fn test_rayleigh_absorption_limit_444() {
-        // x -> 0: Q_abs = 4x Im{(m^2-1)/(m^2+2)}. The soot index.
+        /*
+          x -> 0: Q_abs = 4x Im{(m^2-1)/(m^2+2)} - but at x=0.0571 the
+          asymptotic formula itself carries a +3.85e-3 O(x^3) systematic
+          (round-1 review JD-A-002: the first cut anchored to the
+          asymptotic value with a 5e-3 tolerance that was ~77% consumed
+          by the formula's own finite-x correction, leaving ~1e-3 for
+          engine error). The anchor is now the EXACT oracle value at
+          this x (mpmath, 50 digits: 0.05838786913), so the 5e-4
+          tolerance measures engine error alone - and this witness is
+          the suite's ONLY convention pin: a flipped h-convention turns
+          this Q_abs negative (JD-A-003), where the real-index
+          witnesses are flip-invariant.
+        */
         let (r, lam) = (5.0, 550.0);
         let m = Complex64::new(1.95, 0.79);
-        let x = size_parameter(r, lam, 1.0);
-        let m2 = m * m;
-        let ratio = (m2 - 1.0) / (m2 + 2.0);
-        let q_abs_rayleigh = 4.0 * x * ratio.im;
         let (_, _, _, _, _, q_abs, _) = mie_sphere(r, lam, m, 1.0);
-        let rel = (q_abs - q_abs_rayleigh) / q_abs_rayleigh;
+        let rel = (q_abs - 0.05838786913) / 0.05838786913;
         assert!(
-            rel.abs() < 5e-3,
-            "Rayleigh Q_abs off by {:+.3e} (engine {:.4e} vs analytic {:.4e})",
-            rel, q_abs, q_abs_rayleigh
+            rel.abs() < 5e-4,
+            "Q_abs(soot, x=0.0571) off by {:+.3e} (engine {:.8} vs oracle 0.05838786913) - or the h-convention flipped, which this witness alone pins",
+            rel, q_abs
         );
     }
 
     #[test]
     fn test_oracle_x10_m150_444() {
-        // The exact-oracle case: Q_ext(x=10, m=1.50+0i) = 2.8819995 (mpmath,
-        // 40 digits, B&H 4.56 with the h^(1) outgoing convention the engine
-        // uses). This is the value the Phase-0 review initially misquoted
-        // from memory as "3.6091" - the oracle, not recall, is the anchor.
+        /*
+          The exact-oracle case: Q_ext(x=10, m=1.50+0i) = 2.8819989520759
+          (mpmath, 50 digits, B&H 4.56 with the h^(1) outgoing convention
+          the engine uses; round-1 review JD-A-001 tightened the constant
+          from the first cut's 2.8819995 - a 5.5e-7 slip the tolerance
+          had masked). This is the value the Phase-0 review initially
+          misquoted from memory as "3.6091" - the oracle, not recall, is
+          the anchor.
+          Round-1 note (JD-A-003): Q_ext is invariant to the h-convention
+          flip for REAL m (the coefficients conjugate); the CONVENTION is
+          pinned by the absorbing Rayleigh witness below.
+        */
         let lam = 550.0;
         let r = 10.0 * lam / (2.0 * std::f64::consts::PI);
         let m = Complex64::new(1.5, 0.0);
         let (_, _, _, q_ext, _, _, _) = mie_sphere(r, lam, m, 1.0);
-        let rel = (q_ext - 2.8819995) / 2.8819995;
+        let rel = (q_ext - 2.8819989520759) / 2.8819989520759;
         assert!(
             rel.abs() < 1e-3,
-            "Q_ext(x=10, m=1.5) off by {:+.3e} (engine {:.6} vs oracle 2.8819995)",
+            "Q_ext(x=10, m=1.5) off by {:+.3e} (engine {:.10} vs oracle 2.8819989520759)",
             rel, q_ext
         );
     }
