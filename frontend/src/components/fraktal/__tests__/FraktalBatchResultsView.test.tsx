@@ -453,8 +453,8 @@ describe('<FraktalBatchResultsView />', () => {
     it('sorts rows by the dpo column, ascending then descending, using the fallback value', () => {
       const result = makeResult()
       result.images[0].dpo_used = 18.5
-      result.images[1].dpo_used = 21.0
-      result.images[2].dpo_used = 19.4
+      // images[1] is a legacy row: no field -> falls back to batch 25.0.
+      result.images[2].dpo_used = 21.0
       render(
         <FraktalBatchResultsView
           result={result}
@@ -466,12 +466,14 @@ describe('<FraktalBatchResultsView />', () => {
       const dpoSort = screen.getByRole('button', { name: /sort by dpo/i })
       fireEvent.click(dpoSort)
       const rowsAsc = document.querySelectorAll('tbody tr')
+      // Ascending: 18.5 (18.5) -> 21.0 (row 2) -> 25.0 (the fallback row).
       expect(rowsAsc[0].textContent).toContain('18.5')
-      expect(rowsAsc[rowsAsc.length - 1].textContent).toContain('21.0')
+      expect(rowsAsc[1].textContent).toContain('21.0')
+      expect(rowsAsc[rowsAsc.length - 1].textContent).toContain('25.0')
 
       fireEvent.click(dpoSort)
       const rowsDesc = document.querySelectorAll('tbody tr')
-      expect(rowsDesc[0].textContent).toContain('21.0')
+      expect(rowsDesc[0].textContent).toContain('25.0')
       expect(rowsDesc[rowsDesc.length - 1].textContent).toContain('18.5')
     })
   })
