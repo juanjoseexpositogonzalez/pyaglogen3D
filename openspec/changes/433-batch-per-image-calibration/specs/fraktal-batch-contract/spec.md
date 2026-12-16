@@ -1,8 +1,13 @@
 # Delta: fraktal-batch-contract
 
+## RENAMED Requirements
+
+- FROM: `### Requirement: R3. One-shot dpo auto-calibration reused across the batch`
+- TO: `### Requirement: R3. Per-image dpo auto-calibration for the batch`
+
 ## MODIFIED Requirements
 
-### Requirement: R3. One-shot dpo auto-calibration reused across the batch
+### Requirement: R3. Per-image dpo auto-calibration for the batch
 
 **GIVEN** batch mode with `autocalibrate_dpo: true`,
 **WHEN** the orchestrator prepares the batch,
