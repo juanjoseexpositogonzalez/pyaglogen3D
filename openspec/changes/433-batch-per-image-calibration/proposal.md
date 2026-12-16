@@ -7,4 +7,5 @@ The TFM comparison (issue #433, Phase 0 corpus) measured the batch FRAKTAL path 
 ## What Changes
 
 - `fraktal-batch-contract` R3 is MODIFIED: `autocalibrate_dpo: true` now calibrates dpo PER IMAGE (each image's own `estimate_particles_and_dpo`, falling back to `dpo_hint` for images whose particles cannot be resolved). The one-shot policy (image[0], retry image[N/2], batch 400 on double failure) is replaced; the batch-level `dpo_used` becomes the starting `dpo_hint` and each result's `dpo_used` carries what that image actually used; `autocalibrate_source` gains the `per_image` tag (no single calibration index).
+- R3 is RENAMED (#443): FROM the canonical "R3. One-shot dpo auto-calibration reused across the batch" TO "R3. Per-image dpo auto-calibration for the batch" — the title now states what the body mandates.
 - R10 (single-image endpoint) and every other requirement are untouched.
