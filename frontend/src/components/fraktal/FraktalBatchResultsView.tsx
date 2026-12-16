@@ -107,6 +107,17 @@ import {
 
 const Plot = dynamic(() => import('react-plotly.js'), { ssr: false })
 
+/**
+ * A row's dpo: its own calibrated value, or the batch-level value for
+ * legacy payloads that predate the field (#442) and for the engine's 0.0
+ * sentinel (a failed per-image calibration with the default dpo_hint — the
+ * backend treats dpo <= 0 as unset).
+ */
+function rowDpo(img: FraktalBatchImageResult, batchDpo: number): number {
+  const own = img.dpo_used
+  return own !== null && own !== undefined && own > 0 ? own : batchDpo
+}
+
 interface Props {
   result: FraktalBatchResult
   projectId: string
@@ -183,8 +194,8 @@ export function FraktalBatchResultsView({
   const sortedImages = useMemo(() => {
     const images = [...result.images]
     images.sort((a, b) => {
-      const av = sortKey === 'dpo_used' ? (a.dpo_used ?? batchDpo) : a[sortKey]
-      const bv = sortKey === 'dpo_used' ? (b.dpo_used ?? batchDpo) : b[sortKey]
+      const av = sortKey === 'dpo_used' ? rowDpo(a, batchDpo) : a[sortKey]
+      const bv = sortKey === 'dpo_used' ? rowDpo(b, batchDpo) : b[sortKey]
       if (av === null && bv === null) return 0
       if (av === null) return sortDir === 'asc' ? 1 : -1
       if (bv === null) return sortDir === 'asc' ? -1 : 1
@@ -372,7 +383,7 @@ export function FraktalBatchResultsView({
       header: sortHeader('dpo_used', 'dpo (nm)'),
       numeric: true,
       render: (img) =>
-        cell(img, <Num value={img.dpo_used ?? batchDpo} digits={2} unit="nm" size="sm" />),
+        cell(img, <Num value={rowDpo(img, batchDpo)} digits={1} unit="nm" size="sm" />),
     },
   ]
 
@@ -552,7 +563,7 @@ export function FraktalBatchResultsView({
           rowKey={(row) => String(row.index)}
           // `DataTable` takes its accessible name from the caption, and this
           // page shows more than one table: a position is not a name.
-          caption="Every image the batch carried: index, file, angles, dimension, quality, prefactor, radius of gyration, fit quality and particle count."
+          caption="Every image the batch carried: index, file, angles, dimension, quality, prefactor, radius of gyration, fit quality, particle count and dpo."
           emptyMessage="The batch returned no images."
         />
         {hasAnyError && (

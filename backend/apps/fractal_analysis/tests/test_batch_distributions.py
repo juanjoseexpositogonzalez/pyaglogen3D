@@ -652,6 +652,33 @@ class TestSerializeBatchFromDb:
         assert "mean_df" in stats
         assert stats["mean_df"] == pytest.approx(np.mean([1.78, 1.82]))
 
+    def test_serialize_includes_per_image_dpo_used(self) -> None:
+        """#442 round-1 JD fix (JD-A-001): the DB-serialized payload (served for
+        the async path and failed-image re-analysis) carries each row's own
+        dpo_used — without it the frontend fallback prints the batch hint in
+        every row on the async path."""
+        from apps.fractal_analysis.views import _serialize_batch_from_db
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        imgs = _add_images_with_rg(
+            batch,
+            [
+                {"fractal_dimension": 1.78, "prefactor": 1.4},
+                {"fractal_dimension": 1.82, "prefactor": 1.5},
+            ],
+        )
+        imgs[0].dpo_used = 18.5
+        imgs[0].save(update_fields=["dpo_used"])
+        imgs[1].dpo_used = 21.0
+        imgs[1].save(update_fields=["dpo_used"])
+
+        payload = _serialize_batch_from_db(str(batch.id))
+        assert payload is not None
+        assert payload["images"][0]["dpo_used"] == pytest.approx(18.5)
+        assert payload["images"][1]["dpo_used"] == pytest.approx(21.0)
+
 
 @pytest.mark.django_db
 class TestBuildBatchResponse:

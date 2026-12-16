@@ -880,6 +880,11 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
             "r_squared": json_safe_float(img.r_squared),
             "n_particles_counted": img.n_particles_counted,
             "rg_nm": json_safe_float(img.rg_nm),
+            # #442 round-1 JD fix (JD-A-001): the per-image dpo this row
+            # actually used — the DB-serialized payload serves the async
+            # path and the failed-image re-analysis, where the frontend
+            # column would otherwise print the batch hint everywhere.
+            "dpo_used": json_safe_float(img.dpo_used),
             "error": img.error or None,
             # PYA-13: bisection diagnostic fields.
             "quality": img.quality,
