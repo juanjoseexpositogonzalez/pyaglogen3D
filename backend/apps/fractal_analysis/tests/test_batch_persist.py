@@ -21,7 +21,6 @@ from PIL import Image
 from apps.accounts.models import User
 from apps.fractal_analysis.models import FraktalBatch, FraktalBatchImage
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -580,3 +579,28 @@ class TestPollingBatchIdField:
         body = resp.json()
         assert body["status"] == "processing"
         assert "batch_id" not in body
+
+
+@pytest.mark.django_db
+class TestNpoCorrectedPersistence:
+    """#449: persist_batch_results stores npo_corrected per image row."""
+
+    def test_persists_npo_corrected_when_present(self) -> None:
+        from apps.fractal_analysis.services.batch import persist_batch_results
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        image_results = _make_image_results(2)
+        image_results[0]["npo_corrected"] = 51.4
+        image_results[1]["npo_corrected"] = None
+        png_list = [_make_png() for _ in range(2)]
+
+        persist_batch_results(batch, image_results, png_list, dpo_used=25.0)
+
+        img0 = FraktalBatchImage.objects.get(batch=batch, index=0)
+        img1 = FraktalBatchImage.objects.get(batch=batch, index=1)
+        assert img0.npo_corrected == pytest.approx(51.4)
+        assert img1.npo_corrected is None
+        # visual count unchanged (additive contract)
+        assert img0.n_particles_counted == 42

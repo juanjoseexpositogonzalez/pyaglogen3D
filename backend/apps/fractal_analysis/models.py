@@ -406,6 +406,13 @@ class FraktalBatchImage(models.Model):
     df_estimate = models.FloatField(
         null=True, blank=True, verbose_name="Df best estimate"
     )
+    # #449: occlusion-corrected particle count (scale-free correction of
+    # the reported visual count; None for failed/voxel/out-of-domain).
+    # Additive: n_particles_counted (npo_visual) stays the raw detector
+    # count and remains the only rejection route (npo_limit is untouched).
+    npo_corrected = models.FloatField(
+        null=True, blank=True, verbose_name="Occlusion-corrected npo"
+    )
     quality = models.CharField(
         max_length=12,
         default="converged",

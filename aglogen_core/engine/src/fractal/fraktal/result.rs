@@ -99,6 +99,12 @@ impl FraktalStatus {
 pub struct FraktalResult {
     /// Radius of gyration in nm (optionally 3D corrected)
     pub rg: f64,
+    /// #449: projected (pre-3D-correction) radius of gyration in nm —
+    /// the scale-free occlusion correction's x2 feature is calibrated
+    /// on this value, so it must not borrow `rg` (which changes meaning
+    /// when `correction_3d` is enabled). 0.0 on error paths where no
+    /// geometry was computed.
+    pub rg2d: f64,
     /// Projected area in nm squared
     pub ap: f64,
     /// Fractal dimension (1.0 - 3.0)
@@ -148,6 +154,7 @@ impl Default for FraktalResult {
     fn default() -> Self {
         Self {
             rg: 0.0,
+            rg2d: 0.0,
             ap: 0.0,
             df: 0.0,
             npo: 0,

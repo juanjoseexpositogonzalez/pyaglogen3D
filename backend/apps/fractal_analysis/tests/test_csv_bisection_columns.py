@@ -15,14 +15,12 @@ import uuid
 
 import pytest
 
-from apps.core.services.csv_locale import write_localized_row
 from apps.fractal_analysis.services.csv_export import (
     BATCH_IMAGE_COLUMNS,
     SINGLE_IMAGE_COLUMNS,
     build_batch_csv,
     build_single_image_csv,
 )
-
 
 # ---------------------------------------------------------------------------
 # T4.1 — Single-image CSV: 5 new columns appended
@@ -355,15 +353,16 @@ class TestBatchCsvBisectionColumns:
         return batch
 
     def test_batch_header_has_5_new_columns_at_end(self) -> None:
-        """Batch image column list ends with 5 new columns."""
+        """Batch image column list ends with 5 PYA-13 columns + npo_corrected."""
         expected_tail = [
             "quality",
             "bisection_iterations",
             "bisection_residual",
             "failure_reason",
             "df_estimate",
+            "npo_corrected",
         ]
-        assert BATCH_IMAGE_COLUMNS[-5:] == expected_tail
+        assert BATCH_IMAGE_COLUMNS[-6:] == expected_tail
 
     def test_converged_image_row_in_batch(self) -> None:
         """Scenario 4.1: converged batch image → 5 new cells populated."""
@@ -374,11 +373,12 @@ class TestBatchCsvBisectionColumns:
 
         # Row 0 = header, Row 1 = image 0 (converged)
         data = rows[1]
-        assert data[-5] == "converged"
-        assert data[-4] == "8"
-        assert data[-3] == "0.02"
-        assert data[-2] == ""  # failure_reason=None → empty
-        assert data[-1] == "1.82"
+        assert data[-6] == "converged"
+        assert data[-5] == "8"
+        assert data[-4] == "0.02"
+        assert data[-3] == ""  # failure_reason=None → empty
+        assert data[-2] == "1.82"
+        assert data[-1] == ""  # npo_corrected None → empty (#449)
 
     def test_excluded_image_row_in_batch(self) -> None:
         """Scenario 4.2: excluded batch image → nulls are empty strings."""
@@ -389,11 +389,12 @@ class TestBatchCsvBisectionColumns:
 
         # Row 3 = image at index 2 (excluded)
         data = rows[3]
-        assert data[-5] == "excluded"
-        assert data[-4] == ""  # bisection_iterations None
-        assert data[-3] == ""  # bisection_residual None
-        assert data[-2] == "no_sign_change"
-        assert data[-1] == ""  # df_estimate None
+        assert data[-6] == "excluded"
+        assert data[-5] == ""  # bisection_iterations None
+        assert data[-4] == ""  # bisection_residual None
+        assert data[-3] == "no_sign_change"
+        assert data[-2] == ""  # df_estimate None
+        assert data[-1] == ""  # npo_corrected None (#449)
 
     def test_summary_row_has_quality_counters(self) -> None:
         """Scenario 4.4: summary row has n_converged, n_approximate, n_excluded, n_failed, mean_df_inclusive."""
@@ -428,10 +429,10 @@ class TestBatchCsvBisectionColumns:
 
         # Image 0 (converged) — EU locale
         data = rows[1]
-        assert data[-5] == "converged"  # string, unaffected
-        assert data[-4] == "8"  # integer, no decimal → unchanged
-        assert data[-3] == "0,02"  # float with comma
-        assert data[-1] == "1,82"  # float with comma
+        assert data[-6] == "converged"  # string, unaffected
+        assert data[-5] == "8"  # integer, no decimal → unchanged
+        assert data[-4] == "0,02"  # float with comma
+        assert data[-2] == "1,82"  # float with comma
 
     def test_legacy_batch_image_no_quality_fields(self) -> None:
         """Scenario 4.3: legacy image (pre-migration) — quality defaults to 'converged', others None."""
@@ -486,11 +487,11 @@ class TestBatchCsvBisectionColumns:
         rows = list(reader)
 
         data = rows[1]
-        assert data[-5] == "converged"  # model default
+        assert data[-6] == "converged"  # model default
+        assert data[-5] == ""  # None → empty
         assert data[-4] == ""  # None → empty
         assert data[-3] == ""  # None → empty
         assert data[-2] == ""  # None → empty
-        assert data[-1] == ""  # None → empty
 
 
 # ---------------------------------------------------------------------------
@@ -570,5 +571,38 @@ class TestCsvBackwardsCompatibility:
         assert old_cells[11] == "50000.0"  # scale_factor_nm = pixels_per_100nm * 100
         assert old_cells[12] == "500.0"  # pixels_per_100nm
 
-        # Total columns should be old + 5
-        assert len(data) == old_column_count + 5
+        # Total columns should be old + 5 PYA-13 + 1 npo_corrected (#449)
+        assert len(data) == old_column_count + 6
+
+
+@pytest.mark.django_db
+class TestBatchCsvNpoCorrected(TestBatchCsvBisectionColumns):
+    """#449: batch CSV appends npo_corrected (additive, last column).
+
+    Inherits the quality-mix batch fixture from the PYA-13 class.
+    """
+
+    def test_batch_header_has_npo_corrected_at_end(self) -> None:
+        """Column list ends with ..., df_estimate, npo_corrected."""
+        assert BATCH_IMAGE_COLUMNS[-1] == "npo_corrected"
+        assert BATCH_IMAGE_COLUMNS[-2] == "df_estimate"
+
+    def test_converged_image_row_in_batch(self) -> None:
+        """Populated npo_corrected lands in the last cell."""
+        batch = self._make_batch_with_quality_mix()
+        # Image 0 (converged) gets a corrected count.
+        img0 = batch.images.all().order_by("index")[0]
+        img0.npo_corrected = 51.4
+        img0.save(update_fields=["npo_corrected"])
+        csv_output = build_batch_csv(batch, decimal=".", delimiter=",")
+        rows = list(csv.reader(io.StringIO(csv_output)))
+        data = rows[1]
+        assert data[-1] == "51.4"
+
+    def test_null_npo_corrected_row_is_empty(self) -> None:
+        """Legacy/out-of-domain rows (NULL) → empty string cell."""
+        batch = self._make_batch_with_quality_mix()
+        csv_output = build_batch_csv(batch, decimal=".", delimiter=",")
+        rows = list(csv.reader(io.StringIO(csv_output)))
+        # Image 1 (converged, no npo_corrected set) → empty last cell
+        assert rows[2][-1] == ""

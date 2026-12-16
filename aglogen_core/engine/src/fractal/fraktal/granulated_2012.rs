@@ -405,6 +405,7 @@ pub fn analyze_granulated_2012(
 
         return FraktalResult {
             rg,
+            rg2d: geometry.radius_of_gyration_nm,
             ap,
             npo_visual: npo_visual as u64,
             dpo_estimated,
@@ -437,6 +438,7 @@ pub fn analyze_granulated_2012(
 
         return FraktalResult {
             rg,
+            rg2d: geometry.radius_of_gyration_nm,
             ap,
             df: df_result,
             npo: npo_rounded,
@@ -488,6 +490,7 @@ pub fn analyze_granulated_2012(
 
     FraktalResult {
         rg,
+        rg2d: geometry.radius_of_gyration_nm,
         ap,
         df: df_result,
         npo: npo_rounded,
@@ -750,5 +753,39 @@ mod tests {
         // residual 1.001 → Excluded (> threshold)
         let q = classify_quality(1.001, None);
         assert_eq!(q, AnalysisQuality::Excluded);
+    }
+
+    #[test]
+    fn test_rg2d_is_pre_correction_projection() {
+        // #449: rg2d MUST be the projected (pre-3D-correction) radius of
+        // gyration regardless of the correction_3d flag — the occlusion
+        // correction's x2 feature is calibrated on rg2d, so it cannot
+        // borrow `rg` (which becomes the 3D-corrected value when
+        // #451-style product decisions flip the default).
+        let (img, dpo_true, scale) = make_small_cluster_image(64);
+        let base = Granulated2012Params {
+            npix: scale,
+            dpo: dpo_true,
+            delta: 1.0,
+            correction_3d: false,
+            pixel_min: 10,
+            pixel_max: 240,
+            npo_limit: 5,
+            escala: 100.0,
+            auto_threshold: true,
+        };
+        let corrected = Granulated2012Params {
+            correction_3d: true,
+            ..base
+        };
+        let r_plain = analyze_granulated_2012(img.view(), &base);
+        let r_corr = analyze_granulated_2012(img.view(), &corrected);
+
+        // Same image → same projection → identical rg2d.
+        assert_eq!(r_plain.rg2d, r_corr.rg2d);
+        // With correction off, rg IS the projection.
+        assert_eq!(r_plain.rg, r_plain.rg2d);
+        // With correction on, rg moves off the projection but rg2d stays.
+        assert_ne!(r_corr.rg, r_corr.rg2d);
     }
 }

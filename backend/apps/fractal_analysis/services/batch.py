@@ -632,6 +632,12 @@ def persist_batch_results(
                 rg_nm=json_safe_float(  # type: ignore[no-untyped-call]
                     result.get("rg_nm")
                 ),
+                # #449: occlusion-corrected count — additive, None for
+                # failed/voxel/out-of-domain rows. The raw visual count
+                # above stays unchanged and remains the rejection route.
+                npo_corrected=json_safe_float(  # type: ignore[no-untyped-call]
+                    result.get("npo_corrected")
+                ),
                 # #433 round-1 JD fix: the per-image dpo resolved above.
                 dpo_used=row_dpo_used,
                 error=engine_error or "",
