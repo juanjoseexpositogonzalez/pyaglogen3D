@@ -97,17 +97,20 @@ fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
     // gamma = 5/4 * (1 - 1/delta)² / (2 - 1/delta)
     let gamma = 5.0 / 4.0 * (1.0 - 1.0 / delta).powi(2) / (2.0 - 1.0 / delta);
 
-    // Akf calculation (complex formula from MATLAB)
-    let akf_numer = npo
-        * (3.0 / 5.0
-            * ((npo - 2.0) * beta(delta, 2.0)
-                + 2.0 * (beta(delta, 1.0) - 3.0 / 5.0 * alfa(delta, 1.0) * gamma.powi(2)))
-            + 1.0 / (3.0 * delta.powi(2))
-                * (npo - 1.0)
-                * (npo - 2.0)
-                * (npo - 3.0)
-                * alfa(delta, 2.0)
-            + 2.0 * alfa(delta, 1.0) * ((npo - 1.0) / delta + 3.0 / 5.0 * gamma).powi(2));
+    // Akf calculation (complex formula from MATLAB, buscafractal2012.m:13):
+    // Akf = npo * (X / denom)^(-1/2) where X does NOT contain npo. The
+    // pre-fix code multiplied npo inside the numerator too —
+    // npo*(npo*X/den) = Akf_matlab/sqrt(npo) — which compressed the fitted
+    // Df toward ~2 (#450).
+    let akf_numer = 3.0 / 5.0
+        * ((npo - 2.0) * beta(delta, 2.0)
+            + 2.0 * (beta(delta, 1.0) - 3.0 / 5.0 * alfa(delta, 1.0) * gamma.powi(2)))
+        + 1.0 / (3.0 * delta.powi(2))
+            * (npo - 1.0)
+            * (npo - 2.0)
+            * (npo - 3.0)
+            * alfa(delta, 2.0)
+        + 2.0 * alfa(delta, 1.0) * ((npo - 1.0) / delta + 3.0 / 5.0 * gamma).powi(2);
     let akf_denom = (npo - 2.0) * alfa(delta, 2.0) + 2.0 * alfa(delta, 1.0);
     let akf = npo * (akf_numer / akf_denom).powf(-0.5);
 
@@ -537,6 +540,28 @@ mod tests {
         let result = mu(100.0, 3.0);
         // sqrt(12*100 - 3) - 3 = sqrt(1197) - 3 ≈ 34.6 - 3 ≈ 31.6
         assert!((result - 31.6).abs() < 0.5);
+    }
+
+    #[test]
+    fn test_prefactor_coefficients_match_matlab() {
+        // #450: Akf = npo * (X/denom)^(-1/2) with X NOT containing npo
+        // (buscafractal2012.m:13). The pre-fix engine multiplied npo twice
+        // (npo*(npo*X/den)) = Akf_matlab / sqrt(npo), which compressed the
+        // fitted Df toward ~2. Reference values from the verbatim MATLAB
+        // port at npo=6, delta=1 (prefactor_coeffs).
+        let (akf, bkf, ckf) = calculate_prefactor_coefficients(6.0, 1.0);
+        assert!(
+            (akf - 0.9208424422081749).abs() < 1e-12,
+            "akf={akf} (MATLAB 0.9208424422081749)"
+        );
+        assert!(
+            (bkf - -2.746725957002724).abs() < 1e-12,
+            "bkf={bkf} (MATLAB -2.746725957002724)"
+        );
+        assert!(
+            (ckf - 3.539004236955031).abs() < 1e-12,
+            "ckf={ckf} (MATLAB 3.539004236955031)"
+        );
     }
 
     #[test]
