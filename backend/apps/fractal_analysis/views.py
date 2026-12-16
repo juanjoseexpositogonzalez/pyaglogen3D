@@ -884,7 +884,9 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
             # actually used — the DB-serialized payload serves the async
             # path and the failed-image re-analysis, where the frontend
             # column would otherwise print the batch hint everywhere.
-            "dpo_used": json_safe_float(img.dpo_used),
+            "dpo_used": json_safe_float(
+                img.dpo_used
+            ),  # type: ignore[no-untyped-call]
             "error": img.error or None,
             # PYA-13: bisection diagnostic fields.
             "quality": img.quality,
