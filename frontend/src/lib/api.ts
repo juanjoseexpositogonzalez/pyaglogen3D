@@ -746,6 +746,9 @@ export interface FraktalBatchImageResult {
   bisection_residual?: number | null
   failure_reason?: FailureReason
   df_estimate?: number | null
+  /** The dpo THIS image actually used (#433/#442). Optional for backward
+   *  compat with legacy responses that predate per-image calibration. */
+  dpo_used?: number | null
 }
 
 /** Aggregate stats for a single metric across a batch (excludes failed images). */
