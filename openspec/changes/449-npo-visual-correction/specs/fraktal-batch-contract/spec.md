@@ -24,7 +24,7 @@
   x1 = ln(Ap/Apo_used), x2 = ln(2·rg2d/dpo_used), coefficients calibrated out-of-sample on the
   #434 corpus. Non-null ONLY for successful granulated-2012 analyses whose features fall
   inside the calibration domain (x1 ∈ [1.2949, 5.9433], x2 ∈ [0.3550, 3.7014],
-  df ∈ [1.5931, 2.1229]); null for voxel-2018, failed images, and out-of-domain inputs
+  df ∈ [1.3760, 2.1454] — post-#452 refit); null for voxel-2018, failed images, and out-of-domain inputs
   (callers MUST report the count as uncalibrated when null — never silently substitute the
   raw count). `n_particles_counted` keeps its exact semantics (the raw visual detector
   count) and `npo_limit` remains the only rejection route.

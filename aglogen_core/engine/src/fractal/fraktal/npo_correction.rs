@@ -31,11 +31,14 @@
 //! returns `None` and callers must report the count as uncalibrated.
 
 /// Calibrated coefficients (full OLS precision, cluster-level even/odd
-/// split, 116 train clusters; out-of-sample TEST MAPE 26.1/26.2/26.2%).
-pub const A0: f64 = -2.984_212_252_946_876_6;
-pub const A1: f64 = 0.835_302_939_976_820_5;
-pub const A2: f64 = -0.921_553_088_528_770_7;
-pub const A3: f64 = 1.313_470_381_761_113;
+/// split, 116 train clusters; out-of-sample TEST MAPE 26.1/26.7/27.1%).
+/// Post-#452 refit: the engine's Akf fix (double-npo bug, PR #452)
+/// changed the reported df, so the x3 feature was re-calibrated on the
+/// regenerated corpus (7,155 records, same seed/protocol).
+pub const A0: f64 = -1.803_072_660_436_069;
+pub const A1: f64 = 0.932_752_905_334_117_1;
+pub const A2: f64 = -1.078_445_253_517_745_1;
+pub const A3: f64 = 0.676_990_127_855_869_8;
 
 /// Calibration domain: measured feature ranges in the #434 corpus
 /// (7,155 joined records). A feature outside its band means the input
@@ -44,8 +47,10 @@ pub const X1_MIN: f64 = 1.294_9;
 pub const X1_MAX: f64 = 5.943_3;
 pub const X2_MIN: f64 = 0.355_0;
 pub const X2_MAX: f64 = 3.701_4;
-pub const DF_MIN: f64 = 1.593_1;
-pub const DF_MAX: f64 = 2.122_9;
+/// Post-#452: the Akf fix de-compressed the reported df, widening the
+/// measured range downward (1.376 vs 1.593 pre-fix).
+pub const DF_MIN: f64 = 1.376_0;
+pub const DF_MAX: f64 = 2.145_4;
 
 /// Apply the #449 correction to a visual particle count.
 ///
@@ -93,14 +98,15 @@ mod tests {
     use super::*;
 
     /// Pure-formula pin: fixture computed independently from the
-    /// published coefficients (Phase 0 instrument, full precision).
+    /// published coefficients (Phase 0 instrument, full precision,
+    /// post-#452 refit).
     /// ap=25_000 nm², rg2d=100 nm, dpo=20 nm, df=1.9, npo_visual=50
-    /// → x1=4.376731, x2=2.302585, exponent=1.045323367
-    /// → npo_corrected = 142.215907
+    /// → x1=4.376731, x2=2.302585, exponent=1.082405204
+    /// → npo_corrected = 147.588532
     #[test]
     fn test_correction_inside_domain_returns_pinned_value() {
         let got = correct_npo_visual(50, 25_000.0, 100.0, 20.0, 1.9);
-        let expected = 142.215_907;
+        let expected = 147.588_532;
         assert!(got.is_some(), "inside-domain input must be corrected");
         let got = got.unwrap();
         assert!(
@@ -113,8 +119,8 @@ mod tests {
     fn test_correction_outside_domain_returns_none() {
         // x1 = ln(400/314.16) = 0.2416 < X1_MIN (tiny visible area)
         assert!(correct_npo_visual(10, 400.0, 100.0, 20.0, 1.9).is_none());
-        // df below domain
-        assert!(correct_npo_visual(50, 25_000.0, 100.0, 20.0, 1.2).is_none());
+        // df below the post-#452 domain
+        assert!(correct_npo_visual(50, 25_000.0, 100.0, 20.0, 1.3).is_none());
         // df above domain
         assert!(correct_npo_visual(50, 25_000.0, 100.0, 20.0, 2.5).is_none());
         // x2 above domain (huge cluster radius vs dpo)
@@ -134,9 +140,9 @@ mod tests {
         // close to truth. Pinning the formula EXACTLY as calibrated is the
         // contract; a clamp would change the measured behavior.
         // Fixture: ap=2_500, rg2d=40, dpo=19, df=1.85, npo_visual=30
-        // → exponent = −0.060874311 → npo_corrected = 28.228245
+        // → exponent = −0.070646918 → npo_corrected = 27.953725
         let got = correct_npo_visual(30, 2_500.0, 40.0, 19.0, 1.85).unwrap();
-        let expected = 28.228_245;
+        let expected = 27.953_725;
         assert!(
             (got - expected).abs() / expected < 1e-6,
             "raw-regression pin mismatch: got {got}, expected {expected}"
