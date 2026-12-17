@@ -9,7 +9,7 @@
  * renders the projections and creates ONE FraktalBatch per simulation — no
  * ZIP export/upload round trip.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Play } from 'lucide-react'
 
@@ -65,6 +65,21 @@ export function AnalyzeSimulationsPanel({
   const [outcome, setOutcome] = useState<AnalyzeSimulationsOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // JD-A-001: selection must never survive a study change or a pruned list —
+  // a stale id would make the POST fail with "do not belong to study".
+  useEffect(() => {
+    setSelected(new Set())
+  }, [studyId])
+
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev
+      const valid = new Set(simulations.map((s) => s.id))
+      const next = new Set(Array.from(prev).filter((id) => valid.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [simulations])
+
   const selectedCount = selected.size
   const allSelected = useMemo(
     () => simulations.length > 0 && selected.size === simulations.length,
@@ -84,11 +99,38 @@ export function AnalyzeSimulationsPanel({
     setSelected(allSelected ? new Set() : new Set(simulations.map((s) => s.id)))
   }, [allSelected, simulations])
 
+  const safeInt = useCallback(
+    (value: number, fallback: number, min: number, max: number) =>
+      Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback,
+    []
+  )
+
   const buildConfig = useCallback((): AnalyzeSimulationsConfig => {
-    const base: AnalyzeSimulationsConfig = { img_size: imgSize }
-    if (mode === 'fibonacci') return { ...base, n: fibN }
-    return { ...base, az_step: azStep, el_step: elStep }
-  }, [mode, azStep, elStep, fibN, imgSize])
+    const base: AnalyzeSimulationsConfig = {
+      img_size: safeInt(imgSize, 512, 64, 2048),
+    }
+    if (mode === 'fibonacci') return { ...base, n: safeInt(fibN, 50, 1, 200) }
+    return {
+      ...base,
+      az_step: safeInt(azStep, 30, 1, 360),
+      el_step: safeInt(elStep, 30, 1, 360),
+    }
+  }, [mode, azStep, elStep, fibN, imgSize, safeInt])
+
+  // Mirrors the backend view count so the caps are caught before the round trip.
+  const viewCount = useMemo(() => {
+    if (mode === 'fibonacci') return safeInt(fibN, 50, 1, 200)
+    const az = safeInt(azStep, 30, 1, 360)
+    const el = safeInt(elStep, 30, 1, 180)
+    return Math.ceil(360 / az) * (Math.floor(180 / el) + 1)
+  }, [mode, azStep, elStep, fibN, safeInt])
+  const totalImages = viewCount * selectedCount
+  const capError =
+    selectedCount > 50
+      ? 'Maximum 50 simulations per job'
+      : totalImages > 2000
+        ? `Too many projections requested (${totalImages} > 2000)`
+        : null
 
   const handleRun = useCallback(async () => {
     if (selectedCount === 0 || running) return
@@ -108,7 +150,10 @@ export function AnalyzeSimulationsPanel({
       if (response.job_id) {
         const result = await pollAnalyzeSimulationsStatus(
           response.job_id,
-          (_p, current, total) => setProgress({ current, total })
+          (_p, current, total) =>
+            // The status endpoint reports total 0 while the task is PENDING;
+            // keep the client-known total so the UI never reads "0 of 0".
+            setProgress({ current, total: total > 0 ? total : selectedCount })
         )
         setOutcome(result)
       } else {
@@ -126,7 +171,6 @@ export function AnalyzeSimulationsPanel({
     <Panel
       title="Analyze simulations directly"
       hint="Renders the projections server-side and runs FRAKTAL: one batch per simulation, no export/upload."
-      data-testid="analyze-simulations-panel"
     >
       <div className="space-y-4">
         <div className="space-y-2">
@@ -283,7 +327,7 @@ export function AnalyzeSimulationsPanel({
                       Batch {b.batch_id}
                     </Link>{' '}
                     <span className="text-muted-foreground">
-                      ({b.n_images} images)
+                      (sim {b.sim_id}, {b.n_images} images)
                     </span>
                   </li>
                 ) : null
@@ -301,7 +345,13 @@ export function AnalyzeSimulationsPanel({
           </div>
         )}
 
-        <Button onClick={handleRun} disabled={selectedCount === 0 || running} className="w-full">
+        {capError && <Callout tone="warning" title={capError} />}
+
+        <Button
+          onClick={handleRun}
+          disabled={selectedCount === 0 || running || capError !== null}
+          className="w-full"
+        >
           {running ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
           ) : (

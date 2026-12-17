@@ -70,7 +70,7 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     expect(await screen.findByText(/1 batch created/)).toBeTruthy()
     const link = screen.getByRole('link', { name: /Batch batch-abc/ })
     expect(link.getAttribute('href')).toBe('/projects/proj-1/fraktal/batch/batch-abc')
-    expect(screen.getByText('(84 images)')).toBeTruthy()
+    expect(screen.getByText('(sim sim-1, 84 images)')).toBeTruthy()
   })
 
   it('uses the fibonacci config when that sampling is selected', async () => {
@@ -121,5 +121,73 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     expect(
       await screen.findByText(/sim-2: Simulation has no geometry data/)
     ).toBeTruthy()
+  })
+
+  it('renders a synchronous 200 outcome without polling', async () => {
+    mockTrigger.mockResolvedValue({
+      status: 'done',
+      batches: [{ sim_id: 'sim-1', batch_id: 'sync-batch', n_images: 4 }],
+      failed_sims: [],
+      total_sims: 1,
+      successful_sims: 1,
+    })
+    renderPanel()
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+
+    expect(await screen.findByText(/1 batch created/)).toBeTruthy()
+    expect(mockPoll).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('link', { name: /Batch sync-batch/ }).getAttribute('href')
+    ).toBe('/projects/proj-1/fraktal/batch/sync-batch')
+  })
+
+  it('shows the callout when the poll fails', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-9', status: 'queued' })
+    mockPoll.mockRejectedValue(new Error('worker died'))
+    renderPanel()
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+
+    expect(await screen.findByText('worker died')).toBeTruthy()
+  })
+
+  it('blocks the run client-side when the caps are exceeded', () => {
+    // az_step=1 + el_step=180 → 720 views/sim; 3 sims → 2160 > 2000 cap.
+    const many = [
+      { id: 'sim-1', name: 'Sim A' },
+      { id: 'sim-2', name: 'Sim B' },
+      { id: 'sim-3', name: 'Sim C' },
+    ]
+    render(
+      <AnalyzeSimulationsPanel projectId="proj-1" studyId="study-1" simulations={many} />
+    )
+    fireEvent.change(screen.getByLabelText('Az step (°)'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('El step (°)'), { target: { value: '180' } })
+    fireEvent.click(screen.getByRole('button', { name: /Select all/i }))
+
+    expect(screen.getByText(/Too many projections requested \(2160 > 2000\)/)).toBeTruthy()
+    const button = screen.getByRole('button', { name: /Analyze simulations/i })
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('clears the selection when the study changes', () => {
+    const { rerender } = renderPanel()
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    expect(screen.getByText('1 of 2 selected')).toBeTruthy()
+
+    rerender(
+      <AnalyzeSimulationsPanel
+        projectId="proj-1"
+        studyId="study-2"
+        simulations={[
+          { id: 'sim-9', name: 'Sim Z' },
+          { id: 'sim-10', name: 'Sim Y' },
+        ]}
+      />
+    )
+    expect(screen.getByText('0 of 2 selected')).toBeTruthy()
+    const button = screen.getByRole('button', { name: /Analyze simulations/i })
+    expect((button as HTMLButtonElement).disabled).toBe(true)
   })
 })

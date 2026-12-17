@@ -77,6 +77,14 @@ export function AnalyzeSimulationsStudySection({
         <Callout tone="danger" title="Could not load studies." />
       )}
 
+      {!studiesQuery.isLoading && !studiesQuery.isError && studies.length === 0 && (
+        <Callout tone="info" title="This project has no studies yet." />
+      )}
+
+      {resultsQuery.isError && (
+        <Callout tone="danger" title="Could not load the study's simulations." />
+      )}
+
       {studyId && resultsQuery.isFetching && (
         <p className="text-xs text-ink-muted">Loading simulations...</p>
       )}
