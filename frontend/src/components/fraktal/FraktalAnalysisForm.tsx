@@ -84,7 +84,7 @@ const defaultParams: FormParams = {
   model: 'granulated_2012',
   npix: 100.0,  // Default: 100 pixels per 100nm = 1 pixel/nm
   escala: 100.0,
-  correction_3d: true,
+  correction_3d: false,
   pixel_min: 10,
   pixel_max: 240,
   dpo: 40.0,  // More realistic default for TEM images
