@@ -746,6 +746,9 @@ export interface FraktalBatchImageResult {
   bisection_residual?: number | null
   failure_reason?: FailureReason
   df_estimate?: number | null
+  /** The dpo THIS image actually used (#433/#442). Optional for backward
+   *  compat with legacy responses that predate per-image calibration. */
+  dpo_used?: number | null
   /** #449: occlusion-corrected particle count (additive; null for
    *  failed/voxel/out-of-domain rows and legacy responses). The raw
    *  visual count n_particles_counted stays unchanged. */

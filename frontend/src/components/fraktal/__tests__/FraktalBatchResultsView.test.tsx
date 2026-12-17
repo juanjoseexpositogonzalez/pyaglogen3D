@@ -384,6 +384,100 @@ describe('<FraktalBatchResultsView />', () => {
     })
   })
 
+  // --- Per-image dpo column (#442) --------------------------------------------
+  describe('per-image dpo column (#442)', () => {
+    it('shows each image its own dpo when the batch carries heterogeneous per-image values', () => {
+      const result = makeResult()
+      result.images[0].dpo_used = 18.5
+      result.images[1].dpo_used = 21.0
+      result.images[2].dpo_used = 19.4
+      render(
+        <FraktalBatchResultsView
+          result={result}
+          projectId={PROJECT_ID}
+          batchId={BATCH_ID}
+        />
+      )
+      // Each row renders the dpo THAT image used (not the batch-level hint).
+      expect(screen.getByText('18.5')).toBeTruthy()
+      expect(screen.getByText('21.0')).toBeTruthy()
+      expect(screen.getByText('19.4')).toBeTruthy()
+    })
+
+    it('falls back to the batch dpo when legacy rows lack the per-image field', () => {
+      // Legacy payload: no dpo_used on rows, batch calibration.dpo_used = 25.
+      renderView()
+      const rows = Array.from(document.querySelectorAll('tbody tr'))
+      expect(rows).toHaveLength(3)
+      for (const row of rows) {
+        expect(row.textContent).toContain('25.0')
+      }
+    })
+
+    it('mixes per-image and fallback values row by row', () => {
+      const result = makeResult()
+      result.images[0].dpo_used = 18.5
+      // images[1] and images[2] carry no field -> batch value.
+      render(
+        <FraktalBatchResultsView
+          result={result}
+          projectId={PROJECT_ID}
+          batchId={BATCH_ID}
+        />
+      )
+      const rows = document.querySelectorAll('tbody tr')
+      expect(rows[0].textContent).toContain('18.5')
+      expect(rows[1].textContent).toContain('25.0')
+      expect(rows[2].textContent).toContain('25.0')
+      expect(rows[0].textContent).not.toContain('25.0')
+    })
+
+    it('treats the engine 0.0 dpo sentinel as absent and falls back to the batch value', () => {
+      const result = makeResult()
+      // The engine emits dpo 0.0 for a failed per-image calibration with the
+      // default dpo_hint; the backend treats dpo <= 0 as unset (JD-B-001).
+      result.images[0].dpo_used = 0
+      render(
+        <FraktalBatchResultsView
+          result={result}
+          projectId={PROJECT_ID}
+          batchId={BATCH_ID}
+        />
+      )
+      const rows = document.querySelectorAll('tbody tr')
+      // The dpo cell is the last column: it shows the fallback value, not 0.0.
+      expect(rows[0].textContent).toContain('25.0')
+      expect(rows[0].textContent?.endsWith('25.0nm')).toBe(true)
+    })
+
+    it('sorts rows by the dpo column, ascending then descending, using the fallback value', () => {
+      const result = makeResult()
+      result.images[0].dpo_used = 18.5
+      // images[1] is a legacy row: no field -> falls back to batch 25.0.
+      result.images[2].dpo_used = 21.0
+      render(
+        <FraktalBatchResultsView
+          result={result}
+          projectId={PROJECT_ID}
+          batchId={BATCH_ID}
+        />
+      )
+
+      const dpoSort = screen.getByRole('button', { name: /sort by dpo/i })
+      fireEvent.click(dpoSort)
+      const rowsAsc = document.querySelectorAll('tbody tr')
+      // Ascending: 18.5 (18.5) -> 21.0 (row 2) -> 25.0 (the fallback row).
+      expect(rowsAsc[0].textContent).toContain('18.5')
+      expect(rowsAsc[1].textContent).toContain('21.0')
+      expect(rowsAsc[rowsAsc.length - 1].textContent).toContain('25.0')
+
+      fireEvent.click(dpoSort)
+      const rowsDesc = document.querySelectorAll('tbody tr')
+      expect(rowsDesc[0].textContent).toContain('25.0')
+      expect(rowsDesc[rowsDesc.length - 1].textContent).toContain('18.5')
+    })
+  })
+
   // --- Issue #176 slice 3B: the summary on the kit --------------------------
   describe('batch summary on the kit (issue #176 3B)', () => {
     it('states the mean Df together with the batch spread it was measured with', () => {

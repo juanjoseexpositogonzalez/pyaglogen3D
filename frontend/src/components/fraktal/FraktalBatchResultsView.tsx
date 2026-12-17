@@ -107,6 +107,17 @@ import {
 
 const Plot = dynamic(() => import('react-plotly.js'), { ssr: false })
 
+/**
+ * A row's dpo: its own calibrated value, or the batch-level value for
+ * legacy payloads that predate the field (#442) and for the engine's 0.0
+ * sentinel (a failed per-image calibration with the default dpo_hint — the
+ * backend treats dpo <= 0 as unset).
+ */
+function rowDpo(img: FraktalBatchImageResult, batchDpo: number): number {
+  const own = img.dpo_used
+  return own !== null && own !== undefined && own > 0 ? own : batchDpo
+}
+
 interface Props {
   result: FraktalBatchResult
   projectId: string
@@ -129,6 +140,7 @@ type SortKey =
   | 'rg_nm'
   | 'r_squared'
   | 'n_particles_counted'
+  | 'dpo_used'
 
 type SortDir = 'asc' | 'desc'
 
@@ -175,11 +187,15 @@ export function FraktalBatchResultsView({
   // Repaint the plot with the ramp in force after a theme flip.
   useThemeStore((state) => state.resolved)
 
+  /** Batch-level dpo: the fallback for legacy payloads that predate the
+   *  per-image field (#442). */
+  const batchDpo = result.calibration.dpo_used
+
   const sortedImages = useMemo(() => {
     const images = [...result.images]
     images.sort((a, b) => {
-      const av = a[sortKey]
-      const bv = b[sortKey]
+      const av = sortKey === 'dpo_used' ? rowDpo(a, batchDpo) : a[sortKey]
+      const bv = sortKey === 'dpo_used' ? rowDpo(b, batchDpo) : b[sortKey]
       if (av === null && bv === null) return 0
       if (av === null) return sortDir === 'asc' ? 1 : -1
       if (bv === null) return sortDir === 'asc' ? -1 : 1
@@ -191,7 +207,7 @@ export function FraktalBatchResultsView({
         : (bv as number) - (av as number)
     })
     return images
-  }, [result.images, sortKey, sortDir])
+  }, [result.images, sortKey, sortDir, batchDpo])
 
   const handleSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -361,6 +377,13 @@ export function FraktalBatchResultsView({
       header: sortHeader('n_particles_counted', 'N'),
       numeric: true,
       render: (img) => cell(img, <Num value={img.n_particles_counted} digits={0} size="sm" />),
+    },
+    {
+      key: 'dpo_used',
+      header: sortHeader('dpo_used', 'dpo (nm)'),
+      numeric: true,
+      render: (img) =>
+        cell(img, <Num value={rowDpo(img, batchDpo)} digits={1} unit="nm" size="sm" />),
     },
   ]
 
@@ -540,7 +563,7 @@ export function FraktalBatchResultsView({
           rowKey={(row) => String(row.index)}
           // `DataTable` takes its accessible name from the caption, and this
           // page shows more than one table: a position is not a name.
-          caption="Every image the batch carried: index, file, angles, dimension, quality, prefactor, radius of gyration, fit quality and particle count."
+          caption="Every image the batch carried: index, file, angles, dimension, quality, prefactor, radius of gyration, fit quality, particle count and dpo."
           emptyMessage="The batch returned no images."
         />
         {hasAnyError && (
