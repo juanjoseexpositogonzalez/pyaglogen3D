@@ -148,4 +148,13 @@ describe('pollAnalyzeSimulationsStatus (#456)', () => {
       pollAnalyzeSimulationsStatus('job-1', undefined, 1, 5)
     ).rejects.toMatchObject({ status: 408 })
   })
+
+  it('rejects when the signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      pollAnalyzeSimulationsStatus('job-1', undefined, 1, 1000, controller.signal)
+    ).rejects.toMatchObject({ status: 499 })
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
 })

@@ -1836,12 +1836,16 @@ export async function pollAnalyzeSimulationsStatus(
     stage?: string
   ) => void,
   pollIntervalMs = 2000,
-  maxWaitMs = 60 * 60 * 1000
+  maxWaitMs = 60 * 60 * 1000,
+  signal?: AbortSignal
 ): Promise<AnalyzeSimulationsOutcome> {
   const startedAt = Date.now()
   const statusUrl = `${API_BASE}/fraktal-status/${jobId}/`
 
   while (Date.now() - startedAt < maxWaitMs) {
+    if (signal?.aborted) {
+      throw new ApiError('Analyze simulations cancelled', 499)
+    }
     const statusRes = await authFetch(statusUrl)
     if (!statusRes.ok) {
       throw new ApiError(
@@ -1872,5 +1876,8 @@ export async function pollAnalyzeSimulationsStatus(
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
   }
 
+  if (signal?.aborted) {
+    throw new ApiError('Analyze simulations cancelled', 499)
+  }
   throw new ApiError('Analyze simulations timed out (> 60 minutes)', 408)
 }

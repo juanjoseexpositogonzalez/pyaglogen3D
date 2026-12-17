@@ -9,7 +9,7 @@
  * renders the projections and creates ONE FraktalBatch per simulation — no
  * ZIP export/upload round trip.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Play } from 'lucide-react'
 
@@ -69,7 +69,17 @@ export function AnalyzeSimulationsPanel({
   // a stale id would make the POST fail with "do not belong to study".
   useEffect(() => {
     setSelected(new Set())
+    setOutcome(null)
+    setError(null)
   }, [studyId])
+
+  // JD2-A-003: abort the poll when the panel unmounts.
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     setSelected((prev) => {
@@ -117,12 +127,18 @@ export function AnalyzeSimulationsPanel({
     }
   }, [mode, azStep, elStep, fibN, imgSize, safeInt])
 
-  // Mirrors the backend view count so the caps are caught before the round trip.
+  // Mirrors the backend view count (same accumulations, bounded loops) so the
+  // caps are caught before the round trip — a ceil/floor mirror drifts for
+  // non-integer steps and for el_step > 180 (JD2-B-001).
   const viewCount = useMemo(() => {
     if (mode === 'fibonacci') return safeInt(fibN, 50, 1, 200)
     const az = safeInt(azStep, 30, 1, 360)
-    const el = safeInt(elStep, 30, 1, 180)
-    return Math.ceil(360 / az) * (Math.floor(180 / el) + 1)
+    const el = safeInt(elStep, 30, 1, 360)
+    let nEl = 0
+    for (let e = -90; e <= 90; e += el) nEl += 1
+    let nAz = 0
+    for (let a = 0; a < 360; a += az) nAz += 1
+    return nAz * nEl
   }, [mode, azStep, elStep, fibN, safeInt])
   const totalImages = viewCount * selectedCount
   const capError =
@@ -138,6 +154,8 @@ export function AnalyzeSimulationsPanel({
     setError(null)
     setOutcome(null)
     setProgress({ current: 0, total: selectedCount })
+    const controller = new AbortController()
+    abortRef.current = controller
 
     try {
       const response = await triggerAnalyzeSimulations(projectId, studyId, {
@@ -153,7 +171,10 @@ export function AnalyzeSimulationsPanel({
           (_p, current, total) =>
             // The status endpoint reports total 0 while the task is PENDING;
             // keep the client-known total so the UI never reads "0 of 0".
-            setProgress({ current, total: total > 0 ? total : selectedCount })
+            setProgress({ current, total: total > 0 ? total : selectedCount }),
+          2000,
+          60 * 60 * 1000,
+          controller.signal
         )
         setOutcome(result)
       } else {
@@ -161,9 +182,10 @@ export function AnalyzeSimulationsPanel({
         setOutcome({ ...(response as AnalyzeSimulationsOutcome), status: 'done' })
       }
     } catch (err) {
+      if (controller.signal.aborted) return
       setError(err instanceof Error ? err.message : 'Analyze simulations failed')
     } finally {
-      setRunning(false)
+      if (!controller.signal.aborted) setRunning(false)
     }
   }, [algorithm, buildConfig, mode, projectId, running, selected, selectedCount, studyId])
 

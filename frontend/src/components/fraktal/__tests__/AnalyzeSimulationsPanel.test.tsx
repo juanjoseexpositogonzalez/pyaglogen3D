@@ -66,7 +66,15 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
       algorithm: 'granulated_2012',
     })
 
-    await waitFor(() => expect(mockPoll).toHaveBeenCalledWith('job-1', expect.any(Function)))
+    await waitFor(() =>
+      expect(mockPoll).toHaveBeenCalledWith(
+        'job-1',
+        expect.any(Function),
+        2000,
+        60 * 60 * 1000,
+        expect.any(AbortSignal)
+      )
+    )
     expect(await screen.findByText(/1 batch created/)).toBeTruthy()
     const link = screen.getByRole('link', { name: /Batch batch-abc/ })
     expect(link.getAttribute('href')).toBe('/projects/proj-1/fraktal/batch/batch-abc')
@@ -189,5 +197,62 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     expect(screen.getByText('0 of 2 selected')).toBeTruthy()
     const button = screen.getByRole('button', { name: /Analyze simulations/i })
     expect((button as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('counts the backend view rings for a large el_step (no false cap block)', () => {
+    // az_step=15 → 24 rings; el_step=300 → 1 ring (-90 only) → 24 views/sim.
+    // 45 sims → 1080 images <= 2000: must stay enabled (JD2-B-001).
+    const many = Array.from({ length: 45 }, (_, i) => ({
+      id: `sim-${i}`,
+      name: `Sim ${i}`,
+    }))
+    render(
+      <AnalyzeSimulationsPanel projectId="proj-1" studyId="study-1" simulations={many} />
+    )
+    fireEvent.change(screen.getByLabelText('Az step (°)'), { target: { value: '15' } })
+    fireEvent.change(screen.getByLabelText('El step (°)'), { target: { value: '300' } })
+    fireEvent.click(screen.getByRole('button', { name: /Select all/i }))
+
+    expect(screen.queryByText(/Too many projections requested/)).toBeNull()
+    const button = screen.getByRole('button', { name: /Analyze simulations/i })
+    expect((button as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('prunes selected ids that leave the list under the same study', () => {
+    const { rerender } = renderPanel()
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByLabelText('Select Sim B'))
+    expect(screen.getByText('2 of 2 selected')).toBeTruthy()
+
+    rerender(
+      <AnalyzeSimulationsPanel
+        projectId="proj-1"
+        studyId="study-1"
+        simulations={[{ id: 'sim-2', name: 'Sim B' }]}
+      />
+    )
+    expect(screen.getByText('1 of 1 selected')).toBeTruthy()
+    expect(
+      (screen.getByRole('button', { name: /Analyze simulations/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(false)
+  })
+
+  it('aborts the poll on unmount', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-x', status: 'queued' })
+    let capturedSignal: AbortSignal | undefined
+    mockPoll.mockImplementation(
+      (_id: string, _cb: unknown, _i: number, _m: number, signal?: AbortSignal) => {
+        capturedSignal = signal
+        return new Promise(() => {})
+      }
+    )
+    const { unmount } = renderPanel()
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+    await waitFor(() => expect(mockPoll).toHaveBeenCalled())
+    expect(capturedSignal?.aborted).toBe(false)
+    unmount()
+    expect(capturedSignal?.aborted).toBe(true)
   })
 })
