@@ -12,7 +12,6 @@ from __future__ import annotations
 import io as _io
 import logging
 import time
-import uuid as uuid_mod
 from typing import Any
 
 from celery import shared_task
@@ -48,13 +47,17 @@ def _analyze_one_simulation(
 
     # Mirror the ZIP-upload behaviour: the scientific PNG (pre-thresholded
     # binary) is the engine input when present; presentation is the fallback.
-    images = [_decode_png(b) for b in projections.presentation_pngs]
+    # Decode each image exactly once (scientific preferred).
+    images = []
     input_variants: list[str] = []
-    for i, sci_bytes in enumerate(projections.scientific_pngs):
+    for pres_bytes, sci_bytes in zip(
+        projections.presentation_pngs, projections.scientific_pngs, strict=True
+    ):
         if sci_bytes:
-            images[i] = _decode_png(sci_bytes)
+            images.append(_decode_png(sci_bytes))
             input_variants.append("scientific")
         else:
+            images.append(_decode_png(pres_bytes))
             input_variants.append("presentation")
 
     per_image_scales = projections.per_image_scales
@@ -70,7 +73,8 @@ def _analyze_one_simulation(
         projections.filenames,
         projections.metadata,
         simulation.id,
-        "metadata",  # per-image scale resolved from the render metadata
+        # R-DELTA-E3: the sim dpo default reports calibration_source "manual".
+        "manual",
         project=project,
         user=user,
         zip_filename="",
@@ -113,23 +117,30 @@ def analyze_simulations_task(
     project = Project.objects.filter(id=project_id).first() if project_id else None
     user = User.objects.filter(id=user_id).first() if user_id else None
 
+    def _progress(current: int) -> None:
+        if not self.request.id:
+            return
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "stage": "analyzing",
+                "current": current,
+                "total": total,
+                "progress": (current / total) if total else 1.0,
+            },
+        )
+
     batches: list[dict[str, Any]] = []
     failed_sims: list[dict[str, Any]] = []
 
+    _progress(0)
     for idx, sim_id in enumerate(simulation_ids):
-        if self.request.id:
-            self.update_state(
-                state="PROGRESS",
-                meta={
-                    "stage": "rendering",
-                    "current": idx,
-                    "total": total,
-                    "progress": (idx / total) if total else 1.0,
-                    "current_sim_id": sim_id,
-                },
-            )
         try:
-            sim = Simulation.objects.get(id=sim_id)
+            # Re-scope to the study the task was enqueued for (defence in
+            # depth: the view already validated membership).
+            sim = Simulation.objects.filter(id=sim_id, studies__id=study_id).first()
+            if sim is None:
+                raise ValueError(f"Simulation {sim_id} is not in study {study_id}")
             result = _analyze_one_simulation(
                 sim,
                 mode=mode,
@@ -144,14 +155,7 @@ def analyze_simulations_task(
                 "analyze_simulations: sim %s failed: %s", sim_id, exc, exc_info=True
             )
             failed_sims.append({"sim_id": str(sim_id), "error": str(exc)})
-
-    # Validate UUIDs are well-formed for the caller's report; study_id is
-    # accepted for provenance/debugging even though per-sim batches only
-    # need the simulation ids.
-    try:
-        uuid_mod.UUID(str(study_id))
-    except ValueError:  # pragma: no cover — validated by the view
-        logger.warning("analyze_simulations: non-uuid study_id %r", study_id)
+        _progress(idx + 1)
 
     return {
         "batches": batches,

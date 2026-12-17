@@ -2,10 +2,10 @@
 
 Reuses the exact pipeline of the study projection export: the same
 direction generator (``_compute_directions``), the same dual renderer
-(``render_projection_dual_png``) and the same per-image scale rule
-(``100 * img_size / (max(bw, bh) * 1.04 * scale_factor_nm)``), so the batch
-persisted from a simulation carries the numbers the export→upload path would
-have produced for the same views.
+(``render_projection_dual_png``) and the same single-source scale function
+(``apps.simulations.services.projections.compute_per_direction_scales``), so
+the batch persisted from a simulation carries the numbers the export→upload
+path would have produced for the same views.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from apps.simulations.services.projection import (
 from apps.simulations.services.projections import (
     build_metadata_json,
     build_projection_filename,
+    compute_per_direction_scales,
 )
 
 
@@ -40,25 +41,6 @@ class SimulationProjections:
     per_image_scales: list[float]
     filenames: list[str]
     metadata: dict[str, Any]
-
-
-def compute_per_direction_scales(
-    bbox_dims: list[tuple[float, float]],
-    img_size: int,
-    scale_factor_nm: float,
-) -> list[float]:
-    """Per-direction ``pixels_per_100nm`` from the rendered bbox.
-
-    Same rule as the export (``_build_batch_projections_zip_impl``):
-    ``span_engine = max(bw, bh) * 1.04`` (the 1.04 accounts for the 2%
-    padding on each side), ``span_nm = span_engine * scale_factor_nm``,
-    ``pixels_per_100nm = 100 * img_size / span_nm``.
-    """
-    scales: list[float] = []
-    for bw, bh in bbox_dims:
-        span_nm = max(bw, bh) * 1.04 * scale_factor_nm
-        scales.append(100.0 * float(img_size) / span_nm if span_nm > 0 else 0.0)
-    return scales
 
 
 def simulation_dpo_nm(simulation: Any) -> float:
@@ -87,9 +69,8 @@ def render_simulation_projections(
     directions = _compute_directions(mode, config)
     presentation: list[bytes] = []
     scientific: list[bytes] = []
-    bbox_dims: list[tuple[float, float]] = []
     for azimuth, elevation in directions:
-        pres, sci, bw, bh = render_projection_dual_png(
+        pres, sci, _bw, _bh = render_projection_dual_png(
             positions=coords,
             radii=radii,
             azimuth=azimuth,
@@ -98,15 +79,13 @@ def render_simulation_projections(
         )
         presentation.append(pres)
         scientific.append(sci)
-        bbox_dims.append((bw, bh))
 
     scale_factor_nm = get_scale_factor_nm(simulation.parameters)
     per_image_scales = compute_per_direction_scales(
-        bbox_dims, img_size, scale_factor_nm
+        directions, coords, radii, img_size, scale_factor_nm
     )
     filenames = [
-        build_projection_filename(i, az, el)
-        for i, (az, el) in enumerate(directions)
+        build_projection_filename(i, az, el) for i, (az, el) in enumerate(directions)
     ]
     metadata = build_metadata_json(
         mode=mode,

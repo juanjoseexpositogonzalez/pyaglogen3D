@@ -12,9 +12,11 @@ Approved 2026-12-17 (`status:approved` on GitHub #456, Jira **AGLO-49**). Branch
   `sim_id=<sim>`).
 - **D3 — projections configurable:** the form asks the views with the existing
   options: `grid` (az/el step, 30/30), `fibonacci` (n, 50), `img_size` (512),
-  `delta` (1.1), `algorithm` (`granulated_2012`).
+  `algorithm` (`granulated_2012`). (`delta` was listed in the issue text but the
+  engine batch path has no delta parameter, same as the ZIP upload flow; it is
+  not part of the API — see L4.)
 - **R1** — `POST /api/v1/projects/{project_pk}/studies/{study_pk}/fraktal/analyze-simulations/`
-  `{simulation_ids, mode, config, delta?, algorithm?}` → 202
+  `{simulation_ids, mode, config, algorithm?}` → 202
   `{job_id, status: "queued", total_sims, total_images}` + Celery task. 400 for
   empty list / foreign sims / non-completed or geometry-less sims / invalid
   config; 401 unauthenticated.
@@ -51,3 +53,15 @@ Approved 2026-12-17 (`status:approved` on GitHub #456, Jira **AGLO-49**). Branch
   ya existen en la app».
 - **L3 — approval:** «aprobda y vamos a por ello» → `status:approved`, AGLO-49
   En curso.
+- **L4 — contract deviation (delta):** the issue config text listed `delta`
+  (1.1); the batch engine path (`analyze_fraktal_batch_per_image_scale`) has no
+  delta parameter and the ZIP upload flow does not expose it either, so the
+  endpoint omits it (documented in the OpenSpec delta and in #456).
+- **L5 — JD round 1 (both judges):** HIGH — calibration_source must be
+  "manual" for the sim-dpo default (R-DELTA-E3); grid step unbounded before the
+  cap → hangs the worker. WARNING — progress never reaches 1.0 + stage outside
+  the polling union; the polling endpoint did not expose batches/failed_sims;
+  duplicated scale formula vs the single source of truth; delta record
+  mismatch; the e2e test used a non-resolver dpo key and missed the E3.1
+  assertions; `delay()` without OperationalError handling. SUGGESTIONS — dead
+  uuid check, double PNG decode. All fixed in the round-1 correction commit.

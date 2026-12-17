@@ -9,6 +9,7 @@ enqueues ``analyze_simulations_task`` — one ``FraktalBatch`` per simulation.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from rest_framework import status
@@ -16,8 +17,6 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
-
-from apps.simulations.services.projection import _compute_directions
 
 MAX_SIMULATIONS = 50
 MAX_TOTAL_IMAGES = 2000
@@ -53,15 +52,28 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
             return None, "n must be between 1 and 200"
         config["n"] = n
     else:
-        for key, default in (("az_step", DEFAULT_AZ_STEP), ("el_step", DEFAULT_EL_STEP)):
+        for key, default in (
+            ("az_step", DEFAULT_AZ_STEP),
+            ("el_step", DEFAULT_EL_STEP),
+        ):
             try:
                 value = float(raw.get(key, default))
             except (TypeError, ValueError):
                 return None, f"Invalid {key}"
-            if not (0.0 < value <= 360.0):
-                return None, f"{key} must be in (0, 360]"
+            if not (1.0 <= value <= 360.0):
+                return None, f"{key} must be in [1, 360]"
             config[key] = value
     return config, None
+
+
+def _view_count(mode: str, config: dict[str, Any]) -> int:
+    """Direction count WITHOUT materialising the list (R5 cap first)."""
+    if mode == "fibonacci":
+        return int(config["n"])
+    # Mirrors _compute_directions: az while az < 360; el while el <= 90.
+    n_az = math.ceil(360.0 / float(config["az_step"]) - 1e-9)
+    n_el = math.floor(180.0 / float(config["el_step"]) + 1e-9) + 1
+    return int(n_az) * int(n_el)
 
 
 @api_view(["POST"])  # type: ignore[untyped-decorator]
@@ -75,7 +87,9 @@ def analyze_simulations_view(
 
     project = Project.objects.filter(id=project_pk, owner=request.user).first()
     if project is None:
-        return Response({"detail": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            {"detail": "Project not found"}, status=status.HTTP_404_NOT_FOUND
+        )
     study = ParametricStudy.objects.filter(id=study_pk, project=project).first()
     if study is None:
         return Response({"detail": "Study not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -126,8 +140,7 @@ def analyze_simulations_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    n_views = len(_compute_directions(mode, config))
-    total_images = n_views * len(sim_ids)
+    total_images = _view_count(mode, config) * len(sim_ids)
     if total_images > MAX_TOTAL_IMAGES:
         return Response(
             {
@@ -158,23 +171,41 @@ def analyze_simulations_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    from kombu.exceptions import OperationalError
+
     from .tasks_analyze_simulations import analyze_simulations_task
 
-    task = analyze_simulations_task.delay(  # pyright: ignore[reportFunctionMemberAccess]
-        study_id=str(study.id),
-        simulation_ids=sim_ids,
-        mode=mode,
-        config=config,
-        algorithm=algorithm,
-        project_id=str(project.id),
-        user_id=str(request.user.id),
-    )
-    return Response(
-        {
-            "job_id": task.id,
-            "status": "queued",
-            "total_sims": len(sim_ids),
-            "total_images": total_images,
-        },
-        status=status.HTTP_202_ACCEPTED,
-    )
+    task_kwargs: dict[str, Any] = {
+        "study_id": str(study.id),
+        "simulation_ids": sim_ids,
+        "mode": mode,
+        "config": config,
+        "algorithm": algorithm,
+        "project_id": str(project.id),
+        "user_id": str(request.user.id),
+    }
+    try:
+        task = analyze_simulations_task.delay(  # pyright: ignore[reportFunctionMemberAccess]
+            **task_kwargs
+        )
+        return Response(
+            {
+                "job_id": task.id,
+                "status": "queued",
+                "total_sims": len(sim_ids),
+                "total_images": total_images,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+    except OperationalError:
+        # Broker unavailable (same graceful pattern as the sibling FRAKTAL
+        # endpoints): run synchronously and return the finished outcome.
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Celery broker unavailable, running analyze_simulations synchronously"
+        )
+        result = analyze_simulations_task(  # pyright: ignore[reportFunctionMemberAccess]
+            **task_kwargs
+        )
+        return Response({"status": "done", **result}, status=status.HTTP_200_OK)
