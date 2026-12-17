@@ -23,7 +23,6 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.fractal_analysis.models import FraktalBatch, FraktalBatchImage
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -201,6 +200,7 @@ def _add_images_with_rg(
                 r_squared=d.get("r_squared", 0.99),
                 n_particles_counted=d.get("n_particles_counted"),
                 rg_nm=d.get("rg_nm"),
+                npo_corrected=d.get("npo_corrected"),
                 dpo_used=25.0,
                 error=d.get("error", ""),
                 image_png=_make_png(),
@@ -721,3 +721,201 @@ class TestBuildBatchResponse:
         assert stats["rg"]["mean"] == pytest.approx(np.mean([152.3, 145.7]))
         assert "npo" in stats
         assert stats["npo"]["mean"] == pytest.approx(np.mean([320, 290]))
+
+
+# ===========================================================================
+# #449 — npo_corrected chain (engine → persist → all three builders)
+# ===========================================================================
+
+
+@pytest.mark.django_db
+class TestNpoCorrectedBuilders:
+    """#449: npo_corrected additive field through every response builder.
+
+    Contract (issue #449, signed): npo_corrected is additive per image
+    (None for failed / voxel / out-of-domain), stats["npo_corrected"] is
+    derived from the per-image rows (None-filtered, all-null when none),
+    and n_particles_counted (npo_visual) stays unchanged.
+    """
+
+    def test_build_response_carries_npo_corrected(self) -> None:
+        """Builder 1 (_build_batch_response): per-image field + stats block."""
+        from apps.fractal_analysis.views import _build_batch_response
+
+        rust_result = {
+            "results": [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "r_squared": 0.99,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    "error": None,
+                    "npo_corrected": 384.2,
+                },
+                {
+                    # failed image: engine emits npo_corrected=None
+                    "fractal_dimension": None,
+                    "prefactor": None,
+                    "r_squared": None,
+                    "n_particles_counted": None,
+                    "rg_nm": None,
+                    "error": "Analyzer failed",
+                    "npo_corrected": None,
+                },
+            ],
+            "dpo_used": 25.0,
+        }
+
+        payload = _build_batch_response(
+            rust_result, ["img_000.png", "img_001.png"], None, None, 500.0, "metadata"
+        )
+
+        # per-image, additive; visual count untouched
+        assert payload["images"][0]["npo_corrected"] == pytest.approx(384.2)
+        assert payload["images"][1]["npo_corrected"] is None
+        assert payload["images"][0]["n_particles_counted"] == 320
+
+        # stats derived from non-null rows only (engine view-mean semantics)
+        stats = payload["stats"]
+        assert "npo_corrected" in stats
+        assert stats["npo_corrected"]["mean"] == pytest.approx(384.2)
+        assert stats["npo_corrected"]["max"] == pytest.approx(384.2)
+
+    def test_serialize_from_db_carries_npo_corrected(self) -> None:
+        """Builder 2 (_serialize_batch_from_db): same keys after a reload."""
+        from apps.fractal_analysis.views import _serialize_batch_from_db
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    "npo_corrected": 384.2,
+                },
+                {
+                    "fractal_dimension": 1.82,
+                    "prefactor": 1.5,
+                    "n_particles_counted": 290,
+                    "rg_nm": 145.7,
+                    "npo_corrected": 331.5,
+                },
+            ],
+        )
+
+        payload = _serialize_batch_from_db(str(batch.id))
+        assert payload is not None
+        assert payload["images"][0]["npo_corrected"] == pytest.approx(384.2)
+        assert payload["images"][1]["npo_corrected"] == pytest.approx(331.5)
+        stats = payload["stats"]
+        assert "npo_corrected" in stats
+        assert stats["npo_corrected"]["mean"] == pytest.approx(np.mean([384.2, 331.5]))
+
+    def test_serialize_from_db_all_null_npo_corrected(self) -> None:
+        """Builder 2 with legacy rows (no npo_corrected): null-stats block,
+        never a crash — pre-#449 batches must keep serializing."""
+        from apps.fractal_analysis.views import _serialize_batch_from_db
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                },
+            ],
+        )
+
+        payload = _serialize_batch_from_db(str(batch.id))
+        assert payload is not None
+        assert payload["images"][0]["npo_corrected"] is None
+        assert payload["stats"]["npo_corrected"]["mean"] is None
+
+    def test_batch_detail_view_carries_npo_corrected(self) -> None:
+        """Builder 3 (batch_detail_view — page-load path): same keys."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    "npo_corrected": 384.2,
+                },
+            ],
+        )
+
+        client = _authed_client(user)
+        resp = client.get(_batch_detail_url(project.id, batch.id))
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["images"][0]["npo_corrected"] == pytest.approx(384.2)
+        assert body["stats"]["npo_corrected"]["mean"] == pytest.approx(384.2)
+
+    def test_drill_down_carries_npo_corrected(self) -> None:
+        """#449 (JD round 1, both judges): the drill-down image-detail
+        endpoint (Scenario 3.6) must expose npo_corrected for a corrected
+        row — the only response surface of the change that had no test."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    "npo_corrected": 384.2,
+                },
+            ],
+        )
+
+        client = _authed_client(user)
+        resp = client.get(_image_detail_url(project.id, batch.id, 0))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["npo_corrected"] == pytest.approx(384.2)
+        # raw visual count unchanged alongside (contract: additive)
+        assert data["n_particles_counted"] == 320
+
+    def test_drill_down_legacy_row_serves_none(self) -> None:
+        """#449 (JD round 1): a pre-migration row (npo_corrected NULL)
+        must serve the field as null on the drill-down — no error, no
+        stale fallback."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    # no npo_corrected key -> legacy NULL row
+                },
+            ],
+        )
+
+        client = _authed_client(user)
+        resp = client.get(_image_detail_url(project.id, batch.id, 0))
+        assert resp.status_code == 200
+        assert resp.json()["npo_corrected"] is None

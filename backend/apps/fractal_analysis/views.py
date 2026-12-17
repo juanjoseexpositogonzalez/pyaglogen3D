@@ -585,6 +585,11 @@ def _build_batch_response(
                 "bisection_residual": json_safe_float(r.get("bisection_residual")),
                 "failure_reason": r.get("failure_reason"),
                 "df_estimate": json_safe_float(r.get("df_estimate")),
+                # #449: occlusion-corrected count (additive; None for
+                # failed/voxel/out-of-domain). npo_visual above is unchanged.
+                "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                    r.get("npo_corrected")
+                ),
             }
         )
 
@@ -592,6 +597,9 @@ def _build_batch_response(
     stats["kf"] = compute_metric_stats(images_out, "prefactor")
     stats["rg"] = compute_metric_stats(images_out, "rg_nm")
     stats["npo"] = compute_metric_stats(images_out, "n_particles_counted")
+    # #449: view-mean aggregation over corrected rows — same
+    # population rule as the engine batch aggregate (non-null only).
+    stats["npo_corrected"] = compute_metric_stats(images_out, "npo_corrected")
     # Fix round F4: builder 1 (sync/async live payload) must carry the
     # failed-image counter so the frontend bulk re-analyze button is
     # visible without a reload (builders 2/3 already emit it from DB).
@@ -894,6 +902,11 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
             "bisection_residual": json_safe_float(img.bisection_residual),
             "failure_reason": img.failure_reason,
             "df_estimate": json_safe_float(img.df_estimate),
+            # #449: occlusion-corrected count (additive; None for legacy
+            # and out-of-domain rows). Raw visual count above is unchanged.
+            "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                img.npo_corrected
+            ),
         }
         for img in images
     ]
@@ -939,6 +952,9 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
         "kf": compute_metric_stats(images_out, "prefactor"),
         "rg": compute_metric_stats(images_out, "rg_nm"),
         "npo": compute_metric_stats(images_out, "n_particles_counted"),
+        # #449: view-mean aggregation over corrected rows (same
+        # population rule as the engine batch aggregate — non-null only).
+        "npo_corrected": compute_metric_stats(images_out, "npo_corrected"),
         "n_converged": batch.images.filter(quality="converged").count(),
         "n_approximate": batch.images.filter(quality="approximate").count(),
         "n_excluded": batch.images.filter(quality="excluded").count(),
@@ -1057,6 +1073,8 @@ def batch_detail_view(
             "dpo_used": img.dpo_used,
             "quality": img.quality,
             "df_estimate": json_safe_float(img.df_estimate),  # type: ignore[no-untyped-call]
+            # #449: occlusion-corrected count (additive).
+            "npo_corrected": json_safe_float(img.npo_corrected),  # type: ignore[no-untyped-call]
         }
         for img in images
     ]
@@ -1110,6 +1128,8 @@ def batch_detail_view(
         "kf": compute_metric_stats(images_data, "prefactor"),
         "rg": compute_metric_stats(images_data, "rg_nm"),
         "npo": compute_metric_stats(images_data, "n_particles_counted"),
+        # #449: view-mean aggregation over corrected rows.
+        "npo_corrected": compute_metric_stats(images_data, "npo_corrected"),
         # PYA-13 T3.5: quality counters.
         "n_converged": n_converged,
         "n_approximate": n_approximate,
@@ -1207,6 +1227,9 @@ def batch_image_detail_view(
             "bisection_residual": json_safe_float(img.bisection_residual),
             "failure_reason": img.failure_reason,
             "df_estimate": json_safe_float(img.df_estimate),
+            "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                img.npo_corrected
+            ),
             "prev_index": prev_index,
             "next_index": next_index,
             "total_count": total,

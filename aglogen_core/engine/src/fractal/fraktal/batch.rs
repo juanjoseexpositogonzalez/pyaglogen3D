@@ -25,6 +25,7 @@
 use ndarray::Array2;
 
 use super::image_processing::{estimate_particles_and_dpo, smart_segment};
+use super::npo_correction::correct_npo_visual;
 use super::params::{Granulated2012Params, Voxel2018Params};
 use super::result::{FraktalResult, FraktalStatus};
 use super::{analyze_granulated_2012, analyze_voxel_2018};
@@ -148,6 +149,14 @@ pub struct BatchImageResult {
     pub failure_reason: Option<String>,
     /// Best Df estimate even when not converged.
     pub df_estimate: Option<f64>,
+    /// #449: scale-free correction of the reported visual count
+    /// (`n_particles_counted`), fitted out-of-sample on the #434 corpus.
+    /// `Some` only for successful granulated-2012 analyses whose
+    /// features fall inside the calibration domain; `None` otherwise
+    /// (voxel-2018, failures, out-of-domain) — callers must report the
+    /// count as uncalibrated when `None`. `n_particles_counted` is
+    /// unchanged; `npo_limit` remains the only rejection route.
+    pub npo_corrected: Option<f64>,
 }
 
 /// Full batch output.
@@ -156,6 +165,10 @@ pub struct BatchOutput {
     pub results: Vec<BatchImageResult>,
     pub dpo_used: f64,
     pub autocalibrate_source: AutocalibrateSource,
+    /// #449: mean of the per-image `npo_corrected` values over the
+    /// images that carry one (the view-mean aggregation of the signed
+    /// contract). `None` when no image carries a correction.
+    pub npo_corrected_mean: Option<f64>,
 }
 
 /// Scale reference in nm — matches the default in `Granulated2012Params` /
@@ -255,6 +268,7 @@ pub fn analyze_batch(input: BatchInput) -> Result<BatchOutput, String> {
                             bisection_residual: None,
                             failure_reason: None,
                             df_estimate: None,
+                            npo_corrected: None,
                         });
                         continue;
                     }
@@ -267,10 +281,19 @@ pub fn analyze_batch(input: BatchInput) -> Result<BatchOutput, String> {
         results.push(res);
     }
 
+    // #449: batch-level view-mean aggregate over corrected images.
+    let corrected: Vec<f64> = results.iter().filter_map(|r| r.npo_corrected).collect();
+    let npo_corrected_mean = if corrected.is_empty() {
+        None
+    } else {
+        Some(corrected.iter().sum::<f64>() / corrected.len() as f64)
+    };
+
     Ok(BatchOutput {
         results,
         dpo_used: dpo,
         autocalibrate_source: source,
+        npo_corrected_mean,
     })
 }
 
@@ -351,6 +374,9 @@ fn build_batch_image_result(
         bisection_residual: r.bisection_residual,
         failure_reason: r.failure_reason.map(|fr| fr.as_str().to_string()),
         df_estimate: r.df_estimate,
+        // #449: the granulated-2012 caller overwrites this after the
+        // build (see run_one_image); every other path stays None.
+        npo_corrected: None,
     }
 }
 
@@ -386,7 +412,20 @@ fn run_one_image(
                 ..Granulated2012Params::default()
             };
             let r = analyze_granulated_2012(image.view(), &params);
-            build_batch_image_result(index, &r, dpo, pixels_per_100nm)
+            let mut b = build_batch_image_result(index, &r, dpo, pixels_per_100nm);
+            // #449: correct the reported visual count. Calibrated for
+            // granulated-2012 only, and only for successful analyses;
+            // the domain guard inside `correct_npo_visual` returns None
+            // for out-of-domain inputs. Uses `r.rg2d` — the projected
+            // 2D Rg the calibration measured — NOT `r.rg`, which would
+            // silently change meaning if a product decision (#451)
+            // flips the `correction_3d` default.
+            b.npo_corrected = if r.status == FraktalStatus::Success {
+                correct_npo_visual(r.npo_visual, r.ap, r.rg2d, dpo, r.df)
+            } else {
+                None
+            };
+            b
         }
         BatchAlgorithm::Voxel2018 => {
             let params = Voxel2018Params {
@@ -454,6 +493,7 @@ mod tests {
             bisection_residual: None,
             failure_reason: None,
             df_estimate: None,
+            npo_corrected: None,
         };
         assert!(result.rg_nm.is_none(), "default rg_nm must be None");
     }
@@ -1235,5 +1275,148 @@ mod tests {
         // pixels at this scale — the visual estimator sees 6px-radius
         // particles at 400px/100nm).
         assert!(out.results[0].dpo_used > 0.0);
+    }
+
+    // ── #449: npo_corrected in the batch path ───────────────────────
+
+    #[test]
+    fn test_granulated_success_npo_corrected() {
+        // #449: a successful granulated-2012 analysis must expose the
+        // scale-free correction of the reported visual count (Some when
+        // in-domain), and must NOT alter n_particles_counted.
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let img = make_particle_image(64, &centers, 3.0);
+        let input = BatchInput {
+            images: vec![img],
+            pixels_per_100nm: vec![50.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        let r = &out.results[0];
+        assert!(r.fractal_dimension.is_some(), "analysis must succeed");
+        // npo_visual unchanged (contract: additive fields only)
+        let visual = r.n_particles_counted.expect("visual count present");
+        // correction present and positive (fixture is in-domain)
+        let corrected = r.npo_corrected.expect("in-domain fixture must correct");
+        assert!(corrected > 0.0, "corrected count must be positive");
+        assert_ne!(
+            corrected, visual as f64,
+            "fixture correction must actually differ from the raw count"
+        );
+    }
+
+    #[test]
+    fn test_voxel_batch_npo_corrected_is_none() {
+        // The correction is calibrated for granulated-2012 only.
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let img = make_particle_image(64, &centers, 3.0);
+        let input = BatchInput {
+            images: vec![img],
+            pixels_per_100nm: vec![50.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Voxel2018,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert!(
+            out.results[0].npo_corrected.is_none(),
+            "voxel-2018 must report npo_corrected = None (uncalibrated)"
+        );
+    }
+
+    #[test]
+    fn test_failed_image_npo_corrected_is_none() {
+        // A failed image must never carry a correction — the fix applies
+        // only to successful analyses (npo_limit stays the only rejection).
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let good = make_particle_image(64, &centers, 3.0);
+        let blank = Array2::<u8>::from_elem((64, 64), 255);
+        let input = BatchInput {
+            images: vec![good, blank],
+            pixels_per_100nm: vec![50.0, 50.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert!(
+            out.results[1].npo_corrected.is_none(),
+            "failed image must have npo_corrected = None"
+        );
+    }
+
+    #[test]
+    fn test_npo_corrected_mean_aggregates_and_is_none_when_empty() {
+        // #449 contract: batch-level view-mean aggregate over the images
+        // that carry a correction; None when none do.
+        let centers: Vec<(usize, usize)> = (0..6)
+            .flat_map(|r| (0..6).map(move |c| (8 + r * 8, 8 + c * 8)))
+            .collect();
+        let img_a = make_particle_image(64, &centers, 3.0);
+        let img_b = make_particle_image(64, &centers, 3.0);
+        let input = BatchInput {
+            images: vec![img_a, img_b],
+            pixels_per_100nm: vec![50.0, 50.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        let vals: Vec<f64> =
+            out.results.iter().filter_map(|r| r.npo_corrected).collect();
+        let mean = out.npo_corrected_mean.expect("two good images -> mean");
+        assert_eq!(vals.len(), 2, "both images must carry the correction");
+        assert!((mean - vals.iter().sum::<f64>() / 2.0).abs() < 1e-12);
+
+        // All-failed batch -> None
+        let blank_a = Array2::<u8>::from_elem((64, 64), 255);
+        let blank_b = Array2::<u8>::from_elem((64, 64), 255);
+        let input = BatchInput {
+            images: vec![blank_a, blank_b],
+            pixels_per_100nm: vec![50.0, 50.0],
+            input_variants: vec![],
+            autocalibrate_dpo: false,
+            dpo_hint: 25.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let out = analyze_batch(input).expect("batch must succeed");
+        assert!(
+            out.npo_corrected_mean.is_none(),
+            "no corrected images -> npo_corrected_mean = None"
+        );
+    }
+
+    #[test]
+    fn test_batch_image_result_default_npo_corrected_is_none() {
+        let result = BatchImageResult {
+            index: 0,
+            fractal_dimension: None,
+            prefactor: None,
+            r_squared: None,
+            n_particles_counted: None,
+            dpo_used: 0.0,
+            pixels_per_100nm_used: 0.0,
+            error: None,
+            rg_nm: None,
+            quality: None,
+            bisection_iterations: None,
+            bisection_residual: None,
+            failure_reason: None,
+            df_estimate: None,
+            npo_corrected: None,
+        };
+        assert!(result.npo_corrected.is_none(), "default must be None");
     }
 }

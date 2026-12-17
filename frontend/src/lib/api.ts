@@ -749,6 +749,10 @@ export interface FraktalBatchImageResult {
   /** The dpo THIS image actually used (#433/#442). Optional for backward
    *  compat with legacy responses that predate per-image calibration. */
   dpo_used?: number | null
+  /** #449: occlusion-corrected particle count (additive; null for
+   *  failed/voxel/out-of-domain rows and legacy responses). The raw
+   *  visual count n_particles_counted stays unchanged. */
+  npo_corrected?: number | null
 }
 
 /** Aggregate stats for a single metric across a batch (excludes failed images). */
@@ -777,6 +781,9 @@ export interface FraktalBatchStats {
   kf?: FraktalMetricStats
   rg?: FraktalMetricStats
   npo?: FraktalMetricStats
+  /** #449: view-mean aggregation over corrected rows (additive; missing
+   *  on servers without the #449 correction deployed). */
+  npo_corrected?: FraktalMetricStats
   // Quality counters (fraktal-bisection-ux P5). Optional for backward compat.
   n_converged?: number
   n_approximate?: number
@@ -919,6 +926,9 @@ export interface FraktalBatchImageDetail {
   bisection_residual?: number | null
   failure_reason?: FailureReason
   df_estimate?: number | null
+  /** #449: occlusion-corrected particle count (additive; null for
+   *  failed/voxel/out-of-domain rows and legacy responses). */
+  npo_corrected?: number | null
 }
 
 interface FraktalBatchStatusProcessing {

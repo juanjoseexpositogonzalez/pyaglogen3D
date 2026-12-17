@@ -1726,6 +1726,8 @@ fn analyze_fraktal_batch<'py>(
         item.set_item("failure_reason", r.failure_reason.clone())?;
         item.set_item("df_estimate", r.df_estimate)?;
         item.set_item("quality", r.quality.clone())?;
+        // #449: corrected count (None = uncalibrated)
+        item.set_item("npo_corrected", r.npo_corrected)?;
         results_list.append(item)?;
     }
     dict.set_item("results", results_list)?;
@@ -1736,6 +1738,8 @@ fn analyze_fraktal_batch<'py>(
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;
+    // #449: batch-level view-mean aggregate (None when no image carries one)
+    dict.set_item("npo_corrected_mean", output.npo_corrected_mean)?;
 
     Ok(dict)
 }
@@ -1865,6 +1869,8 @@ fn analyze_fraktal_batch_per_image_scale<'py>(
         item.set_item("failure_reason", r.failure_reason.clone())?;
         item.set_item("df_estimate", r.df_estimate)?;
         item.set_item("quality", r.quality.clone())?;
+        // #449: corrected count (None = uncalibrated)
+        item.set_item("npo_corrected", r.npo_corrected)?;
         results_list.append(item)?;
     }
     dict.set_item("results", results_list)?;
@@ -1875,6 +1881,8 @@ fn analyze_fraktal_batch_per_image_scale<'py>(
         _ => output.autocalibrate_source.image_index(n),
     };
     dict.set_item("autocalibrate_image_index", image_idx)?;
+    // #449: batch-level view-mean aggregate (None when no image carries one)
+    dict.set_item("npo_corrected_mean", output.npo_corrected_mean)?;
 
     Ok(dict)
 }
