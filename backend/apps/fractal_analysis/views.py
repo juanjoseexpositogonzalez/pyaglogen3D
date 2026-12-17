@@ -792,6 +792,11 @@ def fraktal_status_view(request: Request, job_id: str) -> Response:
         # Legacy field — kept for backwards compat with older tasks.
         if data.get("results_url"):
             resp_data["results_url"] = data["results_url"]
+        # #456: direct simulation analysis reports one batch per sim + the
+        # failed_sims isolation outcome through the same polling endpoint.
+        for _key in ("batches", "failed_sims", "total_sims", "successful_sims"):
+            if _key in data:
+                resp_data[_key] = data[_key]
         return Response(resp_data)
     if state == "FAILURE":
         return Response(

@@ -18,6 +18,7 @@ from .views import (
     fraktal_status_view,
     single_image_csv_view,
 )
+from .views_analyze_simulations import analyze_simulations_view
 
 # Main router for direct access
 router = DefaultRouter()
@@ -167,5 +168,11 @@ urlpatterns = [
         "projects/<uuid:project_pk>/fraktal/<uuid:analysis_id>/csv/",
         single_image_csv_view,
         name="project-fraktal-single-csv",
+    ),
+    # #456 - direct simulation FRAKTAL analysis (server-side projections)
+    path(
+        "projects/<uuid:project_pk>/studies/<uuid:study_pk>/fraktal/analyze-simulations/",
+        analyze_simulations_view,
+        name="project-fraktal-analyze-simulations",
     ),
 ]

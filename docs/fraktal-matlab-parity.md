@@ -1,0 +1,297 @@
+# Paridad FRAKTAL: MATLAB ↔ pyaglogen3D — qué es idéntico, qué difiere y por qué
+
+Documento de referencia para redacción (TFM). Explica por qué el análisis
+fractal de la plataforma puede dar números distintos a la referencia MATLAB
+aunque «sea el mismo algoritmo», con la evidencia numérica medida en este
+repositorio, y establece qué comparaciones son legítimas y cuáles no.
+
+Todos los números citados están medidos sobre código versionado de este repo;
+las fuentes (issues, PRs, instrumentos de Fase 0) se listan al final.
+
+---
+
+## 1. Resumen ejecutivo
+
+El **núcleo matemático** del análisis FRAKTAL en pyaglogen3D es un *port*
+línea a línea de la referencia MATLAB (`dimfrac2012.m`, `buscafractal2012.m`)
+y, hoy, **produce resultados idénticos con entrada idéntica**: mismos bytes
+de imagen + mismo `dpo` + mismo criterio de umbral → mismos `df`, `kf`,
+`npodf`, `rg` (dentro de la tolerancia del punto flotante).
+
+Las diferencias que se observan entre «el FRAKTAL de siempre» y «el análisis
+fractal de la plataforma» no salen del modelo ni de la imagen. La imagen está
+**descartada como fuente de divergencia** (matización del owner, 2026-12-17):
+ambas plataformas generan las proyecciones de la misma manera, y ambas admiten
+además **fotografías externas** con la misma determinación de bordes, en
+principio. Quedan tres capas que rodean al cálculo:
+
+1. **Cómo se calibra** (`dpo` automático vs. fijo);
+2. **Qué campo se reporta** (la plataforma reporta el conteo del detector
+   visual, no el `npodf` del modelo);
+3. **La física compartida del problema 2D** (solapamiento de primarias),
+   que subestima el conteo **también en MATLAB**: eso no es una divergencia,
+   es el fenómeno que #449 corrigió del lado del reporting.
+
+Además, dos divergencias que **sí eran bugs del port** (Akf con npo
+duplicado, y la corrección geométrica de rg) fueron detectadas, medidas y
+corregidas (#452, #453), y hoy están pineadas por tests. La historia completa
+está en §5.
+
+**Regla práctica para el TFM**: cualquier comparación MATLAB ↔ plataforma
+parte de la misma imagen (proyección generada — idéntica por construcción —
+o la misma fotografía) y solo es interpretable si se declara explícitamente
+**(a)** qué `dpo` usa cada lado y **(b)** qué campo se compara (`npo_visual`
+vs `npodf` vs `npo_corrected`). Sin esas dos declaraciones, «distinto» no
+significa nada.
+
+---
+
+## 2. Arquitectura: quién es quién
+
+```text
+matlab_reference/        La ESPECIFICACIÓN (read-only, no se toca)
+  FRAKTAL.m                  app original (GUI MATLAB)
+  buscafractal2012.m         bisección df/kf (modelo granulado 2012)
+  buscafractal2018.m         variante voxel 2018
+  dimfrac2012.m              el modelo: alfa/beta/mu/Akf/Ckf/npodf
+  create2DImages.m           render de proyecciones del estudio
+
+aglogen_core/            EL PORT (workspace Rust)
+  engine/…/granulated_2012.rs   port de dimfrac2012 + buscafractal2012
+  engine/…/voxel_2018.rs        port de buscafractal2018
+  engine/…/npo_correction.rs    #449: corrección del conteo reportado (aditiva)
+  python/ (pyo3)                bindings: el motor se usa desde Python
+
+backend/ (Django)        render de proyecciones, calibración, persistencia,
+                         API.        frontend/ (Next.js) — visualización.
+```
+
+El contrato del repo es explícito: `matlab_reference/` es la especificación;
+el engine Rust mantiene paridad con ella; nada del modelo se «mejora» sin
+una decisión registrada (preservar la paridad fue condición firmada de #449).
+
+---
+
+## 3. El contrato de paridad: qué es idéntico
+
+**Condiciones exactas para resultados idénticos:**
+
+1. **La misma imagen a ambos lados** — garantizado por construcción cuando
+   la proyección la generan las plataformas (ambas generan igual), o cuando
+   es la misma fotografía externa (ambas la admiten igual).
+2. **Mismo `dpo`** (diámetro de primaria, en nm) y mismo modo de calibración.
+3. **La misma vía de entrada** (proyección generada o fotografía externa):
+   los detalles de determinación de bordes son, en principio, los mismos en
+   ambas plataformas.
+
+Bajo esas condiciones, `df`, `kf`, `npodf` y `rg` coinciden con MATLAB dentro
+de la tolerancia del punto flotante. Una precisión honesta para el TFM: no
+esperes *bit-identical* — f64 con las mismas fórmulas, pero `pow`, orden de
+operaciones e implementaciones de libm pueden diferir en los últimos dígitos.
+
+Lo que NO cubre la paridad (por diseño, §4): `npo_corrected` no existe en
+MATLAB (es corrección aditiva del reporting, #449); `npo_visual` coincide con
+MATLAB en la misma imagen **y ambos subestiman el npo real** (§4.4); y el
+box-counting mide otra cosa (§6).
+
+---
+
+## 4. Las cuatro capas de divergencia, con números medidos
+
+### 4.1 Capa 1 — La imagen: DESCARTADA como divergencia
+
+Matización del owner (2026-12-17): **ambas plataformas generan las
+proyecciones de la misma manera**, y ambas admiten además **fotografías
+externas** (p. ej. microscopía) con los detalles de determinación de bordes,
+en principio, idénticos. La imagen que entra al motor no es fuente de
+divergencia MATLAB↔plataforma: mismo aglomerado + mismo ángulo → mismos
+píxeles a ambos lados; una misma fotografía la ven igual las dos.
+
+Lo que sí queda documentado como historia INTERNA de la plataforma (no como
+divergencia entre plataformas):
+
+- **Fix del detector (PYA-9)**: el dpo autocalibrado sobre PNG de
+  presentación se sobreestimaba ~×2.16 (halo AA ~×1.2, fusión NMS ~×2,
+  selección top-30% ~×1.3 → dpo real 25 nm reportado como ~54 nm). Es sesgo
+  de la CAPA 2 (autocalibración) dentro de la plataforma, no de la imagen
+  en sí; con dpo conocido o PNG científico desaparece
+  (docs/fraktal-detector-fix.md).
+- **Modos de escala de render**: los *ratios adimensionales* son
+  invariantes a la escala (verificado < 1e-12); los absolutos en nm
+  requieren el mismo modo de escala
+  (docs/projection-scale-and-render-modes.md).
+
+**Consecuencia**: la comparación MATLAB↔plataforma sobre las mismas imágenes
+es legítima de entrada; no hay «efecto fotografía» ni «efecto bordes».
+
+### 4.2 Capa 2 — La calibración no es la misma (dpo)
+
+El estudio usa un `dpo` fijo y conocido. La plataforma autocalibra por imagen
+o por batch. La autocalibración es **sensible a N**: cuando las primarias se
+solapan, los blobs fusionados engañan al detector, que infla el `dpo`
+estimado — medido en el corpus #449: `dpo_used` crece de ~19.7 nm (N=10) a
+~32.2 nm (N=1000) para un mismo `dpo` real. El modelo es idéntico, pero se
+alimenta con un parámetro distinto y creciente.
+
+Para batchs originados en simulación, la plataforma permite (y por defecto
+usa) el `dpo` conocido de la simulación (`?origin=simulation&sim_dpo_nm=X`,
+`calibration_source="manual"`), que es exactamente la condición de paridad.
+
+### 4.3 Capa 3 — Qué campo se reporta
+
+Frente a la misma imagen, el modelo produce **dos conteos**:
+
+- `npodf` — el conteo del modelo granulado (lo que reporta la app MATLAB);
+- `npo_visual` — el conteo del detector visual sobre píxeles.
+
+El endpoint batch de la plataforma reporta `n_particles_counted = npo_visual`
+(el conteo visual). No es «otro resultado del algoritmo»: es otro **campo**.
+Comparar `n_particles_counted` de la plataforma contra `npodf` de MATLAB es
+comparar peras con manzanas aunque la imagen y el dpo coincidan.
+
+### 4.4 Capa 4 — La física compartida: el solapamiento 2D
+
+En proyección 2D, las primarias que se tapan esconden área: `Ap` crece
+sub-linealmente con N, y el exponente de solapamiento `zp` del modelo no lo
+captura del todo para la geometría de clusters tuneable-CC (kf ≈ 1.3). El
+detector visual sufre el mismo solapamiento.
+
+**Esto NO es una divergencia MATLAB↔plataforma**: el undercount lo sufre
+cualquier pipeline 2D, incluida la referencia. Medido sobre el corpus
+reproducible de #449 (7.161 proyecciones a escala verdadera, 231 clusters,
+21 tamaños × 11 Df):
+
+| np0 real | ratio npo/np0 mediana | MAPE del npo reportado |
+|---|---|---|
+| 10 | 0.72 | 28.0% (dentro de la banda del propio estudio MATLAB) |
+| 50–100 | ~0.5 | 46–55% |
+| 1000 | 0.20 | 80.4% |
+
+Cero sobreestimaciones en las 7.161 proyecciones: el sesgo es sistemático,
+monótono en N, y compartido con MATLAB. Ese es el fenómeno que #449 corrige
+del lado del reporting (§5.2), **sin tocar el modelo** (condición firmada).
+
+### 4.5 Lo que SÍ eran bugs del port (y ya está corregido)
+
+Que «casi todo es capas» no significa que el port fuera inmune. Dos
+divergencias legítimas se encontraron, se midieron y se corrigieron — y el
+método es parte del mensaje para el TFM: **diagnóstico con números reales
+antes de lockear nada** (Fase 0).
+
+- **#450 → PR #452 (bug Akf, «doble npo»)**: el cálculo de Akf usaba npo dos
+  veces, comprimiendo el rango de df reportado. Síntoma medible: el dominio
+  de df del corpus cambió de [1.5931, 2.1229] a [1.3760, 2.1454] tras el fix
+  (la df se «descomprimió»). Corregido y pineado.
+- **#451 → PR #453 (rg geométrico)**: `apply_3d_correction_granulated`
+  aplicaba la proyección 3D→2D de rg sin el factor √(3/2). Corregido bajo el
+  flag `correction_3d` (default `False` en todas las capas; el batch no lo
+  consume). El campo `rg2d` (#449) fija la semántica del radio **pre**
+  -corrección para que ninguna corrección futura cambie el significado de
+  los features.
+
+Tras ambos fixes, la suite del engine (424 tests) y la paridad pineada están
+verdes en CI.
+
+---
+
+## 5. Ejemplo trabajado completo (np0 = 100, escala verdadera)
+
+Paso a paso por todas las capas, con los números del corpus #449:
+
+1. **Realidad**: aglomerado con 100 primarias (np0 = 100), kf ≈ 1.3, df
+   objetivo dentro del rango tuneable.
+2. **Proyección 2D**: ~49 de las 100 primarias siguen «visibles» tras el
+   solapamiento; el detector visual cuenta ~40–49 (capa 4).
+3. **Calibración**: los blobs fusionados engañan al autocalibrador; el dpo
+   estimado sube respecto del real (capa 2; a N=100 el MAPE del npo reportado
+   ya está en 46–55%).
+4. **Modelo (idéntico a MATLAB)**: con la misma imagen y el mismo dpo, df/kf/
+   npodf coinciden con `dimfrac2012.m`. La divergencia observada hasta aquí
+   viene de 1–3, no del modelo.
+5. **Reporting**: la plataforma reporta `n_particles_counted = 40–49`
+   (capa 3) y, desde #449, además `npo_corrected`:
+   `npo_corrected = npo_visual · exp(A0 + A1·x1 + A2·x2 + A3·df)` con
+   A0 = −1.803072660436069, A1 = +0.9327529053341171,
+   A2 = −1.0784452535177451, A3 = +0.6769901278558698;
+   dominio x1 ∈ [1.2949, 5.9433], x2 ∈ [0.3550, 3.7014],
+   df ∈ [1.3760, 2.1454]; fuera de dominio → `null` (nunca un número falso,
+   nunca rechazo: `npo_limit` sigue siendo la única vía de rechazo).
+6. **Resultado medido** (gates T5 end-to-end sobre el batch path real, corpus
+   completo de 21 tamaños, refit post-#452):
+
+| Banda | MAPE sin corrección (b0) | MAPE con `npo_corrected` | view-mean corregido |
+|---|---|---|---|
+| S1 (N chico) | 45.6% | 26.8% | 16.1% |
+| intermedio | 66.2% | 25.2% | 17.1% |
+| S2 (N grande) | 79.2% | 26.2% | 18.4% |
+
+Es decir: del 80.4% de error sistemático en N grande se baja a ~26% por vista
+y ~16–18% por aglomerado (media de vistas), con cobertura de dominio
+99.9–100% en condiciones de producción. La corrección es **aditiva**:
+`npo_visual` se sigue reportando sin cambio, y el modelo MATLAB no se tocó.
+
+**Lo que MATLAB haría con las mismas imágenes**: exactamente lo mismo que el
+engine en los pasos 4–5 (`npodf`/`npo_visual` idénticos); MATLAB no tiene
+`npo_corrected` (la corrección vive solo en la capa de reporting de la
+plataforma).
+
+---
+
+## 6. Qué NO comparar (confusiones frecuentes)
+
+- **FRAKTAL vs. box-counting**: miden cosas distintas (ajuste de ley de
+  potencias sobre el conteo de primarias vs. escalamiento de cajas sobre la
+  proyección binaria). Sus df pueden diferir legítimamente; hay un análisis
+  dedicado en `docs/box_counting_comparison.md`.
+- **Granulado 2012 vs. voxel 2018**: son dos algoritmos distintos de la
+  propia referencia (`buscafractal2012.m` vs `buscafractal2018.m`); la
+  plataforma los expone como `algorithm` y nunca mezcla sus poblaciones
+  (regla: `npo_corrected` es `null` para voxel por contrato).
+- **Absolutos en nm entre renders distintos**: solo los ratios adimensionales
+  son invariantes a la escala de render (verificado < 1e-12); los absolutos
+  requieren el mismo modo de escala de render (interna de la plataforma,
+  docs/projection-scale-and-render-modes.md — no una divergencia entre
+  plataformas).
+
+## 7. Cómo reproducir las comparaciones (instrumentos)
+
+Los instrumentos de Fase 0 viven sin versionar en `backend/scripts/`
+(gitignored por diseño) sobre el checkout principal:
+
+- `phase0_434_np0_estimation.py` — corpus reproducible y estimación npo/np0
+  (la tabla de §4.4).
+- `phase0_449_*` — set #449: corpus, refit OLS, recuperación multi-vista,
+  zp inverso, y `phase0_449_t5_end2end_gates.py` (los gates G1–G4 de §5 con
+  el artefacto compilado, no fórmulas en Python).
+- Suite del motor (la paridad): 
+  `cd aglogen_core && PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 cargo test -p aglogen-engine --release`
+
+Salidas preservadas de la entrega #449: `/tmp/np0_449_t5_v2/gates.json`
+(gates sobre el artefacto final) y `/tmp/np0_true_base/` (corpus post-#452).
+
+## 8. Tabla resumen para el TFM
+
+| Comparación | ¿Válida? | Resultado esperado |
+|---|---|---|
+| Misma imagen (proyección o fotografía) + mismo dpo: df/kf/npodf | Sí | Idénticos (tolerancia float); bugs históricos Akf/rg ya corregidos (#452/#453) |
+| `npo_visual` plataforma vs. conteo visual MATLAB | Sí | Idénticos en la misma imagen; **ambos** subestiman np0 (física 2D) |
+| `npo_corrected` vs. MATLAB | No aplica | MATLAB no lo tiene: corrección aditiva de reporting (#449), fuera del modelo |
+| Fotografías reales (microscopía) vs. proyecciones sintéticas del estudio | Solo con declaración explícita | Naturaleza de imagen distinta y dpo verdadero desconocido (autocalibración obligada); el algoritmo es el mismo |
+| dpo autocalibrado vs. dpo fijo | Solo con declaración explícita | Difiere; la autocalibración crece con N (19.7→32.2 nm) |
+| FRAKTAL vs. box-counting | No | Algoritmos distintos midiendo cosas distintas |
+| Granulado 2012 vs. voxel 2018 | No | Algoritmos distintos de la propia referencia |
+
+## 9. Fuentes (todo en este repo)
+
+- **Issues**: #434 (corpus y estimación, cerrada por superada), #449
+  (contrato firmado de la corrección + evidencia completa en comentarios),
+  #450 (diagnóstico Akf), #451 (rg).
+- **PRs**: #452 (fix Akf), #453 (fix rg), #454 (entrega #449: `npo_corrected`
+  end-to-end, gates T5, JD dual).
+- **Docs**: `docs/fraktal-detector-fix.md` (cuantificación AA/NMS/top-30%),
+  `docs/projection-scale-and-render-modes.md`, `docs/box_counting_comparison.md`,
+  `docs/parametric-values-dpo-and-kf.md`.
+- **Registro de evidencia**: `odd/tasks/449-npo-undercount.md` (L1–L22:
+  desde el hallazgo hasta la entrega, con los números de cada paso).
+- **Especificación MATLAB**: `matlab_reference/fraktal/` (`dimfrac2012.m`,
+  `buscafractal2012.m`, `create2DImages.m`) — read-only.

@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/kit/Callout'
 import { PageHeader } from '@/components/kit/PageHeader'
 import { FraktalBatchUpload } from '@/components/fraktal/FraktalBatchUpload'
+import { AnalyzeSimulationsStudySection } from '@/components/fraktal/AnalyzeSimulationsStudySection'
 import { FraktalBatchResultsView } from '@/components/fraktal/FraktalBatchResultsView'
 import { simulationsApi, type FraktalBatchResult } from '@/lib/api'
 import { getPrimaryParticleDiameterNm } from '@/lib/units'
@@ -160,6 +161,8 @@ export default function FraktalBatchPage({
               origin={simRef ? 'simulation' : 'external'}
               simulation={simRef ?? undefined}
             />
+            {/* #456 — run FRAKTAL directly on a study's simulations */}
+            <AnalyzeSimulationsStudySection projectId={id} />
           </>
         )
       ) : (

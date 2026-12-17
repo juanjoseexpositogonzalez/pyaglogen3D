@@ -9,7 +9,7 @@
  * Plain matchers only: this repository's vitest setup does not load
  * @testing-library/jest-dom.
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -100,7 +100,12 @@ describe('batch page — projection row labels (#191)', () => {
     // path a user takes to the export.
     fireEvent.click(screen.getAllByText('Soot sweep')[0])
 
-    const row = screen.getByText(/^Sim /)
+    // #456: the direct-analysis panel also lists the simulation label, so the
+    // #191 witness is scoped to the export panel's table row.
+    const exportTable = screen
+      .getAllByRole('table')
+      .find((t) => within(t).queryByText(/^Sim /))
+    const row = within(exportTable as HTMLElement).getByText(/^Sim /)
     const label = row.textContent ?? ''
 
     expect(label).toContain('kf_distribution={"mode":"fixed","value":1.5}')
