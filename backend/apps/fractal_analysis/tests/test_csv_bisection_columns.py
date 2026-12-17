@@ -12,8 +12,12 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from apps.fractal_analysis.models import FraktalBatch
 
 from apps.fractal_analysis.services.csv_export import (
     BATCH_IMAGE_COLUMNS,
@@ -236,7 +240,7 @@ class TestSingleImageCsvBisectionColumns:
 class TestBatchCsvBisectionColumns:
     """R4 csv-export-locale-delta: batch CSV gains 5 quality columns + summary counters."""
 
-    def _make_batch_with_quality_mix(self):
+    def _make_batch_with_quality_mix(self) -> FraktalBatch:
         """Create batch with mixed quality images for testing."""
         from apps.accounts.models import User
         from apps.fractal_analysis.models import FraktalBatch, FraktalBatchImage
