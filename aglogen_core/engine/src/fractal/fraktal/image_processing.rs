@@ -257,11 +257,21 @@ pub fn calculate_geometry(
 
 /// Apply 3D correction to radius of gyration for granulated particles.
 ///
-/// Formula: Rg_3D = Rg_2D + (2.165 - 19.315*(δ-1)) × 10^-5 × Rg_2D^(2.928 + 5.414*(δ-1))
-pub fn apply_3d_correction_granulated(rg_2d: f64, delta: f64) -> f64 {
-    let a = (2.165 - 19.315 * (delta - 1.0)) * 1e-5;
-    let b = 2.928 + 5.414 * (delta - 1.0);
-    rg_2d + a * rg_2d.powf(b)
+/// Isotropic-projection factor `Rg_3D = Rg_2D * sqrt(3/2)`: for an isotropic
+/// 3D aggregate (`<x^2> = <y^2> = <z^2>`) the MASS-weighted projected
+/// silhouette's squared radius of gyration is 2/3 of the 3D value.
+/// `calculate_geometry` measures the uniformly weighted binary mask instead,
+/// so the factor is an approximation — validated empirically on the Phase 0
+/// probe (4 sizes np0 in {10,100,300,1000} x 31 views, same per-image dpo):
+/// est/generator Rg ratio 0.82-0.86 (off) -> 1.00-1.06 (on), Rg MAPE
+/// 13.8/18.4/17.6/16.7% -> 12.0/9.3/8.1/7.2% (mean 16.6 -> 9.2%).
+///
+/// Deliberate divergence from MATLAB's `dimfrac2012.m` empirical fit
+/// `Rg_3D = Rg_2D + (2.165 - 19.315*(δ-1)) * 10^-5 * Rg_2D^(2.928 + 5.414*(δ-1))`,
+/// which is only valid for small Rg_2D and diverges at large N (measured
+/// ratio 2.6 at np0=1000, GitHub #451).
+pub fn apply_3d_correction_granulated(rg_2d: f64) -> f64 {
+    rg_2d * (1.5_f64).sqrt()
 }
 
 /// Apply 3D correction to radius of gyration for voxel model.
@@ -527,13 +537,23 @@ mod tests {
     #[test]
     fn test_3d_correction_granulated() {
         let rg_2d = 100.0;
-        let delta = 1.1;
-        let rg_3d = apply_3d_correction_granulated(rg_2d, delta);
+        let rg_3d = apply_3d_correction_granulated(rg_2d);
 
-        // Should be slightly larger than 2D value
+        // Isotropic-projection factor: sqrt(3/2) = 1.224744871391589
+        assert!((rg_3d - rg_2d * 1.224744871391589).abs() < 1e-9);
         assert!(rg_3d > rg_2d);
-        // Sanity check: not too much larger
         assert!(rg_3d < rg_2d * 1.5);
+    }
+
+    #[test]
+    fn test_calculate_m_exponent_modes() {
+        // No correction: granulated 1.95, voxel 1.0.
+        assert!((calculate_m_exponent(false, true, 1.1) - 1.95).abs() < 1e-12);
+        assert!((calculate_m_exponent(false, false, 1.1) - 1.0).abs() < 1e-12);
+        // Correction on: MATLAB dimfrac2012 switch m = 1.86 - 1.3*(delta-1).
+        assert!((calculate_m_exponent(true, true, 1.1) - (1.86 - 1.3 * 0.1)).abs() < 1e-12);
+        assert!((calculate_m_exponent(true, true, 1.0) - 1.86).abs() < 1e-12);
+        assert!((calculate_m_exponent(true, false, 1.1) - 1.0).abs() < 1e-12);
     }
 
     #[test]

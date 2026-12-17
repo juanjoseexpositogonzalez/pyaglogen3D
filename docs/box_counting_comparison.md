@@ -112,7 +112,7 @@ Everything outside `box_count.m:3-7` is a docs-level citation (`technical_conten
 FRAKTAL does **not** measure `D_f` from a scaling law. Instead it inverts a parametric soot-morphology model. From a single 2D image it extracts:
 - Number of object pixels `nele`.
 - Center of gravity `(xcg, ycg)`, 2D radius of gyration `R_g`, projected area `A_p = nele·(escala/npix)^2` (`dimfrac2012.m:15-32`).
-- Optional empirical "3D correction" to `R_g` (`dimfrac2012.m:38-62`, `image_processing.rs:249-262`).
+- Optional empirical "3D correction" to `R_g` (`dimfrac2012.m:38-62`). **Engine divergence (GitHub #451)**: our `image_processing.rs` deliberately replaces MATLAB's empirical fit with the isotropic geometric projection factor `Rg_3D = Rg_2D * sqrt(3/2)` — the MATLAB formula diverges at large N (ratio 2.6 at np0=1000) while the geometric factor is valid across the whole range.
 
 Then it solves for `D_f` the equation
 `k_f(D_f, N_p, δ)·(d_p/d_{po})^{D_f}  =  (A_p / A_{po}(D_f, N_p, δ))^{z_p(D_f, N_p)}`

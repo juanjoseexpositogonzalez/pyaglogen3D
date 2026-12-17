@@ -252,7 +252,7 @@ pub fn analyze_granulated_2012(
     // Step 3: Apply 3D correction if enabled
     let m = calculate_m_exponent(params.correction_3d, true, params.delta);
     let rg = if params.correction_3d {
-        apply_3d_correction_granulated(geometry.radius_of_gyration_nm, params.delta)
+        apply_3d_correction_granulated(geometry.radius_of_gyration_nm)
     } else {
         geometry.radius_of_gyration_nm
     };
@@ -732,6 +732,37 @@ mod tests {
             r.npo >= 3,
             "npo must be in the particle-count ballpark, got {}",
             r.npo
+        );
+    }
+
+    #[test]
+    fn test_correction_3d_scales_reported_rg() {
+        // #451: the correction_3d flag must reach the REPORTED Rg (wiring),
+        // not only the standalone helper: same fixture analyzed off and on
+        // must scale r.rg by exactly sqrt(3/2).
+        let (img, dpo_true, scale) = make_small_cluster_image(64);
+        let base = Granulated2012Params {
+            npix: scale,
+            dpo: dpo_true,
+            delta: 1.0,
+            correction_3d: false,
+            pixel_min: 10,
+            pixel_max: 240,
+            npo_limit: 5,
+            escala: 100.0,
+            auto_threshold: true,
+        };
+        let corrected = Granulated2012Params {
+            correction_3d: true,
+            ..base.clone()
+        };
+        let off = analyze_granulated_2012(img.view(), &base);
+        let on = analyze_granulated_2012(img.view(), &corrected);
+        assert!(off.rg > 0.0 && on.rg > 0.0, "rg off={} on={}", off.rg, on.rg);
+        let ratio = on.rg / off.rg;
+        assert!(
+            (ratio - 1.224744871391589).abs() < 1e-9,
+            "reported rg must scale by sqrt(3/2), got {ratio}"
         );
     }
 
