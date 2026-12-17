@@ -380,11 +380,13 @@ def test_task_reports_progress_reaching_one(user: User, project: Project, study:
     def _record(**kwargs: Any) -> None:
         seen.append(kwargs.get("meta", {}))
 
-    orig_update = analyze_simulations_task.update_state  # pyright: ignore[reportAttributeAccessIssue]
-    analyze_simulations_task.update_state = _record  # pyright: ignore[reportAttributeAccessIssue]
-    analyze_simulations_task.push_request(id="job-progress")
+    orig_update = analyze_simulations_task.update_state  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
+    analyze_simulations_task.update_state = _record  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
+    analyze_simulations_task.push_request(  # pyright: ignore[reportFunctionMemberAccess]
+        id="job-progress"
+    )
     try:
-        analyze_simulations_task.run(
+        analyze_simulations_task.run(  # pyright: ignore[reportFunctionMemberAccess]
             study_id=str(study.id),
             simulation_ids=[str(sims[0].id), str(sims[1].id)],
             mode="grid",
@@ -394,8 +396,8 @@ def test_task_reports_progress_reaching_one(user: User, project: Project, study:
             user_id=str(user.id),
         )
     finally:
-        analyze_simulations_task.pop_request()
-        analyze_simulations_task.update_state = orig_update  # pyright: ignore[reportAttributeAccessIssue]
+        analyze_simulations_task.pop_request()  # pyright: ignore[reportFunctionMemberAccess]
+        analyze_simulations_task.update_state = orig_update  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
 
     assert seen, "no progress states emitted"
     assert {m["stage"] for m in seen} == {"analyzing"}
