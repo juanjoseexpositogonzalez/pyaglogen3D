@@ -562,6 +562,24 @@ mod tests {
             (ckf - 3.539004236955031).abs() < 1e-12,
             "ckf={ckf} (MATLAB 3.539004236955031)"
         );
+
+        // delta=1 zeroes gamma (and alfa/beta become 1 for every J), so the
+        // delta=1 pin above cannot catch a mis-parenthesized gamma term.
+        // Pin the production default delta=1.1 (params.rs:60) too — values
+        // from the verbatim MATLAB port prefactor_coeffs(100, 1.1).
+        let (akf11, bkf11, ckf11) = calculate_prefactor_coefficients(100.0, 1.1);
+        assert!(
+            (akf11 - 8.60983070911604).abs() < 1e-12,
+            "akf(100,1.1)={akf11}"
+        );
+        assert!(
+            (bkf11 - -25.573391381528275).abs() < 1e-12,
+            "bkf(100,1.1)={bkf11}"
+        );
+        assert!(
+            (ckf11 - 18.868473858647484).abs() < 1e-12,
+            "ckf(100,1.1)={ckf11}"
+        );
     }
 
     #[test]
