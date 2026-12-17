@@ -44,6 +44,18 @@ Approved 2026-12-17 (`status:approved` on GitHub #456, Jira **AGLO-49**). Branch
   `/fraktal/batch`; 5 panel tests + the two page suites updated.
 - [ ] **T5** — PR chain (backend, frontend), CI, dual JD, merge, close, AGLO-49,
   cleanup.
+  - Backend PR #457: merged `ec1ded4` (2 JD rounds; round 1 fixed
+    calibration_source, view-count cap, progress/stage, polling batches
+    forwarding, shared scale function, delta doc, e2e assertions, broker
+    fallback, study scoping, single decode; round 2 fixed the exact
+    view-count replay, the <=30 sync fallback cap and added progress/status
+    witnesses).
+  - Frontend PR #458: round 1 fixed stale selection on study change,
+    api-client/panel/section tests, results-error and zero-studies
+    callouts, "0 of 0" progress, client caps, NaN-safe inputs, sim_id in
+    the outcome; round 2 fixed the el_step mirror (exact backend
+    accumulation) and the poll AbortSignal/unmount cleanup, plus prune and
+    abort witnesses.
 
 ## Log
 
