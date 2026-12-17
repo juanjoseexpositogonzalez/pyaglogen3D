@@ -1,0 +1,246 @@
+"""Direct simulation FRAKTAL flow endpoint (#456, R1 + R5).
+
+``POST /api/v1/projects/{project_pk}/studies/{study_pk}/fraktal/analyze-simulations/``
+
+Validates the request, resolves the projection config (same options the
+export panel already offers: grid az/el step, fibonacci n, img_size) and
+enqueues ``analyze_simulations_task`` — one ``FraktalBatch`` per simulation.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+MAX_SIMULATIONS = 50
+MAX_TOTAL_IMAGES = 2000
+MAX_SYNC_IMAGES = 30  # same inline limit as the ZIP path (views.py n<=30)
+VALID_MODES = ("grid", "fibonacci")
+VALID_ALGORITHMS = ("granulated_2012", "voxel_2018")
+DEFAULT_IMG_SIZE = 512
+DEFAULT_AZ_STEP = 30.0
+DEFAULT_EL_STEP = 30.0
+DEFAULT_FIB_N = 50
+
+
+def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate + normalize the projection config (defaults filled in)."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        return None, "config must be an object"
+
+    try:
+        img_size = int(raw.get("img_size", DEFAULT_IMG_SIZE))
+    except (TypeError, ValueError):
+        return None, "Invalid img_size"
+    if img_size < 64 or img_size > 2048:
+        return None, "img_size must be between 64 and 2048"
+
+    config: dict[str, Any] = {"img_size": img_size}
+    if mode == "fibonacci":
+        try:
+            n = int(raw.get("n", DEFAULT_FIB_N))
+        except (TypeError, ValueError):
+            return None, "Invalid n"
+        if n < 1 or n > 200:
+            return None, "n must be between 1 and 200"
+        config["n"] = n
+    else:
+        for key, default in (
+            ("az_step", DEFAULT_AZ_STEP),
+            ("el_step", DEFAULT_EL_STEP),
+        ):
+            try:
+                value = float(raw.get(key, default))
+            except (TypeError, ValueError):
+                return None, f"Invalid {key}"
+            if not (1.0 <= value <= 360.0):
+                return None, f"{key} must be in [1, 360]"
+            config[key] = value
+    return config, None
+
+
+def _view_count(mode: str, config: dict[str, Any]) -> int:
+    """Direction count WITHOUT materialising the list (R5 cap first).
+
+    Replays the exact float accumulation of ``_compute_directions`` (steps are
+    bounded to >= 1 so both loops are tiny) — an arithmetic ceil/floor mirror
+    drifts by one ring for non-integer steps like ``360/13`` (JD2-B-001).
+    """
+    if mode == "fibonacci":
+        return int(config["n"])
+    az_step = float(config["az_step"])
+    el_step = float(config["el_step"])
+    n_el = 0
+    el = -90.0
+    while el <= 90.0:
+        n_el += 1
+        el += el_step
+    n_az = 0
+    az = 0.0
+    while az < 360.0:
+        n_az += 1
+        az += az_step
+    return n_az * n_el
+
+
+@api_view(["POST"])  # type: ignore[untyped-decorator]
+@permission_classes([IsAuthenticated])  # type: ignore[untyped-decorator]
+def analyze_simulations_view(
+    request: Request, project_pk: str, study_pk: str
+) -> Response:
+    """R1: validate + enqueue the direct simulation FRAKTAL analysis."""
+    from apps.projects.models import Project
+    from apps.simulations.models import ParametricStudy, Simulation, SimulationStatus
+
+    project = Project.objects.filter(id=project_pk, owner=request.user).first()
+    if project is None:
+        return Response(
+            {"detail": "Project not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+    study = ParametricStudy.objects.filter(id=study_pk, project=project).first()
+    if study is None:
+        return Response({"detail": "Study not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    raw_ids = request.data.get("simulation_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return Response(
+            {"detail": "simulation_ids must be a non-empty list"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    # Preserve order, drop duplicates.
+    sim_ids: list[str] = []
+    for sid in raw_ids:
+        text = str(sid)
+        if text not in sim_ids:
+            sim_ids.append(text)
+    if len(sim_ids) > MAX_SIMULATIONS:
+        return Response(
+            {"detail": f"Maximum {MAX_SIMULATIONS} simulations per job"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    study_sim_ids = {str(s) for s in study.simulations.values_list("id", flat=True)}
+    foreign = [sid for sid in sim_ids if sid not in study_sim_ids]
+    if foreign:
+        return Response(
+            {"detail": f"Some simulation_ids do not belong to study {study.id}"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    mode = str(request.data.get("mode", "grid")).strip().lower()
+    if mode not in VALID_MODES:
+        return Response(
+            {"detail": f"Invalid mode: {mode}. Use 'grid' or 'fibonacci'."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    config, config_error = _parse_config(mode, request.data.get("config"))
+    if config_error is not None or config is None:
+        return Response(
+            {"detail": config_error or "Invalid config"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    algorithm = str(request.data.get("algorithm", "granulated_2012")).strip().lower()
+    if algorithm not in VALID_ALGORITHMS:
+        return Response(
+            {"detail": f"Unknown algorithm: {algorithm}"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    total_images = _view_count(mode, config) * len(sim_ids)
+    if total_images > MAX_TOTAL_IMAGES:
+        return Response(
+            {
+                "detail": (
+                    f"Too many projections requested ({total_images} > "
+                    f"{MAX_TOTAL_IMAGES})"
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    sims = {str(s.id): s for s in Simulation.objects.filter(id__in=sim_ids)}
+    not_ready = [
+        sid
+        for sid in sim_ids
+        if sid not in sims
+        or sims[sid].status != SimulationStatus.COMPLETED
+        or sims[sid].geometry is None
+    ]
+    if not_ready:
+        return Response(
+            {
+                "detail": (
+                    "Some simulations are not completed or have no geometry: "
+                    + ", ".join(not_ready)
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    from kombu.exceptions import OperationalError
+
+    from .tasks_analyze_simulations import analyze_simulations_task
+
+    task_kwargs: dict[str, Any] = {
+        "study_id": str(study.id),
+        "simulation_ids": sim_ids,
+        "mode": mode,
+        "config": config,
+        "algorithm": algorithm,
+        "project_id": str(project.id),
+        "user_id": str(request.user.id),
+    }
+    try:
+        task = analyze_simulations_task.delay(  # pyright: ignore[reportFunctionMemberAccess]
+            **task_kwargs
+        )
+        return Response(
+            {
+                "job_id": task.id,
+                "status": "queued",
+                "total_sims": len(sim_ids),
+                "total_images": total_images,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+    except OperationalError:
+        # Broker unavailable: run synchronously only for the small payloads
+        # the ZIP path also runs inline (<= 30 images); a larger request
+        # retries later instead of hanging a web worker (JD2-A-002).
+        import logging
+
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "Celery broker unavailable for analyze_simulations (%d images)",
+            total_images,
+        )
+        if total_images > MAX_SYNC_IMAGES:
+            return Response(
+                {
+                    "detail": (
+                        "Analysis queue unavailable. Retry once the worker "
+                        "queue is back — this request exceeds the inline limit "
+                        f"({MAX_SYNC_IMAGES} images)."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        try:
+            result = analyze_simulations_task(  # pyright: ignore[reportFunctionMemberAccess]
+                **task_kwargs
+            )
+        except Exception as exc:  # noqa: BLE001 — surface as 400 per sibling paths
+            logger.exception("Synchronous analyze_simulations fallback failed")
+            return Response(
+                {"detail": f"Batch analysis failed: {exc!s}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"status": "done", **result}, status=status.HTTP_200_OK)
