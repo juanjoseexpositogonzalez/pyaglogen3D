@@ -353,6 +353,11 @@ def test_view_count_matches_compute_directions() -> None:
         ("grid", {"az_step": 30.0, "el_step": 30.0}),
         ("grid", {"az_step": 70.0, "el_step": 45.0}),
         ("grid", {"az_step": 360.0, "el_step": 360.0}),
+        # Adversarial float steps (JD2-B-001 / JD2-A-001): float accumulation
+        # in _compute_directions adds rings the ceil/floor mirror undercounts.
+        ("grid", {"az_step": 360.0 / 13.0, "el_step": 1.25}),
+        ("grid", {"az_step": 4.0, "el_step": 8.181818181818182}),
+        ("grid", {"az_step": 8.181818181818182, "el_step": 90.0 / 76.0}),
         ("fibonacci", {"n": 7}),
     ):
         assert _view_count(mode, config) == len(_compute_directions(mode, config))
@@ -366,6 +371,87 @@ def test_render_simulation_projections_requires_geometry(
     sim.refresh_from_db()
     with pytest.raises(ValueError):
         render_simulation_projections(sim, "grid", ONE_VIEW)
+
+
+def test_task_reports_progress_reaching_one(user: User, project: Project, study: ParametricStudy, sims: list[Simulation]) -> None:
+    """R4 / contract stage: progress reaches 1.0 with stage 'analyzing'."""
+    seen: list[dict[str, Any]] = []
+
+    def _record(**kwargs: Any) -> None:
+        seen.append(kwargs.get("meta", {}))
+
+    orig_update = analyze_simulations_task.update_state  # pyright: ignore[reportAttributeAccessIssue]
+    analyze_simulations_task.update_state = _record  # pyright: ignore[reportAttributeAccessIssue]
+    analyze_simulations_task.push_request(id="job-progress")
+    try:
+        analyze_simulations_task.run(
+            study_id=str(study.id),
+            simulation_ids=[str(sims[0].id), str(sims[1].id)],
+            mode="grid",
+            config=ONE_VIEW,
+            algorithm="granulated_2012",
+            project_id=str(project.id),
+            user_id=str(user.id),
+        )
+    finally:
+        analyze_simulations_task.pop_request()
+        analyze_simulations_task.update_state = orig_update  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert seen, "no progress states emitted"
+    assert {m["stage"] for m in seen} == {"analyzing"}
+    assert [m["progress"] for m in seen] == [0.0, 0.5, 1.0]
+    assert [m["current"] for m in seen] == [0, 1, 2]
+
+
+def test_status_view_forwards_simulation_outcome(user: User, project: Project) -> None:
+    """The polling endpoint forwards batches/failed_sims (JD-A-004)."""
+    from apps.fractal_analysis import views as fa_views
+
+    fake_result = type(
+        "R",
+        (),
+        {
+            "state": "SUCCESS",
+            "result": {
+                "batches": [{"sim_id": "s1", "batch_id": "b1", "n_images": 4}],
+                "failed_sims": [{"sim_id": "s2", "error": "boom"}],
+                "total_sims": 2,
+                "successful_sims": 1,
+            },
+        },
+    )()
+    with patch.object(fa_views, "AsyncResult", return_value=fake_result):
+        resp = _authed(user).get("/api/v1/fraktal-status/job-456/")
+    assert resp.status_code == 200
+    assert resp.data["status"] == "done"
+    assert resp.data["batches"] == [{"sim_id": "s1", "batch_id": "b1", "n_images": 4}]
+    assert resp.data["failed_sims"] == [{"sim_id": "s2", "error": "boom"}]
+    assert resp.data["total_sims"] == 2 and resp.data["successful_sims"] == 1
+
+
+def test_broker_outage_over_inline_limit_returns_503(user: User, project: Project, study: ParametricStudy, sims: list[Simulation]) -> None:
+    """Above the zip-path inline limit the broker outage is a retryable 503."""
+    from kombu.exceptions import OperationalError
+
+    client = _authed(user)
+    with patch(
+        "apps.fractal_analysis.tasks_analyze_simulations."
+        "analyze_simulations_task.delay",
+        side_effect=OperationalError("broker down"),
+    ):
+        resp = client.post(
+            _url(project, study),
+            {
+                "simulation_ids": [str(sims[0].id)],
+                # fibonacci n=50 -> 50 images, above the 30-image inline limit
+                "mode": "fibonacci",
+                "config": {"n": 50},
+            },
+            format="json",
+        )
+    assert resp.status_code == 503
+    assert "queue unavailable" in resp.data["detail"].lower()
+    assert FraktalBatch.objects.filter(project=project).count() == 0
 
 
 def test_task_creates_one_batch_per_simulation(

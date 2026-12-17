@@ -9,7 +9,6 @@ enqueues ``analyze_simulations_task`` — one ``FraktalBatch`` per simulation.
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from rest_framework import status
@@ -20,6 +19,7 @@ from rest_framework.response import Response
 
 MAX_SIMULATIONS = 50
 MAX_TOTAL_IMAGES = 2000
+MAX_SYNC_IMAGES = 30  # same inline limit as the ZIP path (views.py n<=30)
 VALID_MODES = ("grid", "fibonacci")
 VALID_ALGORITHMS = ("granulated_2012", "voxel_2018")
 DEFAULT_IMG_SIZE = 512
@@ -67,13 +67,27 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
 
 
 def _view_count(mode: str, config: dict[str, Any]) -> int:
-    """Direction count WITHOUT materialising the list (R5 cap first)."""
+    """Direction count WITHOUT materialising the list (R5 cap first).
+
+    Replays the exact float accumulation of ``_compute_directions`` (steps are
+    bounded to >= 1 so both loops are tiny) — an arithmetic ceil/floor mirror
+    drifts by one ring for non-integer steps like ``360/13`` (JD2-B-001).
+    """
     if mode == "fibonacci":
         return int(config["n"])
-    # Mirrors _compute_directions: az while az < 360; el while el <= 90.
-    n_az = math.ceil(360.0 / float(config["az_step"]) - 1e-9)
-    n_el = math.floor(180.0 / float(config["el_step"]) + 1e-9) + 1
-    return int(n_az) * int(n_el)
+    az_step = float(config["az_step"])
+    el_step = float(config["el_step"])
+    n_el = 0
+    el = -90.0
+    while el <= 90.0:
+        n_el += 1
+        el += el_step
+    n_az = 0
+    az = 0.0
+    while az < 360.0:
+        n_az += 1
+        az += az_step
+    return n_az * n_el
 
 
 @api_view(["POST"])  # type: ignore[untyped-decorator]
@@ -198,14 +212,35 @@ def analyze_simulations_view(
             status=status.HTTP_202_ACCEPTED,
         )
     except OperationalError:
-        # Broker unavailable (same graceful pattern as the sibling FRAKTAL
-        # endpoints): run synchronously and return the finished outcome.
+        # Broker unavailable: run synchronously only for the small payloads
+        # the ZIP path also runs inline (<= 30 images); a larger request
+        # retries later instead of hanging a web worker (JD2-A-002).
         import logging
 
-        logging.getLogger(__name__).warning(
-            "Celery broker unavailable, running analyze_simulations synchronously"
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "Celery broker unavailable for analyze_simulations (%d images)",
+            total_images,
         )
-        result = analyze_simulations_task(  # pyright: ignore[reportFunctionMemberAccess]
-            **task_kwargs
-        )
+        if total_images > MAX_SYNC_IMAGES:
+            return Response(
+                {
+                    "detail": (
+                        "Analysis queue unavailable. Retry once the worker "
+                        "queue is back — this request exceeds the inline limit "
+                        f"({MAX_SYNC_IMAGES} images)."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        try:
+            result = analyze_simulations_task(  # pyright: ignore[reportFunctionMemberAccess]
+                **task_kwargs
+            )
+        except Exception as exc:  # noqa: BLE001 — surface as 400 per sibling paths
+            logger.exception("Synchronous analyze_simulations fallback failed")
+            return Response(
+                {"detail": f"Batch analysis failed: {exc!s}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response({"status": "done", **result}, status=status.HTTP_200_OK)
