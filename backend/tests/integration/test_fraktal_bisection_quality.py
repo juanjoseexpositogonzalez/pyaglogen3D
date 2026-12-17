@@ -374,7 +374,7 @@ class TestFraktalBisectionQualityPipeline:
         assert qualities.count("failed") == 1
 
     def test_csv_export_has_all_5_diagnostic_columns(self) -> None:
-        """CSV header includes all 5 new diagnostic columns."""
+        """CSV header includes all 5 new diagnostic columns + npo_corrected."""
         csv_body = build_batch_csv(self.batch, decimal=".", delimiter=",")
         reader = csv.reader(io.StringIO(csv_body))
         header = next(reader)
@@ -385,8 +385,9 @@ class TestFraktalBisectionQualityPipeline:
             "bisection_residual",
             "failure_reason",
             "df_estimate",
+            "npo_corrected",  # #449: appended
         ]
-        assert header[-5:] == expected
+        assert header[-6:] == expected
 
     def test_csv_converged_row_has_diagnostic_values(self) -> None:
         """Converged image row in CSV carries all 5 diagnostic values."""
@@ -396,8 +397,9 @@ class TestFraktalBisectionQualityPipeline:
 
         # Row 1 = first image (converged, index=0)
         data = rows[1]
-        assert data[-5] == "converged"
-        assert data[-4] == "10"  # bisection_iterations
-        assert data[-3] == "0.01"  # bisection_residual
-        assert data[-2] == "none"  # failure_reason
-        assert data[-1] == "1.8"  # df_estimate (1.80)
+        assert data[-6] == "converged"
+        assert data[-5] == "10"  # bisection_iterations
+        assert data[-4] == "0.01"  # bisection_residual
+        assert data[-3] == "none"  # failure_reason
+        assert data[-2] == "1.8"  # df_estimate (1.80)
+        assert data[-1] == ""  # npo_corrected NULL → empty (#449)

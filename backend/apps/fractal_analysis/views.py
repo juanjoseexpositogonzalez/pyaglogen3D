@@ -565,6 +565,13 @@ def _build_batch_response(
                 "r_squared": json_safe_float(r.get("r_squared")),
                 "n_particles_counted": r.get("n_particles_counted"),
                 "rg_nm": json_safe_float(r.get("rg_nm")),
+                # #433 round-1 JD fix (JD-A-001): the per-image dpo is part
+                # of the R3 contract — without it the batch-level field
+                # (the starting hint) is the only dpo on the wire and
+                # per-image provenance is unobservable end to end.
+                "dpo_used": json_safe_float(  # type: ignore[no-untyped-call]
+                    r.get("dpo_used")
+                ),
                 "error": r.get("error"),
                 # PYA-13: bisection diagnostic fields from engine result.
                 # Fix round F3: builder 1 derives quality with the SAME rule
@@ -578,6 +585,11 @@ def _build_batch_response(
                 "bisection_residual": json_safe_float(r.get("bisection_residual")),
                 "failure_reason": r.get("failure_reason"),
                 "df_estimate": json_safe_float(r.get("df_estimate")),
+                # #449: occlusion-corrected count (additive; None for
+                # failed/voxel/out-of-domain). npo_visual above is unchanged.
+                "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                    r.get("npo_corrected")
+                ),
             }
         )
 
@@ -585,6 +597,9 @@ def _build_batch_response(
     stats["kf"] = compute_metric_stats(images_out, "prefactor")
     stats["rg"] = compute_metric_stats(images_out, "rg_nm")
     stats["npo"] = compute_metric_stats(images_out, "n_particles_counted")
+    # #449: view-mean aggregation over corrected rows — same
+    # population rule as the engine batch aggregate (non-null only).
+    stats["npo_corrected"] = compute_metric_stats(images_out, "npo_corrected")
     # Fix round F4: builder 1 (sync/async live payload) must carry the
     # failed-image counter so the frontend bulk re-analyze button is
     # visible without a reload (builders 2/3 already emit it from DB).
@@ -873,6 +888,13 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
             "r_squared": json_safe_float(img.r_squared),
             "n_particles_counted": img.n_particles_counted,
             "rg_nm": json_safe_float(img.rg_nm),
+            # #442 round-1 JD fix (JD-A-001): the per-image dpo this row
+            # actually used — the DB-serialized payload serves the async
+            # path and the failed-image re-analysis, where the frontend
+            # column would otherwise print the batch hint everywhere.
+            "dpo_used": json_safe_float(
+                img.dpo_used
+            ),  # type: ignore[no-untyped-call]
             "error": img.error or None,
             # PYA-13: bisection diagnostic fields.
             "quality": img.quality,
@@ -880,6 +902,11 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
             "bisection_residual": json_safe_float(img.bisection_residual),
             "failure_reason": img.failure_reason,
             "df_estimate": json_safe_float(img.df_estimate),
+            # #449: occlusion-corrected count (additive; None for legacy
+            # and out-of-domain rows). Raw visual count above is unchanged.
+            "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                img.npo_corrected
+            ),
         }
         for img in images
     ]
@@ -925,6 +952,9 @@ def _serialize_batch_from_db(batch_id: str) -> dict | None:
         "kf": compute_metric_stats(images_out, "prefactor"),
         "rg": compute_metric_stats(images_out, "rg_nm"),
         "npo": compute_metric_stats(images_out, "n_particles_counted"),
+        # #449: view-mean aggregation over corrected rows (same
+        # population rule as the engine batch aggregate — non-null only).
+        "npo_corrected": compute_metric_stats(images_out, "npo_corrected"),
         "n_converged": batch.images.filter(quality="converged").count(),
         "n_approximate": batch.images.filter(quality="approximate").count(),
         "n_excluded": batch.images.filter(quality="excluded").count(),
@@ -1043,6 +1073,8 @@ def batch_detail_view(
             "dpo_used": img.dpo_used,
             "quality": img.quality,
             "df_estimate": json_safe_float(img.df_estimate),  # type: ignore[no-untyped-call]
+            # #449: occlusion-corrected count (additive).
+            "npo_corrected": json_safe_float(img.npo_corrected),  # type: ignore[no-untyped-call]
         }
         for img in images
     ]
@@ -1096,6 +1128,8 @@ def batch_detail_view(
         "kf": compute_metric_stats(images_data, "prefactor"),
         "rg": compute_metric_stats(images_data, "rg_nm"),
         "npo": compute_metric_stats(images_data, "n_particles_counted"),
+        # #449: view-mean aggregation over corrected rows.
+        "npo_corrected": compute_metric_stats(images_data, "npo_corrected"),
         # PYA-13 T3.5: quality counters.
         "n_converged": n_converged,
         "n_approximate": n_approximate,
@@ -1193,6 +1227,9 @@ def batch_image_detail_view(
             "bisection_residual": json_safe_float(img.bisection_residual),
             "failure_reason": img.failure_reason,
             "df_estimate": json_safe_float(img.df_estimate),
+            "npo_corrected": json_safe_float(  # type: ignore[no-untyped-call]
+                img.npo_corrected
+            ),
             "prev_index": prev_index,
             "next_index": next_index,
             "total_count": total,
@@ -1283,12 +1320,19 @@ def batch_image_reanalyze_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Create a persistent FraktalAnalysis row with inherited dpo from batch
+    # Create a persistent FraktalAnalysis row with the image's OWN dpo
+    # (#433 round-1 JD fix, JD-A-003/JD-B-002): a per-image-calibrated
+    # batch's batch-level dpo_used is the starting hint (possibly 0.0 in
+    # the default autocalibrate flow) — the deterministic re-run Q3
+    # locked must use what this image actually calibrated, which is
+    # persisted on the row. Legacy/zero values fall back to the batch
+    # level (pre-#433 batches).
+    img_dpo = img.dpo_used if img.dpo_used and img.dpo_used > 0 else batch.dpo_used
     analysis = FraktalAnalysis.objects.create(
         project_id=project_pk,
         model=batch.algorithm,
         npix=batch.pixels_per_100nm,
-        dpo=batch.dpo_used,
+        dpo=img_dpo,
         original_image=png_bytes,
         original_filename=img.filename,
         original_content_type="image/png",

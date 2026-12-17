@@ -140,6 +140,9 @@ BATCH_IMAGE_COLUMNS: list[str] = [
     "bisection_residual",
     "failure_reason",
     "df_estimate",
+    # #449: occlusion-corrected count (appended for backwards compat;
+    # empty for legacy and out-of-domain rows).
+    "npo_corrected",
 ]
 
 
@@ -177,6 +180,8 @@ def build_batch_csv(
             img.bisection_residual,
             img.failure_reason or "",
             img.df_estimate,
+            # #449: occlusion-corrected count (additive; None → empty).
+            img.npo_corrected,
         ]
         write_localized_row(writer, row, decimal)
 

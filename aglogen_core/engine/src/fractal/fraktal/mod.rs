@@ -11,6 +11,7 @@ pub mod batch;
 pub mod bisection;
 pub mod granulated_2012;
 pub mod image_processing;
+pub mod npo_correction;
 pub mod params;
 pub mod result;
 pub mod voxel_2018;

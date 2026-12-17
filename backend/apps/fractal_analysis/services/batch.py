@@ -604,6 +604,14 @@ def persist_batch_results(
         engine_error = result.get("error")
         quality = "failed" if engine_error else engine_quality
 
+        # #433 round-1 JD fix (JD-A-001): persist the dpo THIS image
+        # actually used — under per-image calibration the batch-level
+        # `dpo_used` is the starting hint, not a value any image
+        # necessarily used. Falls back to the batch value for pre-#433
+        # callers that don't emit the per-image field.
+        row_dpo = result.get("dpo_used")
+        row_dpo_used = float(row_dpo) if row_dpo else dpo_used
+
         rows.append(
             FraktalBatchImage(
                 batch=batch,
@@ -624,7 +632,14 @@ def persist_batch_results(
                 rg_nm=json_safe_float(  # type: ignore[no-untyped-call]
                     result.get("rg_nm")
                 ),
-                dpo_used=dpo_used,
+                # #449: occlusion-corrected count — additive, None for
+                # failed/voxel/out-of-domain rows. The raw visual count
+                # above stays unchanged and remains the rejection route.
+                npo_corrected=json_safe_float(  # type: ignore[no-untyped-call]
+                    result.get("npo_corrected")
+                ),
+                # #433 round-1 JD fix: the per-image dpo resolved above.
+                dpo_used=row_dpo_used,
                 error=engine_error or "",
                 image_png=png_bytes,
                 png_scientific_bytes=sci_bytes,
@@ -698,8 +713,11 @@ def reanalyze_failed_images(
     re-rasterization — the PNG endpoint serves ``Cache-Control: immutable``
     and canonical persistence requires hash-equal bytes),
     ``analysis_input_variant`` (reused as engine input), ``filename``,
-    ``azimuth``, ``elevation``, ``index``. Inputs: ``dpo = batch.dpo_used``,
-    ``autocalibrate_dpo = False``.
+    ``azimuth``, ``elevation``, ``index``. Inputs (#433): ``dpo =
+    batch.dpo_used`` rides as the fallback hint; ``autocalibrate_dpo``
+    MIRRORS the batch's own mode — a per-image-calibrated batch
+    (``autocalibrate_source == "per_image"``) re-calibrates its failed
+    rows per image; manual/legacy batches keep their fixed dpo.
 
     Calibration: uses the persisted per-image ``pixels_per_100nm`` when
     present, else the batch scale; the batch-level ``calibration_source`` is
@@ -774,10 +792,18 @@ def reanalyze_failed_images(
     analyze_per_image_scale = getattr(  # noqa: B009
         aglogen_core, "analyze_fraktal_batch_per_image_scale"
     )
+    # #433 round-1 JD fix (JD-A-002/JD-B-001): mirror the batch's own
+    # calibration mode instead of forcing manual. A per-image-calibrated
+    # batch (source "per_image") re-runs per-image calibration on its
+    # failed rows with the batch's dpo as the fallback hint; a manual
+    # batch keeps its fixed dpo. Forcing manual here fed the failed rows
+    # the batch-level hint (0.0 in the default autocalibrate flow) and
+    # deterministically re-failed them — a silent no-op of R13.
+    per_image_mode = batch.autocalibrate_source == "per_image"
     rust_result = analyze_per_image_scale(
         images,
         scales,
-        False,
+        per_image_mode,
         batch.dpo_used,
         batch.algorithm,
         input_variants=input_variants,
@@ -794,6 +820,7 @@ def reanalyze_failed_images(
         "rg_nm",
         "quality",
         "df_estimate",
+        "npo_corrected",
         "bisection_iterations",
         "bisection_residual",
         "failure_reason",
@@ -832,6 +859,13 @@ def reanalyze_failed_images(
             row.quality = quality
             row.df_estimate = json_safe_float(  # type: ignore[no-untyped-call]
                 result.get("df_estimate")
+            )
+            # #449 (JD-A round 1, spec R2): same population rule as
+            # persist_batch_results — in-domain granulated-2012 success
+            # stores the corrected count; still-failed / voxel /
+            # out-of-domain rows store NULL.
+            row.npo_corrected = json_safe_float(  # type: ignore[no-untyped-call]
+                result.get("npo_corrected")
             )
             row.bisection_iterations = result.get("bisection_iterations")
             row.bisection_residual = json_safe_float(  # type: ignore[no-untyped-call]

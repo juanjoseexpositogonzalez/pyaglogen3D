@@ -78,6 +78,10 @@ within tolerance 0.0001.
 
 ### "Autocalibrate" in Batch Context
 
+> Superseded by #433/#443: R3 now mandates per-image calibration
+> (the one-shot description below is the historical contract the
+> exploration observed).
+
 The batch autocalibrate is a ONE-SHOT operation per R3 of the spec:
 1. Try `image[0]` — segment, find particles, estimate dpo
 2. If that fails → try `image[N/2]`
