@@ -1755,3 +1755,122 @@ export async function pollProjectionsStatus(
   )
 }
 
+
+// ---------------------------------------------------------------------------
+// #456 — direct simulation FRAKTAL analysis (server-side projections)
+// ---------------------------------------------------------------------------
+
+export type AnalyzeSimulationsMode = 'grid' | 'fibonacci'
+
+export interface AnalyzeSimulationsConfig {
+  img_size?: number
+  az_step?: number
+  el_step?: number
+  n?: number
+}
+
+export interface AnalyzeSimulationsRequest {
+  simulation_ids: string[]
+  mode: AnalyzeSimulationsMode
+  config?: AnalyzeSimulationsConfig
+  algorithm?: FraktalBatchAlgorithm
+}
+
+export interface AnalyzeSimulationsBatchRef {
+  sim_id: string
+  batch_id: string | null
+  n_images: number
+}
+
+/** 202 queued response, or the 200 synchronous fallback outcome (broker down). */
+export interface AnalyzeSimulationsJobResponse {
+  job_id?: string
+  status: string
+  total_sims?: number
+  total_images?: number
+  batches?: AnalyzeSimulationsBatchRef[]
+  failed_sims?: Array<{ sim_id: string; error: string }>
+  successful_sims?: number
+}
+
+export interface AnalyzeSimulationsOutcome {
+  status: 'done'
+  batches?: AnalyzeSimulationsBatchRef[]
+  failed_sims?: Array<{ sim_id: string; error: string }>
+  total_sims?: number
+  successful_sims?: number
+}
+
+export async function triggerAnalyzeSimulations(
+  projectId: string,
+  studyId: string,
+  body: AnalyzeSimulationsRequest
+): Promise<AnalyzeSimulationsJobResponse> {
+  const res = await authFetch(
+    `${API_BASE}/projects/${projectId}/studies/${studyId}/fraktal/analyze-simulations/`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  )
+
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw new ApiError(
+      error.detail || error.message || 'Analyze simulations failed',
+      res.status,
+      error.details
+    )
+  }
+
+  return res.json()
+}
+
+export async function pollAnalyzeSimulationsStatus(
+  jobId: string,
+  onProgress?: (
+    progress: number,
+    current: number,
+    total: number,
+    stage?: string
+  ) => void,
+  pollIntervalMs = 2000,
+  maxWaitMs = 60 * 60 * 1000
+): Promise<AnalyzeSimulationsOutcome> {
+  const startedAt = Date.now()
+  const statusUrl = `${API_BASE}/fraktal-status/${jobId}/`
+
+  while (Date.now() - startedAt < maxWaitMs) {
+    const statusRes = await authFetch(statusUrl)
+    if (!statusRes.ok) {
+      throw new ApiError(
+        `Analysis status check failed (HTTP ${statusRes.status})`,
+        statusRes.status
+      )
+    }
+
+    const body = await statusRes.json().catch(() => ({}))
+
+    if (body.status === 'done') {
+      return body as AnalyzeSimulationsOutcome
+    }
+
+    if (body.status === 'failed') {
+      throw new ApiError(body.error || 'Analyze simulations failed', 500)
+    }
+
+    if (body.status === 'processing' && onProgress) {
+      onProgress(
+        typeof body.progress === 'number' ? body.progress : 0,
+        typeof body.current === 'number' ? body.current : 0,
+        typeof body.total === 'number' ? body.total : 0,
+        typeof body.stage === 'string' ? body.stage : undefined
+      )
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+  }
+
+  throw new ApiError('Analyze simulations timed out (> 60 minutes)', 408)
+}

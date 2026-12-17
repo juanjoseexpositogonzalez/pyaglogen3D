@@ -33,13 +33,15 @@ Approved 2026-12-17 (`status:approved` on GitHub #456, Jira **AGLO-49**). Branch
 
 ## Tasks
 
-- [ ] **T1** (R1, R2, R3, R4) — backend: `services/simulation_projections.py`
+- [x] **T1** (R1, R2, R3, R4) — backend: `services/simulation_projections.py`
   (directions + dual render + per-image scale), `tasks.analyze_simulations_task`,
   `views.analyze_simulations_view`, URL.
-- [ ] **T2** (R1, R3, R4, R5) — backend tests.
-- [ ] **T3** (R8) — OpenSpec delta.
-- [ ] **T4** (R6) — frontend: api client, `AnalyzeSimulationsPanel`, wire both
-  pages + tests.
+- [x] **T2** (R1, R3, R4, R5) — backend tests.
+- [x] **T3** (R8) — OpenSpec delta.
+- [x] **T4** (R6) — frontend: api client (`triggerAnalyzeSimulations` /
+  `pollAnalyzeSimulationsStatus`), `AnalyzeSimulationsPanel`,
+  `AnalyzeSimulationsStudySection` (study picker) wired into `/batch` and
+  `/fraktal/batch`; 5 panel tests + the two page suites updated.
 - [ ] **T5** — PR chain (backend, frontend), CI, dual JD, merge, close, AGLO-49,
   cleanup.
 
