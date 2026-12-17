@@ -820,6 +820,7 @@ def reanalyze_failed_images(
         "rg_nm",
         "quality",
         "df_estimate",
+        "npo_corrected",
         "bisection_iterations",
         "bisection_residual",
         "failure_reason",
@@ -858,6 +859,13 @@ def reanalyze_failed_images(
             row.quality = quality
             row.df_estimate = json_safe_float(  # type: ignore[no-untyped-call]
                 result.get("df_estimate")
+            )
+            # #449 (JD-A round 1, spec R2): same population rule as
+            # persist_batch_results — in-domain granulated-2012 success
+            # stores the corrected count; still-failed / voxel /
+            # out-of-domain rows store NULL.
+            row.npo_corrected = json_safe_float(  # type: ignore[no-untyped-call]
+                result.get("npo_corrected")
             )
             row.bisection_iterations = result.get("bisection_iterations")
             row.bisection_residual = json_safe_float(  # type: ignore[no-untyped-call]

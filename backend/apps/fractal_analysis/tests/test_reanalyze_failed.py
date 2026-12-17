@@ -124,6 +124,7 @@ def _fake_engine_result(
                     "prefactor": None,
                     "r_squared": None,
                     "n_particles_counted": None,
+                    "npo_corrected": None,
                     "dpo_used": 25.0,
                     "rg_nm": None,
                     "error": "Bisection failed",
@@ -142,6 +143,7 @@ def _fake_engine_result(
                     "prefactor": 1.5,
                     "r_squared": 0.99,
                     "n_particles_counted": 40,
+                    "npo_corrected": 61.4,
                     "dpo_used": 25.0,
                     "rg_nm": 150.0,
                     "error": None,
@@ -780,3 +782,77 @@ class TestFirstAnalysisPixelsPer100nmWriter:
 
         with pytest.raises(ValueError, match="not found"):
             reanalyze_failed_batch_task(missing_id)  # pyright: ignore[reportCallIssue]
+
+
+# ---------------------------------------------------------------------------
+# #449 — re-analysis persists npo_corrected (spec R2 population rule)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestReanalyzeNpoCorrected:
+    """#449 (JD-A round 1): a failed row that succeeds on re-analysis is a
+    successful granulated-2012 run — R2 says its npo_corrected MUST be
+    populated from the engine result, with NULL only for still-failed /
+    out-of-domain rows. The bug: the re-analysis UPDATE never touched the
+    column, so the row stayed NULL forever (re-analysis only re-selects
+    quality == "failed", so the value could never be backfilled later)."""
+
+    def test_success_persists_npo_corrected(self) -> None:
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _make_row(batch, 0, quality="failed")
+        _make_row(batch, 1, quality="failed")
+
+        from apps.fractal_analysis.services.batch import reanalyze_failed_images
+
+        with patch(
+            "aglogen_core.analyze_fraktal_batch_per_image_scale",
+            return_value=_fake_engine_result(2),
+        ):
+            reanalyze_failed_images(batch)
+
+        for row in batch.images.order_by("index"):
+            assert row.npo_corrected == 61.4
+
+    def test_still_failed_stays_null(self) -> None:
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _make_row(batch, 0, quality="failed")
+        _make_row(batch, 1, quality="failed")
+
+        from apps.fractal_analysis.services.batch import reanalyze_failed_images
+
+        with patch(
+            "aglogen_core.analyze_fraktal_batch_per_image_scale",
+            return_value=_fake_engine_result(2, n_still_failed=2),
+        ):
+            reanalyze_failed_images(batch)
+
+        for row in batch.images.order_by("index"):
+            assert row.quality == "failed"
+            assert row.npo_corrected is None
+
+    def test_legacy_row_without_engine_field_stays_null(self) -> None:
+        """An engine result that predates #449 (no npo_corrected key) must
+        leave the column NULL, not crash — json_safe_float(None) is None."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _make_row(batch, 0, quality="failed")
+
+        from apps.fractal_analysis.services.batch import reanalyze_failed_images
+
+        legacy = _fake_engine_result(1)
+        legacy["results"][0].pop("npo_corrected")
+        with patch(
+            "aglogen_core.analyze_fraktal_batch_per_image_scale",
+            return_value=legacy,
+        ):
+            reanalyze_failed_images(batch)
+
+        row = batch.images.get(index=0)
+        assert row.quality == "converged"
+        assert row.npo_corrected is None

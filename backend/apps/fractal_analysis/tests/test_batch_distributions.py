@@ -866,3 +866,56 @@ class TestNpoCorrectedBuilders:
         body = resp.json()
         assert body["images"][0]["npo_corrected"] == pytest.approx(384.2)
         assert body["stats"]["npo_corrected"]["mean"] == pytest.approx(384.2)
+
+    def test_drill_down_carries_npo_corrected(self) -> None:
+        """#449 (JD round 1, both judges): the drill-down image-detail
+        endpoint (Scenario 3.6) must expose npo_corrected for a corrected
+        row — the only response surface of the change that had no test."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    "npo_corrected": 384.2,
+                },
+            ],
+        )
+
+        client = _authed_client(user)
+        resp = client.get(_image_detail_url(project.id, batch.id, 0))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["npo_corrected"] == pytest.approx(384.2)
+        # raw visual count unchanged alongside (contract: additive)
+        assert data["n_particles_counted"] == 320
+
+    def test_drill_down_legacy_row_serves_none(self) -> None:
+        """#449 (JD round 1): a pre-migration row (npo_corrected NULL)
+        must serve the field as null on the drill-down — no error, no
+        stale fallback."""
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        _add_images_with_rg(
+            batch,
+            [
+                {
+                    "fractal_dimension": 1.78,
+                    "prefactor": 1.4,
+                    "n_particles_counted": 320,
+                    "rg_nm": 152.3,
+                    # no npo_corrected key -> legacy NULL row
+                },
+            ],
+        )
+
+        client = _authed_client(user)
+        resp = client.get(_image_detail_url(project.id, batch.id, 0))
+        assert resp.status_code == 200
+        assert resp.json()["npo_corrected"] is None
