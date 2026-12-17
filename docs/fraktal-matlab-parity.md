@@ -19,14 +19,16 @@ de imagen + mismo `dpo` + mismo criterio de umbral → mismos `df`, `kf`,
 `npodf`, `rg` (dentro de la tolerancia del punto flotante).
 
 Las diferencias que se observan entre «el FRAKTAL de siempre» y «el análisis
-fractal de la plataforma» no salen del modelo. Salen de **cuatro capas que lo
-rodean**:
+fractal de la plataforma» no salen del modelo ni de la imagen. La imagen está
+**descartada como fuente de divergencia** (matización del owner, 2026-12-17):
+ambas plataformas generan las proyecciones de la misma manera, y ambas admiten
+además **fotografías externas** con la misma determinación de bordes, en
+principio. Quedan tres capas que rodean al cálculo:
 
-1. **Cómo se genera la imagen** (render, escala, umbral) — capas de entrada;
-2. **Cómo se calibra** (`dpo` automático vs. fijo);
-3. **Qué campo se reporta** (la plataforma reporta el conteo del detector
+1. **Cómo se calibra** (`dpo` automático vs. fijo);
+2. **Qué campo se reporta** (la plataforma reporta el conteo del detector
    visual, no el `npodf` del modelo);
-4. **La física compartida del problema 2D** (solapamiento de primarias),
+3. **La física compartida del problema 2D** (solapamiento de primarias),
    que subestima el conteo **también en MATLAB**: eso no es una divergencia,
    es el fenómeno que #449 corrigió del lado del reporting.
 
@@ -36,10 +38,11 @@ corregidas (#452, #453), y hoy están pineadas por tests. La historia completa
 está en §5.
 
 **Regla práctica para el TFM**: cualquier comparación MATLAB ↔ plataforma
-solo es válida si se declara explícitamente (a) qué imágenes exactas entran
-a cada lado, (b) qué `dpo` usa cada lado, (c) qué campo se compara
-(`npo_visual` vs `npodf` vs `npo_corrected`). Sin esas tres declaraciones,
-«distinto» no significa nada.
+parte de la misma imagen (proyección generada — idéntica por construcción —
+o la misma fotografía) y solo es interpretable si se declara explícitamente
+**(a)** qué `dpo` usa cada lado y **(b)** qué campo se compara (`npo_visual`
+vs `npodf` vs `npo_corrected`). Sin esas dos declaraciones, «distinto» no
+significa nada.
 
 ---
 
@@ -73,15 +76,17 @@ una decisión registrada (preservar la paridad fue condición firmada de #449).
 
 **Condiciones exactas para resultados idénticos:**
 
-1. **Mismos bytes de imagen** entrando al motor (no «el mismo aglomerado
-   renderizado por cada lado»: los mismos píxeles).
+1. **La misma imagen a ambos lados** — garantizado por construcción cuando
+   la proyección la generan las plataformas (ambas generan igual), o cuando
+   es la misma fotografía externa (ambas la admiten igual).
 2. **Mismo `dpo`** (diámetro de primaria, en nm) y mismo modo de calibración.
-3. **Mismo umbral**: la plataforma feedea PNG científico binarizado o PNG de
-   presentación con Otsu; el estudio usa su propia máscara.
+3. **La misma vía de entrada** (proyección generada o fotografía externa):
+   los detalles de determinación de bordes son, en principio, los mismos en
+   ambas plataformas.
 
 Bajo esas condiciones, `df`, `kf`, `npodf` y `rg` coinciden con MATLAB dentro
 de la tolerancia del punto flotante. Una precisión honesta para el TFM: no
-espereís *bit-identical* — f64 con las mismas fórmulas, pero `pow`, orden de
+esperes *bit-identical* — f64 con las mismas fórmulas, pero `pow`, orden de
 operaciones e implementaciones de libm pueden diferir en los últimos dígitos.
 
 Lo que NO cubre la paridad (por diseño, §4): `npo_corrected` no existe en
@@ -93,26 +98,31 @@ box-counting mide otra cosa (§6).
 
 ## 4. Las cuatro capas de divergencia, con números medidos
 
-### 4.1 Capa 1 — La imagen no es la misma (render + umbral)
+### 4.1 Capa 1 — La imagen: DESCARTADA como divergencia
 
-La plataforma renderiza sus propias proyecciones; el estudio MATLAB renderiza
-con `create2DImages.m`. Dos efectos medidos:
+Matización del owner (2026-12-17): **ambas plataformas generan las
+proyecciones de la misma manera**, y ambas admiten además **fotografías
+externas** (p. ej. microscopía) con los detalles de determinación de bordes,
+en principio, idénticos. La imagen que entra al motor no es fuente de
+divergencia MATLAB↔plataforma: mismo aglomerado + mismo ángulo → mismos
+píxeles a ambos lados; una misma fotografía la ven igual las dos.
 
-- **Escala de render**: el pipeline de la plataforma renderiza a una escala
-  que infla longitudes ~1/0.744 respecto de la «escala verdadera» del estudio
-  (hallazgo #434/#449; los *ratios adimensionales* son invariantes a la
-  escala — verificado < 1e-12 — pero los absolutos en nm no).
-- **Umbral y halo**: el PNG de presentación trae anti-aliasing de matplotlib;
-  el estudio usa máscara propia. El fix del detector (PYA-9, ya en el engine)
-  cuantificó el efecto del AA sobre la calibración: halo AA ~×1.2, fusión NMS
-  ~×2, selección top-30% ~×1.3 → un `dpo` real de 25 nm se reportaba como
-  ~54 nm (×2.16) cuando el detector autocalibraba sobre PNG de presentación.
-  Por eso el pipeline actual prefiere el PNG científico binarizado (sin AA)
-  como entrada del detector.
+Lo que sí queda documentado como historia INTERNA de la plataforma (no como
+divergencia entre plataformas):
 
-**Consecuencia**: comparar df/npodf entre «render propio» y «render del
-estudio» mezcla el algoritmo con el preprocesamiento. No es una comparación
-de algoritmos.
+- **Fix del detector (PYA-9)**: el dpo autocalibrado sobre PNG de
+  presentación se sobreestimaba ~×2.16 (halo AA ~×1.2, fusión NMS ~×2,
+  selección top-30% ~×1.3 → dpo real 25 nm reportado como ~54 nm). Es sesgo
+  de la CAPA 2 (autocalibración) dentro de la plataforma, no de la imagen
+  en sí; con dpo conocido o PNG científico desaparece
+  (docs/fraktal-detector-fix.md).
+- **Modos de escala de render**: los *ratios adimensionales* son
+  invariantes a la escala (verificado < 1e-12); los absolutos en nm
+  requieren el mismo modo de escala
+  (docs/projection-scale-and-render-modes.md).
+
+**Consecuencia**: la comparación MATLAB↔plataforma sobre las mismas imágenes
+es legítima de entrada; no hay «efecto fotografía» ni «efecto bordes».
 
 ### 4.2 Capa 2 — La calibración no es la misma (dpo)
 
@@ -239,7 +249,9 @@ plataforma).
   (regla: `npo_corrected` es `null` para voxel por contrato).
 - **Absolutos en nm entre renders distintos**: solo los ratios adimensionales
   son invariantes a la escala de render (verificado < 1e-12); los absolutos
-  requieren la misma escala (capa 1).
+  requieren el mismo modo de escala de render (interna de la plataforma,
+  docs/projection-scale-and-render-modes.md — no una divergencia entre
+  plataformas).
 
 ## 7. Cómo reproducir las comparaciones (instrumentos)
 
@@ -261,10 +273,10 @@ Salidas preservadas de la entrega #449: `/tmp/np0_449_t5_v2/gates.json`
 
 | Comparación | ¿Válida? | Resultado esperado |
 |---|---|---|
-| Mismo PNG + mismo dpo + mismo umbral: df/kf/npodf | Sí | Idénticos (tolerancia float); bugs históricos Akf/rg ya corregidos (#452/#453) |
+| Misma imagen (proyección o fotografía) + mismo dpo: df/kf/npodf | Sí | Idénticos (tolerancia float); bugs históricos Akf/rg ya corregidos (#452/#453) |
 | `npo_visual` plataforma vs. conteo visual MATLAB | Sí | Idénticos en la misma imagen; **ambos** subestiman np0 (física 2D) |
 | `npo_corrected` vs. MATLAB | No aplica | MATLAB no lo tiene: corrección aditiva de reporting (#449), fuera del modelo |
-| Render propio vs. render del estudio | Solo con declaración explícita | Difiere por escala (0.744) y umbral — capas 1, no el algoritmo |
+| Fotografías reales (microscopía) vs. proyecciones sintéticas del estudio | Solo con declaración explícita | Naturaleza de imagen distinta y dpo verdadero desconocido (autocalibración obligada); el algoritmo es el mismo |
 | dpo autocalibrado vs. dpo fijo | Solo con declaración explícita | Difiere; la autocalibración crece con N (19.7→32.2 nm) |
 | FRAKTAL vs. box-counting | No | Algoritmos distintos midiendo cosas distintas |
 | Granulado 2012 vs. voxel 2018 | No | Algoritmos distintos de la propia referencia |
