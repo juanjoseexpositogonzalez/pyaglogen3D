@@ -8,6 +8,7 @@ import { studiesApi, pollBoxCountingJobStatus, ApiError } from '@/lib/api'
 import { PageHeader } from '@/components/kit/PageHeader'
 import { Panel } from '@/components/kit/Panel'
 import { BatchSimulationForm, BatchResultsTable, BatchProjectionExportPanel } from '@/components/batch'
+import { AnalyzeSimulationsPanel } from '@/components/fraktal/AnalyzeSimulationsPanel'
 import { SinteringWarning } from '@/components/batch/SinteringWarning'
 import {
   RELAUNCH_REFUSAL_MESSAGE,
@@ -489,6 +490,23 @@ export default function BatchSimulationsPage({
                           studyResults.base_parameters,
                         ),
                         status: r.status,
+                      }))}
+                  />
+                )}
+                {/* #456 — direct simulation FRAKTAL analysis (one batch per sim) */}
+                {studyResults.results.filter((r) => r.status === 'completed').length > 0 && (
+                  <AnalyzeSimulationsPanel
+                    projectId={id}
+                    studyId={selectedStudyId}
+                    simulations={studyResults.results
+                      .filter((r) => r.status === 'completed')
+                      .map((r) => ({
+                        id: r.simulation_id,
+                        name: simulationLabel(
+                          r.parameters,
+                          studyResults.parameter_grid,
+                          studyResults.base_parameters,
+                        ),
                       }))}
                   />
                 )}

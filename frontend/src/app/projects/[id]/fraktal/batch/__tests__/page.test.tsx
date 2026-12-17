@@ -65,6 +65,18 @@ vi.mock('@/components/fraktal/FraktalBatchUpload', () => ({
   ),
 }))
 
+// #456 — the study-picker section owns its own react-query study fetch; this
+// suite has no query client, so the section is stubbed and its wiring asserted
+// through the project prop.
+vi.mock('@/components/fraktal/AnalyzeSimulationsStudySection', () => ({
+  AnalyzeSimulationsStudySection: (props: { projectId: string }) => (
+    <div
+      data-testid="analyze-simulations-study-stub"
+      data-project={props.projectId}
+    />
+  ),
+}))
+
 // Stub the summary so the sibling `[batchId]` route can be asserted on its own
 // frame, without the fetch, the results view or a query client.
 vi.mock('@/components/fraktal/FraktalBatchSummaryPage', () => ({
@@ -120,6 +132,9 @@ describe('FraktalBatchPage — frente 9 P5 sim-origin entry', () => {
     expect(stub.getAttribute('data-origin')).toBe('external')
     expect(stub.getAttribute('data-sim-id')).toBe('')
     expect(mockSimGet).not.toHaveBeenCalled()
+    // #456 — the direct-analysis section is mounted with the project id.
+    const section = screen.getByTestId('analyze-simulations-study-stub')
+    expect(section.getAttribute('data-project')).toBe('proj-1')
   })
 
   it('fetches sim and passes simulation prop when origin=simulation+sim_id', async () => {
