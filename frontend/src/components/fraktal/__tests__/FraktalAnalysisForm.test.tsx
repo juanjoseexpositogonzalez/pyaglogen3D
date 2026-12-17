@@ -189,12 +189,13 @@ describe('<FraktalAnalysisForm /> — design-system kit', () => {
     render(<FraktalAnalysisForm onSubmit={vi.fn()} simulations={[]} />)
 
     const toggle = screen.getByRole('button', { name: '3D Correction' })
+    // #451: the 3D correction is on by default (isotropic √(3/2) factor).
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    // Clicking it again returns to the on state, not to a third one.
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
-    // Clicking it again returns to the off state, not to a third one.
-    fireEvent.click(toggle)
-    expect(toggle.getAttribute('aria-pressed')).toBe('false')
   })
 })
 
@@ -226,7 +227,7 @@ describe('<FraktalAnalysisForm /> — behaviour that the migration must not chan
     expect(payload.npix).toBe(100)
     expect(payload.dpo).toBe(40)
     expect(payload.delta).toBe(1.1)
-    expect(payload.correction_3d).toBe(false)
+    expect(payload.correction_3d).toBe(true)
     expect(payload.pixel_min).toBe(10)
     expect(payload.pixel_max).toBe(240)
     expect(payload.npo_limit).toBe(5)

@@ -252,7 +252,7 @@ pub fn analyze_granulated_2012(
     // Step 3: Apply 3D correction if enabled
     let m = calculate_m_exponent(params.correction_3d, true, params.delta);
     let rg = if params.correction_3d {
-        apply_3d_correction_granulated(geometry.radius_of_gyration_nm, params.delta)
+        apply_3d_correction_granulated(geometry.radius_of_gyration_nm)
     } else {
         geometry.radius_of_gyration_nm
     };

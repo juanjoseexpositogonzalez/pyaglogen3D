@@ -257,11 +257,17 @@ pub fn calculate_geometry(
 
 /// Apply 3D correction to radius of gyration for granulated particles.
 ///
-/// Formula: Rg_3D = Rg_2D + (2.165 - 19.315*(δ-1)) × 10^-5 × Rg_2D^(2.928 + 5.414*(δ-1))
-pub fn apply_3d_correction_granulated(rg_2d: f64, delta: f64) -> f64 {
-    let a = (2.165 - 19.315 * (delta - 1.0)) * 1e-5;
-    let b = 2.928 + 5.414 * (delta - 1.0);
-    rg_2d + a * rg_2d.powf(b)
+/// Isotropic-projection correction: for an isotropic 3D aggregate
+/// (`<x^2> = <y^2> = <z^2>`) the projected silhouette's squared radius of
+/// gyration is 2/3 of the 3D value, so `Rg_3D = Rg_2D * sqrt(3/2)`.
+///
+/// Deliberate divergence from MATLAB's `dimfrac2012.m` empirical fit
+/// `Rg_3D = Rg_2D + (2.165 - 19.315*(δ-1)) * 10^-5 * Rg_2D^(2.928 + 5.414*(δ-1))`,
+/// which is only valid for small Rg_2D and diverges at large N (measured
+/// ratio 2.6 at np0=1000, GitHub #451); the geometric factor is valid across
+/// the whole range (corpus MAPE 14.9% -> 10.7%, bias -30.8 -> +5.1 nm).
+pub fn apply_3d_correction_granulated(rg_2d: f64) -> f64 {
+    rg_2d * (1.5_f64).sqrt()
 }
 
 /// Apply 3D correction to radius of gyration for voxel model.
@@ -527,12 +533,11 @@ mod tests {
     #[test]
     fn test_3d_correction_granulated() {
         let rg_2d = 100.0;
-        let delta = 1.1;
-        let rg_3d = apply_3d_correction_granulated(rg_2d, delta);
+        let rg_3d = apply_3d_correction_granulated(rg_2d);
 
-        // Should be slightly larger than 2D value
+        // Isotropic-projection factor: sqrt(3/2) = 1.224744871391589
+        assert!((rg_3d - rg_2d * 1.224744871391589).abs() < 1e-9);
         assert!(rg_3d > rg_2d);
-        // Sanity check: not too much larger
         assert!(rg_3d < rg_2d * 1.5);
     }
 

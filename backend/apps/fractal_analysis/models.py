@@ -167,8 +167,8 @@ class FraktalAnalysis(models.Model):
         help_text="Filling factor (1.0-1.5)",
     )
     correction_3d = models.BooleanField(
-        default=False,
-        help_text="Apply 3D correction to Rg",
+        default=True,
+        help_text="Apply 3D correction to Rg (isotropic projection factor sqrt(3/2))",
     )
     pixel_min = models.PositiveSmallIntegerField(
         default=10,
