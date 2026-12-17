@@ -16,7 +16,7 @@ chose the isotropic geometric correction over MATLAB's empirical paper formula.
 - **S3 — owner decision:** replace the empirical formula with the isotropic
   geometric projection factor `Rg_3D = Rg_2D × √(3/2)` (valid across the whole
   range; documented deliberate divergence from MATLAB). The `correction_3d`
-  default flip is **deferred** (out of the delivered PR, see L6).
+  default flip is **deferred** (out of the delivered PR, see T3/L5).
 - **S4 — effect on Df/npo in the production path:** mixed per size, better on
   the across-size mean (see T1 numbers — no "no regression" claim).
 
