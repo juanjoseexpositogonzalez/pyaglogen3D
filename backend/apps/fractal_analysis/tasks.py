@@ -930,3 +930,5 @@ def analyze_fraktal_batch_task(
         "batch_id": batch_id,
         "n_images": total,
     }
+
+from . import tasks_analyze_simulations  # noqa: E402,F401  # #456: Celery registration
