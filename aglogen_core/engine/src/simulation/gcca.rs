@@ -726,4 +726,25 @@ mod tests {
         // S(q→0) should approach N (=3 here)
         assert!(s_values[0] > 2.5);
     }
+
+    /// #460 S4: gcca per-primary sampling via the primary_size argument.
+    #[test]
+    fn test_gcca_primary_size_per_primary() {
+        use super::PrimarySizeDistribution;
+        let result = run_gcca_internal(
+            60,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+        );
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 50, "expected per-primary variation");
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
 }

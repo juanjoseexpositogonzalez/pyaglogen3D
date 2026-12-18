@@ -1146,7 +1146,15 @@ fn initialize_seed_clusters<R: Rng>(
     // When the low-Df fix is active and seed_type is Monomers, use the PC-generated
     // default pool (R23). Other seed types and the flag-off path are byte-identical
     // to the pre-fix algorithm (R24).
-    if use_low_df_fix && params.seed_type == SeedType::Monomers {
+    // #460 S4: the R23 PC pool is a monodisperse-scalar design (rp =
+    // mean_radius()); a per-primary distribution supersedes it by
+    // definition. The shortcut therefore applies only to the legacy path
+    // (primary_size None keeps R23/R24 byte-identity); Some falls through
+    // to the standard monomer path, which samples per primary.
+    if use_low_df_fix
+        && params.seed_type == SeedType::Monomers
+        && params.primary_size.is_none()
+    {
         // Fork a separate RNG stream so the main RNG state is NOT advanced (R24).
         let mut rng_pc = create_rng(seed ^ PC_SEED_RNG_SALT);
         return build_pc_seeds(
@@ -5662,5 +5670,49 @@ mod tests {
                 panic!("Expected contact even when target exceeds max");
             }
         }
+    }
+
+    // ── #460: primary_size delegation ───────────────────────────────────
+
+    /// #460 S4: None keeps the legacy path; Some delegates per-primary.
+    #[test]
+    fn test_primary_size_delegation() {
+        use crate::common::rng::create_rng;
+        use super::PrimarySizeDistribution;
+        let mut rng = create_rng(11);
+
+        let legacy = TunableCcParams { radius_min: 0.8, radius_max: 1.2, ..TunableCcParams::default() };
+        let r = legacy.random_radius(&mut rng);
+        assert!((0.8..=1.2).contains(&r), "legacy range sampling");
+
+        let dist = TunableCcParams { primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }), ..TunableCcParams::default() };
+        let r = dist.random_radius(&mut rng);
+        assert!((0.5..=0.6).contains(&r), "Some must override the legacy range");
+        assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
+    }
+
+    /// #460 S4 precedence: primary_size overrides the PYA-15 per-run pin.
+    /// With primary_size=Some(Normal) AND dpo_distribution=Uniform, radii
+    /// must vary per-primary (the per-run pin would make them all equal).
+    #[test]
+    fn test_primary_size_overrides_per_run_dpo_pin() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 120,
+            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            dpo_distribution: DpoDistribution::Uniform { min: 0.8, max: 1.2 },
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 100,
+            "per-primary sampling expected (S4), got {} distinct radii of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
     }
 }

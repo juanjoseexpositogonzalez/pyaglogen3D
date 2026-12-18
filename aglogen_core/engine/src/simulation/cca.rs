@@ -571,4 +571,23 @@ mod tests {
         assert!(min_r >= 0.8 - 1e-10);
         assert!(max_r <= 1.2 + 1e-10);
     }
+
+    // ── #460: primary_size delegation ───────────────────────────────────
+
+    /// #460 S4: None keeps the legacy path; Some delegates per-primary.
+    #[test]
+    fn test_primary_size_delegation() {
+        use crate::common::rng::create_rng;
+        use super::PrimarySizeDistribution;
+        let mut rng = create_rng(11);
+
+        let legacy = CcaParams { radius_min: 0.8, radius_max: 1.2, ..CcaParams::default() };
+        let r = legacy.random_radius(&mut rng);
+        assert!((0.8..=1.2).contains(&r), "legacy range sampling");
+
+        let dist = CcaParams { primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }), ..CcaParams::default() };
+        let r = dist.random_radius(&mut rng);
+        assert!((0.5..=0.6).contains(&r), "Some must override the legacy range");
+        assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
+    }
 }
