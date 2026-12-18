@@ -17,6 +17,7 @@ use super::metrics::{
     calculate_porosity, calculate_radius_of_gyration,
 };
 use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// Ballistic aggregation parameters.
@@ -29,6 +30,11 @@ pub struct BallisticParams {
     pub launch_distance_factor: f64,
     pub max_ray_steps: usize,
     pub sintering: SinteringDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy `radius_min`/`radius_max` path, bit-for-bit. `Some`
+    /// replaces the per-run uniform with per-primary sampling (real
+    /// polydispersity, S4).
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for BallisticParams {
@@ -41,6 +47,7 @@ impl Default for BallisticParams {
             launch_distance_factor: 2.0,
             max_ray_steps: 10000,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -53,6 +60,11 @@ impl BallisticParams {
 
     /// Generate a random radius within the range.
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution replaces the legacy
+        // range (uniform-only). None keeps the legacy path untouched.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -62,6 +74,9 @@ impl BallisticParams {
 
     /// Get the mean radius for calculations.
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }

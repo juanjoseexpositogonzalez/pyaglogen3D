@@ -1564,6 +1564,8 @@ fn run_gcca(
         strategy,
         max_placement_attempts,
         seed,
+        // #460: binding kwarg arrives in T1b; legacy callers pass None.
+        None,
     );
     Ok(result.into())
 }

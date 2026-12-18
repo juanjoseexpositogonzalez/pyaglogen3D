@@ -19,6 +19,7 @@ use super::metrics::{
     calculate_radius_of_gyration,
 };
 use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// Tunable PC simulation parameters.
@@ -31,6 +32,11 @@ pub struct TunableParams {
     pub radius_max: f64,
     pub max_rotations: usize,
     pub sintering: SinteringDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy `radius_min`/`radius_max` path, bit-for-bit. `Some`
+    /// replaces the per-run uniform with per-primary sampling (real
+    /// polydispersity, S4).
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for TunableParams {
@@ -43,6 +49,7 @@ impl Default for TunableParams {
             radius_max: 1.0,
             max_rotations: 25,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -53,6 +60,11 @@ impl TunableParams {
     }
 
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution replaces the legacy
+        // range (uniform-only). None keeps the legacy path untouched.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -61,6 +73,9 @@ impl TunableParams {
     }
 
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }

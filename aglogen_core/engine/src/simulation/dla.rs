@@ -13,6 +13,7 @@ use super::metrics::{
     calculate_porosity, calculate_radius_of_gyration,
 };
 use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// DLA simulation parameters.
@@ -27,6 +28,11 @@ pub struct DlaParams {
     pub launch_distance_factor: f64,
     pub kill_distance_factor: f64,
     pub sintering: SinteringDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy `radius_min`/`radius_max` path, bit-for-bit. `Some`
+    /// replaces the per-run uniform with per-primary sampling (real
+    /// polydispersity, S4).
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for DlaParams {
@@ -41,6 +47,7 @@ impl Default for DlaParams {
             launch_distance_factor: 2.0,
             kill_distance_factor: 3.0,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -53,6 +60,11 @@ impl DlaParams {
 
     /// Generate a random radius within the range.
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution replaces the legacy
+        // range (uniform-only). None keeps the legacy path untouched.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -62,6 +74,9 @@ impl DlaParams {
 
     /// Get the mean radius for calculations.
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }
@@ -340,5 +355,130 @@ mod tests {
         for r in &result.radii {
             assert!((r - 1.0).abs() < 1e-10);
         }
+    }
+
+    // ── #460: per-primary size distribution ─────────────────────────────
+
+    /// #460 S4/S5: `None` (legacy) is bit-for-bit with the pre-#460 engine.
+    /// Pin: seed 42, default params, hash over radii+coordinates.
+    /// Baseline captured pre-change: 16144861791095775378.
+    #[test]
+    fn test_dla_primary_size_none_is_bit_for_bit_legacy() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let params = DlaParams::default();
+        assert!(params.primary_size.is_none());
+        let result = super::run_dla_internal(params, 42);
+        let mut h = DefaultHasher::new();
+        for r in &result.radii {
+            r.to_bits().hash(&mut h);
+        }
+        for c in &result.coordinates {
+            for v in *c {
+                v.to_bits().hash(&mut h);
+            }
+        }
+        assert_eq!(
+            h.finish(),
+            16144861791095775378,
+            "#460 regression: None primary_size must not change legacy output"
+        );
+    }
+
+    /// #460 S4: a Fixed distribution is monodisperse — every primary the
+    /// same radius, and (like legacy monodisperse) no RNG consumed for
+    /// radius, so the run is bit-for-bit the legacy monodisperse run.
+    #[test]
+    fn test_dla_primary_size_fixed_is_monodisperse_and_bit_for_bit() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let params = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Fixed { value: 1.0 }),
+            ..DlaParams::default()
+        };
+        let result = super::run_dla_internal(params, 42);
+        assert!(result.radii.iter().all(|&r| (r - 1.0).abs() < 1e-12));
+        let mut h = DefaultHasher::new();
+        for r in &result.radii {
+            r.to_bits().hash(&mut h);
+        }
+        for c in &result.coordinates {
+            for v in *c {
+                v.to_bits().hash(&mut h);
+            }
+        }
+        assert_eq!(h.finish(), 16144861791095775378);
+    }
+
+    /// #460 S4: Normal samples EVERY primary differently (real
+    /// polydispersity), bounded to [mean-3σ, mean+3σ].
+    #[test]
+    fn test_dla_primary_size_normal_samples_per_primary() {
+        let params = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            ..DlaParams::default()
+        };
+        let result = super::run_dla_internal(params, 42);
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 900,
+            "expected per-primary variation, got {} distinct radii",
+            distinct.len()
+        );
+        assert!(result
+            .radii
+            .iter()
+            .all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 S4: Uniform samples per primary within [min, max].
+    #[test]
+    fn test_dla_primary_size_uniform_samples_per_primary() {
+        let params = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.8, max: 1.2 }),
+            ..DlaParams::default()
+        };
+        let result = super::run_dla_internal(params, 42);
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 900);
+        assert!(result.radii.iter().all(|&r| (0.8..=1.2).contains(&r)));
+    }
+
+    /// #460: random_radius delegates to the distribution when Some and to
+    /// the legacy range when None (unit level, no full run).
+    #[test]
+    fn test_dla_random_radius_delegation() {
+        use crate::common::rng::create_rng;
+        let mut rng = create_rng(1);
+
+        let legacy_mono = DlaParams::default();
+        assert_eq!(legacy_mono.random_radius(&mut rng), 1.0);
+
+        let legacy_poly = DlaParams {
+            radius_min: 0.8,
+            radius_max: 1.2,
+            ..DlaParams::default()
+        };
+        let r = legacy_poly.random_radius(&mut rng);
+        assert!((0.8..=1.2).contains(&r));
+
+        let dist = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+            ..DlaParams::default()
+        };
+        let r = dist.random_radius(&mut rng);
+        assert!((0.5..=0.6).contains(&r), "Some must override legacy range");
+    }
+
+    /// #460: mean_radius uses the distribution's center when Some.
+    #[test]
+    fn test_dla_mean_radius_center() {
+        let params = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.1, std: 0.1 }),
+            ..DlaParams::default()
+        };
+        assert!((params.mean_radius() - 1.1).abs() < 1e-12);
     }
 }

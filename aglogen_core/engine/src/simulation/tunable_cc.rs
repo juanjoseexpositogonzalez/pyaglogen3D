@@ -168,6 +168,7 @@ use crate::common::geometry::{Sphere, Vector3};
 use crate::common::rng::{create_rng, random_point_on_sphere};
 
 use super::dpo_distribution::{DpoDistribution, TargetKfDistribution};
+use super::primary_size::PrimarySizeDistribution;
 use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
@@ -254,6 +255,13 @@ pub struct TunableCcParams {
     /// Default: `Fixed(1.3)` — matches legacy scalar `target_kf`.
     /// See R11 in the parametric-values-dpo-and-kf delta spec.
     pub target_kf_distribution: TargetKfDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy path (radius_min/max, or the PYA-15 per-run
+    /// `dpo_distribution` override). `Some` = per-primary sampling (real
+    /// polydispersity, S4) and takes precedence over `dpo_distribution`
+    /// for radii — the per-run mechanism remains for the parametric-study
+    /// sweep surface only.
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for TunableCcParams {
@@ -275,6 +283,7 @@ impl Default for TunableCcParams {
             sintering: SinteringDistribution::default(),
             dpo_distribution: DpoDistribution::default(),
             target_kf_distribution: TargetKfDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -346,6 +355,12 @@ impl TunableCcParams {
     }
 
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution takes precedence over
+        // everything (S4). None keeps the legacy path: the PYA-15 per-run
+        // override (radius_min == radius_max == dpo_used) or the raw range.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -354,6 +369,9 @@ impl TunableCcParams {
     }
 
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }
@@ -1331,11 +1349,20 @@ pub fn run_tunable_cc_internal(
 
     // Build effective params: override radius_min/radius_max (monodisperse
     // per run — both set to sampled dpo) and target_kf with sampled values.
-    let params = TunableCcParams {
-        radius_min: dpo_used,
-        radius_max: dpo_used, // monodisperse per run
-        target_kf: target_kf_used,
-        ..params // keep distributions and other fields as-is
+    // #460: when primary_size is set it owns the radii (per-primary, S4) —
+    // the per-run pin is skipped so scalars keep the distribution's center.
+    let params = if params.primary_size.is_some() {
+        TunableCcParams {
+            target_kf: target_kf_used,
+            ..params
+        }
+    } else {
+        TunableCcParams {
+            radius_min: dpo_used,
+            radius_max: dpo_used, // monodisperse per run
+            target_kf: target_kf_used,
+            ..params
+        }
     };
 
     let rp = params.mean_radius();
@@ -4776,6 +4803,7 @@ mod tests {
             launch_distance_factor: 3.0,
             max_ray_steps: 1000,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         };
         let result = run_ballistic_internal(params, 42);
         assert_eq!(result.dpo_used, None, "Ballistic must have dpo_used=None");

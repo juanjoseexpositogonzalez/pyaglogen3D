@@ -15,6 +15,7 @@ use super::metrics::{
     calculate_porosity, calculate_radius_of_gyration,
 };
 use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// CCA simulation parameters.
@@ -31,6 +32,11 @@ pub struct CcaParams {
     /// If false, stop at max_iterations (multi-agglomerate mode).
     pub single_agglomerate: bool,
     pub sintering: SinteringDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy `radius_min`/`radius_max` path, bit-for-bit. `Some`
+    /// replaces the per-run uniform with per-primary sampling (real
+    /// polydispersity, S4).
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for CcaParams {
@@ -45,6 +51,7 @@ impl Default for CcaParams {
             step_size_factor: 2.0, // Increased for faster convergence
             single_agglomerate: true,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -73,6 +80,11 @@ impl CcaParams {
 
     /// Generate a random radius within the range.
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution replaces the legacy
+        // range (uniform-only). None keeps the legacy path untouched.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -82,6 +94,9 @@ impl CcaParams {
 
     /// Get the mean radius.
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }

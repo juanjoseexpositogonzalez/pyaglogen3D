@@ -23,6 +23,7 @@ use super::metrics::{
     calculate_radius_of_gyration,
 };
 use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
 
 /// Split strategy for cluster pairing
 #[derive(Debug, Clone)]
@@ -370,18 +371,25 @@ pub fn run_gcca_internal(
     split_strategy: SplitStrategy,
     max_placement_attempts: usize,
     seed: u64,
+    // #460: per-primary size distribution (engine units). `None` = legacy
+    // uniform-over-[radius_min, radius_max]; `Some` = per-primary sampling.
+    primary_size: Option<PrimarySizeDistribution>,
 ) -> SimulationResult {
     let start_time = Instant::now();
 
     let mut rng = create_rng(seed);
 
-    // Generate particles with uniform radius distribution
+    // Generate particles: #460 primary_size takes precedence (per-primary
+    // sampling); None keeps the legacy uniform-over-range.
     let radii: Vec<f64> = (0..n_particles)
-        .map(|_| {
-            if (radius_max - radius_min).abs() < 1e-10 {
-                radius_min
-            } else {
-                rng.gen_range(radius_min..=radius_max)
+        .map(|_| match primary_size {
+            Some(dist) => dist.sample_radius(&mut rng),
+            None => {
+                if (radius_max - radius_min).abs() < 1e-10 {
+                    radius_min
+                } else {
+                    rng.gen_range(radius_min..=radius_max)
+                }
             }
         })
         .collect();
@@ -642,8 +650,8 @@ mod tests {
 
     #[test]
     fn test_gcca_symmetric_deterministic() {
-        let r1 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42);
-        let r2 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42);
+        let r1 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42, None);
+        let r2 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42, None);
 
         assert_eq!(r1.coordinates.len(), r2.coordinates.len());
         assert_eq!(r1.seed, r2.seed);
@@ -660,6 +668,7 @@ mod tests {
             SplitStrategy::ParticleCluster,
             100,
             123,
+            None,
         );
 
         assert_eq!(result.coordinates.len(), 50);
@@ -680,6 +689,7 @@ mod tests {
             },
             100,
             456,
+            None,
         );
 
         assert_eq!(result.coordinates.len(), 50);
