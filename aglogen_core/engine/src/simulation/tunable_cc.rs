@@ -1180,8 +1180,13 @@ fn initialize_seed_clusters<R: Rng>(
                 _ => build_monomers(params.n_particles, params, rng),
             }
         }
-        SeedType::Dimers => build_dimers(params.n_particles, params.mean_radius(), rng),
-        SeedType::Trimers => build_trimers(params.n_particles, params.mean_radius(), rng),
+        // #460 S4 (JD460-A-003/B-003): dimers/trimers seeded with a
+        // per-primary distribution sample each particle's radius (the
+        // #311 gate pins dimers at Df >= 2.7, so the scalar-center seed
+        // silently discarded the distribution on a routine route);
+        // None delegates to the legacy scalar builders, byte-identical.
+        SeedType::Dimers => build_dimers_per_primary(params, rng),
+        SeedType::Trimers => build_trimers_per_primary(params, rng),
     }
 }
 
@@ -1266,6 +1271,88 @@ fn build_pc_seeds<R: Rng>(
 ///
 /// Each dimer consists of 2 monomers with centers separated by `2·rp` along
 /// a random spherical direction.
+/// #460 S4: dimer seeds under a per-primary distribution. Each dimer's
+/// two particles draw their own radii and sit touching (center distance
+/// r1 + r2). `primary_size: None` delegates to the scalar builder so the
+/// legacy path stays byte-identical.
+fn build_dimers_per_primary<R: Rng>(
+    params: &TunableCcParams,
+    rng: &mut R,
+) -> Vec<TunableCluster> {
+    if params.primary_size.is_none() {
+        return build_dimers(params.n_particles, params.mean_radius(), rng);
+    }
+    let n = params.n_particles;
+    if n <= 1 {
+        let r = params.random_radius(rng);
+        return vec![TunableCluster::new(Sphere::new(Vector3::zero(), r))];
+    }
+    let n_dimers = n / 2;
+    let leftover = n % 2;
+    let mut clusters = Vec::with_capacity(n_dimers + leftover);
+    for _ in 0..n_dimers {
+        let (dx, dy, dz) = sample_merge_direction(rng);
+        let dir = Vector3::new(dx, dy, dz);
+        let r1 = params.random_radius(rng);
+        let r2 = params.random_radius(rng);
+        let p1 = Sphere::new(Vector3::zero(), r1);
+        let p2 = Sphere::new(dir * (r1 + r2), r2);
+        clusters.push(TunableCluster::from_particles(vec![p1, p2]));
+    }
+    if leftover == 1 {
+        let r = params.random_radius(rng);
+        clusters.push(TunableCluster::new(Sphere::new(Vector3::zero(), r)));
+    }
+    clusters
+}
+
+/// #460 S4: trimer seeds under a per-primary distribution — a touching
+/// chain whose links are the drawn radii. `None` delegates byte-identical.
+fn build_trimers_per_primary<R: Rng>(
+    params: &TunableCcParams,
+    rng: &mut R,
+) -> Vec<TunableCluster> {
+    if params.primary_size.is_none() {
+        return build_trimers(params.n_particles, params.mean_radius(), rng);
+    }
+    let n = params.n_particles;
+    if n < 3 {
+        // Same fallback as the scalar builder (locked decision #3).
+        return build_dimers_per_primary(params, rng);
+    }
+    let n_trimers = n / 3;
+    let leftover = n % 3;
+    let mut clusters = Vec::with_capacity(n_trimers + if leftover > 0 { 1 } else { 0 });
+    for _ in 0..n_trimers {
+        let (dx, dy, dz) = sample_merge_direction(rng);
+        let dir = Vector3::new(dx, dy, dz);
+        let r1 = params.random_radius(rng);
+        let r2 = params.random_radius(rng);
+        let r3 = params.random_radius(rng);
+        let p1 = Sphere::new(Vector3::zero(), r1);
+        let p2 = Sphere::new(dir * (r1 + r2), r2);
+        let p3 = Sphere::new(dir * (r1 + 2.0 * r2 + r3), r3);
+        clusters.push(TunableCluster::from_particles(vec![p1, p2, p3]));
+    }
+    match leftover {
+        1 => {
+            let r = params.random_radius(rng);
+            clusters.push(TunableCluster::new(Sphere::new(Vector3::zero(), r)));
+        }
+        2 => {
+            let (dx, dy, dz) = sample_merge_direction(rng);
+            let dir = Vector3::new(dx, dy, dz);
+            let r1 = params.random_radius(rng);
+            let r2 = params.random_radius(rng);
+            let p1 = Sphere::new(Vector3::zero(), r1);
+            let p2 = Sphere::new(dir * (r1 + r2), r2);
+            clusters.push(TunableCluster::from_particles(vec![p1, p2]));
+        }
+        _ => {}
+    }
+    clusters
+}
+
 fn build_dimers<R: Rng>(n: usize, rp: f64, rng: &mut R) -> Vec<TunableCluster> {
     if n <= 1 {
         // Edge case: N=1 → single monomer regardless of mode
@@ -1347,6 +1434,12 @@ pub fn run_tunable_cc_internal(
     // this, so the sampler's empty ranges use it instead of crashing.
     params.dpo_distribution.validate()?;
     params.target_kf_distribution.validate()?;
+    // #460 (JD460-A-004): same convention as the PYA-15 distributions —
+    // a Rust-side caller gets a readable Err, not a deep gen_range panic
+    // (#292 class). The Python surface validates in parse_primary_size.
+    if let Some(dist) = &params.primary_size {
+        dist.validate()?;
+    }
 
     // P2.3 (PYA-15): sample distributions ONCE at run start, before the
     // main aggregation loop. Fixed distributions return the value without
@@ -5778,6 +5871,71 @@ mod tests {
         assert!(distinct.len() > 80);
         let kf = result.target_kf_used.unwrap();
         assert!((1.2..=1.5).contains(&kf));
+    }
+
+    /// #460 S4 (JD460-A-003/B-003): seed_type Dimers/Trimers must sample
+    /// per-primary too — the #311 gate pins dimers at Df >= 2.7, so the
+    /// scalar-center seed path silently discarded the distribution on a
+    /// routine route.
+    #[test]
+    fn test_dimers_seed_samples_per_primary() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            seed_type: SeedType::Dimers,
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.8, max: 1.2 }),
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 15,
+            "dimers path must sample per-primary (S4), got {} distinct of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.8..=1.2).contains(&r)));
+    }
+
+    #[test]
+    fn test_trimers_seed_samples_per_primary() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            seed_type: SeedType::Trimers,
+            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 15,
+            "trimers path must sample per-primary (S4), got {} distinct of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 (JD460-A-004): invalid primary_size via the internal API is
+    /// a readable Err — the same convention the PYA-15 distributions set.
+    #[test]
+    fn test_invalid_primary_size_is_readable_err() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            primary_size: Some(PrimarySizeDistribution::Uniform {
+                min: 1.2,
+                max: 0.8,
+            }),
+            ..TunableCcParams::default()
+        };
+        let Err(msg) = super::run_tunable_cc_internal(params, 42, None) else {
+            panic!("invalid primary_size must be a readable Err");
+        };
+        assert!(msg.contains("non-empty"));
     }
 
     /// #460 D2: when primary_size owns the radii, the per-run dpo sampling

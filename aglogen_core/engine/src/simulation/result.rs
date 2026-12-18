@@ -57,12 +57,6 @@ pub enum InputDistributionSpec {
     },
 }
 
-impl Default for InputDistributionSpec {
-    fn default() -> Self {
-        Self::Fixed { value: 0.0 }
-    }
-}
-
 impl From<&crate::simulation::primary_size::PrimarySizeDistribution> for InputDistributionSpec {
     fn from(d: &crate::simulation::primary_size::PrimarySizeDistribution) -> Self {
         use crate::simulation::primary_size::PrimarySizeDistribution as P;
