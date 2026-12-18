@@ -48,6 +48,7 @@ import { getScaleFactorNm, getSchemaVersion } from '@/lib/units'
 import { simulationAlgorithmLabels } from '@/lib/simulation-algorithms'
 import { UnitConventionBanner } from '@/components/banners/UnitConventionBanner'
 import { useAuth } from '@/contexts/AuthContext'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 /**
  * One particle exactly as the stage draws it: the deposition index, the
@@ -761,7 +762,7 @@ export default function SimulationDetailPage({
       {/* Breadcrumb */}
       <Link
         href={`/projects/${id}`}
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to {project?.name || 'Project'}

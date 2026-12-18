@@ -34,14 +34,17 @@ vi.mock('next/link', () => ({
   default: ({
     children,
     href,
+    className,
   }: {
     children: React.ReactNode
     href: string
+    className?: string
   }) =>
     React.createElement(
       'a',
       {
         href,
+        className,
         onClick: (event: React.MouseEvent) => {
           if (!event.defaultPrevented) mockPush(href)
         },
@@ -106,6 +109,7 @@ vi.mock('@/components/banners/UnitConventionBanner', () => ({
 }))
 
 import ProjectDetailPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 const project = (overrides: Record<string, unknown> = {}) => ({
   id: 'p1',
@@ -197,9 +201,9 @@ describe('the project detail frame', () => {
   it('offers the way back to the list it came from', () => {
     renderPage()
 
-    expect(screen.getByRole('link', { name: /back to projects/i }).getAttribute('href')).toBe(
-      '/projects',
-    )
+    const back = screen.getByRole('link', { name: /back to projects/i })
+    expect(back.getAttribute('href')).toBe('/projects')
+    expect(back.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('shows the description when there is one and omits it when there is not', () => {

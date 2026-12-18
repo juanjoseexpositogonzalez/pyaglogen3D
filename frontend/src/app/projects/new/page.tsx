@@ -11,6 +11,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 /**
  * Where a project starts: a name, an optional description, and nothing else.
@@ -71,7 +72,7 @@ export default function NewProjectPage() {
       {/* Breadcrumb */}
       <Link
         href="/projects"
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to Projects

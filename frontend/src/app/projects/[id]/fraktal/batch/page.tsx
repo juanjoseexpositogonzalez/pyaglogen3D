@@ -44,6 +44,7 @@ import { AnalyzeSimulationsStudySection } from '@/components/fraktal/AnalyzeSimu
 import { FraktalBatchResultsView } from '@/components/fraktal/FraktalBatchResultsView'
 import { simulationsApi, type FraktalBatchResult } from '@/lib/api'
 import { getPrimaryParticleDiameterNm } from '@/lib/units'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 interface SimRefForUpload {
   id: string
@@ -119,7 +120,7 @@ export default function FraktalBatchPage({
       {/* Breadcrumb back to single-image FRAKTAL */}
       <Link
         href={`/projects/${id}/fraktal/new`}
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to single-image FRAKTAL
