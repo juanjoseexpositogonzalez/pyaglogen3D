@@ -1351,7 +1351,14 @@ pub fn run_tunable_cc_internal(
     // P2.3 (PYA-15): sample distributions ONCE at run start, before the
     // main aggregation loop. Fixed distributions return the value without
     // consuming RNG state, preserving bit-for-bit backward compatibility.
-    let dpo_used = params.dpo_distribution.sample(&mut rng);
+    // #460 D2: when primary_size owns the radii the per-run dpo sampling
+    // is skipped and the realized dpo is the distribution's center — the
+    // audit's conversion reference — instead of a sample of the
+    // now-inert dpo_distribution.
+    let dpo_used = match &params.primary_size {
+        Some(dist) => dist.center(),
+        None => params.dpo_distribution.sample(&mut rng),
+    };
     let target_kf_used = params.target_kf_distribution.sample(&mut rng);
 
     // Build effective params: override radius_min/radius_max (monodisperse
@@ -5771,5 +5778,32 @@ mod tests {
         assert!(distinct.len() > 80);
         let kf = result.target_kf_used.unwrap();
         assert!((1.2..=1.5).contains(&kf));
+    }
+
+    /// #460 D2: when primary_size owns the radii, the per-run dpo sampling
+    /// is skipped — `dpo_used` is the primary_size center (the audit's
+    /// conversion reference), not a sample of the now-inert
+    /// dpo_distribution, and no RNG is consumed for it.
+    #[test]
+    fn test_primary_size_supersedes_dpo_used() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        for seed in [1u64, 2, 3] {
+            let params = TunableCcParams {
+                n_particles: 60,
+                primary_size: Some(PrimarySizeDistribution::Fixed { value: 2.0 }),
+                dpo_distribution: DpoDistribution::Normal {
+                    mean: 0.9,
+                    std: 0.05,
+                },
+                ..TunableCcParams::default()
+            };
+            let result = super::run_tunable_cc_internal(params, seed, None).unwrap();
+            assert_eq!(
+                result.dpo_used,
+                Some(2.0),
+                "dpo_used must be the primary_size center, not a sampled dpo"
+            );
+        }
     }
 }
