@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockResendVerification, auth } = vi.hoisted(() => ({
   mockResendVerification: vi.fn(),
-  auth: { user: null as { email: string } | null },
+  auth: { user: null as { email: string } | null, verificationEmailFailed: false },
 }))
 
 vi.mock('next/link', () => ({
@@ -40,7 +40,10 @@ vi.mock('next/link', () => ({
 }))
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: auth.user }),
+  useAuth: () => ({
+    user: auth.user,
+    verificationEmailFailed: auth.verificationEmailFailed,
+  }),
 }))
 
 // The real `AuthApiError` class is kept: the page narrows on `instanceof`.
@@ -69,6 +72,7 @@ function defer<T>() {
 
 beforeEach(() => {
   auth.user = { email: 'ada@example.com' }
+  auth.verificationEmailFailed = false
   mockResendVerification.mockReset()
 })
 
@@ -77,6 +81,13 @@ afterEach(() => {
 })
 
 describe('check-email page', () => {
+  it('#464: says the mail could not be sent when registration reported failed', () => {
+    auth.user = { email: 'x@example.com' }
+    auth.verificationEmailFailed = true
+    render(<CheckEmailPage />)
+    expect(screen.getByText(/could not send the verification email/i)).toBeTruthy()
+    expect(screen.getByText(/couldn't send the verification link/i)).toBeTruthy()
+  })
   it('names the screen with a second-level heading under the layout h1', () => {
     render(<CheckEmailPage />)
 

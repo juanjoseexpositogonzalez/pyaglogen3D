@@ -36,7 +36,7 @@ Branch `fix/464-email-fail-loud`.
 
 - **L1 — reporte de la persona, verbatim:** «me pasó con todos los mail el tema
   del registro aún no ha funcionado y había que aprobar a mano en el panel de
-  admin (cuenta: expositogonzalez.juanjose@gmail.com)».
+  admin» (la cuenta reportada se omite de este registro; quedó en la issue).
 - **L2 — diagnóstico:** `EMAIL_BACKEND` default `console` (production.py sin
   override; `.env.template` sin `EMAIL_BACKEND`) → `send_mail` no falla y la API
   responde `sent`. El registro no bloquea login (`email_verified` informativo;

@@ -266,7 +266,7 @@ DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@pyaglogen3d.c
 # #464: when True, a non-delivering email backend (console/locmem/filebased/
 # dummy) is treated as a misconfiguration: the verification endpoints answer
 # "failed" instead of reporting a mail nobody receives.
-EMAIL_DELIVERY_STRICT = False
+EMAIL_DELIVERY_STRICT = config("EMAIL_DELIVERY_STRICT", default=False, cast=bool)
 
 # AI Assistant Settings
 AI_ENCRYPTION_KEY = config("AI_ENCRYPTION_KEY", default="")

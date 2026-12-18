@@ -52,7 +52,9 @@ Verificá especialmente:
 Sin `EMAIL_BACKEND` Django usa el backend de **consola**: el mail se imprime en el
 log y nunca se envía. En producción (`EMAIL_DELIVERY_STRICT` es `true` por
 default) los endpoints de verificación responden `verification_email_status:
-"failed"` en ese caso, en vez de decir «sent».
+"failed"` en ese caso, en vez de decir «sent» (el registro con 201 + `failed`;
+el reenvío con 503). `EMAIL_DELIVERY_STRICT=false` en el `.env` es la válvula de
+escape para staging, donde el backend de consola puede ser deliberado.
 
 - `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`
 - `EMAIL_HOST`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=true`
@@ -65,7 +67,7 @@ default) los endpoints de verificación responden `verification_email_status:
   Generala con
   `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`.
   Si está vacía, guardar una API key en `/ai/settings` falla con
-  `AI_ENCRYPTION_KEY must be set`.
+  `AI_ENCRYPTION_KEY must be set in environment`.
 
 #### Cuentas: admin y acceso al asistente IA — #464
 

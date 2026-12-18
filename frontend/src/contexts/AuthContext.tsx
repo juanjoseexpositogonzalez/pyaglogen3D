@@ -113,6 +113,8 @@ interface AuthContextType {
    * after a failed restore is the proof the failure was transport).
    */
   sessionFailed: boolean
+  /** #464: the last registration could not send its verification email. */
+  verificationEmailFailed: boolean
   isAuthenticated: boolean
   /**
    * #426 (round 2, JD-B-001): true while a deliberate sign-out is in flight —
@@ -149,6 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // to decide, and a user with a stored refresh token who could not be
   // fetched stays on the page with a retry, not on the sign-in screen.
   const [sessionFailed, setSessionFailed] = useState(false)
+  const [verificationEmailFailed, setVerificationEmailFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const pathname = usePathname()
@@ -282,6 +285,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await authApi.register(data)
       setUser(response.user)
+      // #464: do not let the check-email screen claim the mail was sent.
+      setVerificationEmailFailed(response.verification_email_status === 'failed')
       // #426 round 3: a session genuinely returns — the sign-out window ends.
       setIsSigningOut(false)
       // Redirect to check-email page for verification
@@ -459,6 +464,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isRestoring,
         storageBlocked,
         sessionFailed,
+        verificationEmailFailed,
         isAuthenticated,
         isSigningOut,
         error,

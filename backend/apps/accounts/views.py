@@ -35,13 +35,29 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
+# Shared failure copy for the verification email (registration + resend), used by
+# both the non-delivering-backend gate and the delivery-exception path (#464).
+VERIFICATION_EMAIL_FAILED_MESSAGE = (
+    "Registration successful, but we could not send the verification email. "
+    "Please try resending it shortly."
+)
+RESEND_FAILED_MESSAGE = (
+    "We could not send the verification email. Please try again shortly."
+)
+
+
 class VerificationEmailDeliveryError(Exception):
     """Raised when a verification email could not be delivered."""
 
 # #464: backends that accept a message and return success without sending
 # anything. With EMAIL_DELIVERY_STRICT (production) a registration answered
 # "sent" through one of these is the silent failure the issue was filed for.
-_NON_DELIVERING_EMAIL_BACKENDS = ("console", "locmem", "filebased", "dummy")
+_NON_DELIVERING_EMAIL_BACKENDS = (
+    "console.EmailBackend",
+    "locmem.EmailBackend",
+    "filebased.EmailBackend",
+    "dummy.EmailBackend",
+)
 
 
 def email_delivery_is_configured() -> bool:
@@ -54,8 +70,10 @@ def email_delivery_is_configured() -> bool:
     """
     if not getattr(settings, "EMAIL_DELIVERY_STRICT", False):
         return True
-    backend = str(getattr(settings, "EMAIL_BACKEND", ""))
-    return not any(token in backend for token in _NON_DELIVERING_EMAIL_BACKENDS)
+    backend = str(getattr(settings, "EMAIL_BACKEND", "")).strip()
+    if not backend:
+        return False
+    return not backend.endswith(_NON_DELIVERING_EMAIL_BACKENDS)
 
 
 
@@ -94,19 +112,13 @@ class RegisterView(generics.CreateAPIView):
                 extra={"user_id": str(user.id), "email": user.email},
             )
             verification_email_sent = False
-            message = (
-                "Registration successful, but we could not send the verification email. "
-                "Please try resending it shortly."
-            )
+            message = VERIFICATION_EMAIL_FAILED_MESSAGE
         else:
             try:
                 self._send_verification_email(user)
             except VerificationEmailDeliveryError:
                 verification_email_sent = False
-                message = (
-                    "Registration successful, but we could not send the verification email. "
-                    "Please try resending it shortly."
-                )
+                message = VERIFICATION_EMAIL_FAILED_MESSAGE
 
         tokens = get_tokens_for_user(user)
         return Response(
@@ -390,7 +402,7 @@ class ResendVerificationView(APIView):
             )
             return Response(
                 {
-                    "message": "We could not send the verification email. Please try again shortly.",
+                    "message": RESEND_FAILED_MESSAGE,
                     "verification_email_status": "failed",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -425,7 +437,7 @@ class ResendVerificationView(APIView):
             )
             return Response(
                 {
-                    "message": "We could not send the verification email. Please try again shortly.",
+                    "message": RESEND_FAILED_MESSAGE,
                     "verification_email_status": "failed",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
