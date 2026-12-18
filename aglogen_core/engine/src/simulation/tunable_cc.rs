@@ -168,11 +168,11 @@ use crate::common::geometry::{Sphere, Vector3};
 use crate::common::rng::{create_rng, random_point_on_sphere};
 
 use super::dpo_distribution::{DpoDistribution, TargetKfDistribution};
-use super::primary_size::PrimarySizeDistribution;
 use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
+use super::primary_size::PrimarySizeDistribution;
 use super::result::{MergeTraceEntry, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 use super::tunable::place_particle_ballistic;
@@ -665,9 +665,10 @@ fn check_overlap_with_budget(
     let mut pair_comparisons = 0;
     for p1 in &cluster1.particles {
         for p2 in &cluster2.particles {
-            if operations.as_deref_mut().is_some_and(|budget| {
-                !consume_pair_comparison(budget, &mut pair_comparisons)
-            }) {
+            if operations
+                .as_deref_mut()
+                .is_some_and(|budget| !consume_pair_comparison(budget, &mut pair_comparisons))
+            {
                 return None;
             }
 
@@ -733,9 +734,10 @@ fn has_intercluster_contact_with_budget(
     let mut pair_comparisons = 0;
     for p1 in &cluster1.particles {
         for p2 in &cluster2.particles {
-            if operations.as_deref_mut().is_some_and(|budget| {
-                !consume_pair_comparison(budget, &mut pair_comparisons)
-            }) {
+            if operations
+                .as_deref_mut()
+                .is_some_and(|budget| !consume_pair_comparison(budget, &mut pair_comparisons))
+            {
                 return None;
             }
 
@@ -2111,10 +2113,7 @@ pub fn run_tunable_cc_internal(
     })
 }
 
-fn take_final_particles(
-    clusters: &mut Vec<TunableCluster>,
-    budget_exhausted: bool,
-) -> Vec<Sphere> {
+fn take_final_particles(clusters: &mut Vec<TunableCluster>, budget_exhausted: bool) -> Vec<Sphere> {
     if budget_exhausted {
         clusters
             .iter()
@@ -2720,7 +2719,10 @@ pub(crate) fn select_pair_smart<R: Rng>(
         operation_budget.as_deref_mut(),
     );
 
-    if operation_budget.as_ref().is_some_and(|budget| budget.exhausted) {
+    if operation_budget
+        .as_ref()
+        .is_some_and(|budget| budget.exhausted)
+    {
         return SmartPairResult::NoCandidates;
     }
 
@@ -3114,7 +3116,10 @@ mod tests {
 
     fn scan_test_cluster(size: usize, y: f64) -> TunableCluster {
         TunableCluster::from_particles(
-            (0..size).map(|index| Sphere::new(Vector3::new(index as f64 * 10.0, y, 0.0), 1.0)).collect())
+            (0..size)
+                .map(|index| Sphere::new(Vector3::new(index as f64 * 10.0, y, 0.0), 1.0))
+                .collect(),
+        )
     }
 
     #[test]
@@ -3218,9 +3223,7 @@ mod tests {
         let cluster = |size: usize, x: f64| {
             TunableCluster::from_particles(
                 (0..size)
-                    .map(|offset| {
-                        Sphere::new(Vector3::new(x + offset as f64, 0.0, 0.0), 1.0)
-                    })
+                    .map(|offset| Sphere::new(Vector3::new(x + offset as f64, 0.0, 0.0), 1.0))
                     .collect(),
             )
         };
@@ -5260,9 +5263,7 @@ mod tests {
         let clusters = vec![make_compact_cluster(50), make_compact_cluster(50)];
         // With n1=50, n2=50, df=1.4, the required distance is very large
         // but bounding_radius ≈ 1.0 (all at origin) → bounding_sum ≈ 2.0
-        let feasible = find_feasible_pairs(
-            &clusters, 1.4, 1.3, 1.0, 1.0, false, false, None,
-        );
+        let feasible = find_feasible_pairs(&clusters, 1.4, 1.3, 1.0, 1.0, false, false, None);
         assert_eq!(
             feasible.len(),
             0,
@@ -5324,9 +5325,7 @@ mod tests {
             TunableCluster::new(Sphere::new(Vector3::new(0.0, 10.0, 0.0), 1.0)),
         ];
 
-        let result = select_pair_smart(
-            &clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None);
         match result {
             SmartPairResult::Feasible(pair) => {
                 assert!(pair.required_distance > 0.0);
@@ -5355,9 +5354,7 @@ mod tests {
 
         let clusters = vec![make_compact_cluster(50), make_compact_cluster(50)];
 
-        let result = select_pair_smart(
-            &clusters, 1.4, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.4, 1.3, 1.0, 1.0, &mut rng, false, false, None);
         match result {
             SmartPairResult::AllInfeasible {
                 max_achievable_pair,
@@ -5391,9 +5388,7 @@ mod tests {
         let mut rng = create_rng(42);
         let clusters: Vec<TunableCluster> = Vec::new();
 
-        let result = select_pair_smart(
-            &clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None);
 
         match result {
             SmartPairResult::NoCandidates => {}

@@ -137,7 +137,10 @@ mod tests {
     #[test]
     fn test_normal_samples_vary_within_bounds() {
         // Real polydispersity: distinct samples across primaries.
-        let dist = PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 };
+        let dist = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 0.1,
+        };
         let mut rng = create_rng(42);
         let mut distinct = std::collections::HashSet::new();
         for _ in 0..500 {
@@ -149,7 +152,11 @@ mod tests {
             distinct.insert(r.to_bits());
         }
         assert!(dist.is_polydisperse());
-        assert!(distinct.len() > 400, "expected per-primary variation, got {}", distinct.len());
+        assert!(
+            distinct.len() > 400,
+            "expected per-primary variation, got {}",
+            distinct.len()
+        );
     }
 
     #[test]
@@ -165,13 +172,19 @@ mod tests {
             max_seen = max_seen.max(r);
         }
         assert!(dist.is_polydisperse());
-        assert!(max_seen - min_seen > 0.1, "expected spread, got [{min_seen}, {max_seen}]");
+        assert!(
+            max_seen - min_seen > 0.1,
+            "expected spread, got [{min_seen}, {max_seen}]"
+        );
         assert_eq!(dist.center(), 1.0);
     }
 
     #[test]
     fn test_degenerate_distributions_are_monodisperse() {
-        let n = PrimarySizeDistribution::Normal { mean: 1.0, std: 0.0 };
+        let n = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 0.0,
+        };
         let u = PrimarySizeDistribution::Uniform { min: 1.0, max: 1.0 };
         assert!(!n.is_polydisperse());
         assert!(!u.is_polydisperse());
@@ -179,7 +192,10 @@ mod tests {
 
     #[test]
     fn test_reproducible_per_seed() {
-        let dist = PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 };
+        let dist = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 0.1,
+        };
         let mut a = create_rng(123);
         let mut b = create_rng(123);
         for _ in 0..50 {
@@ -192,18 +208,48 @@ mod tests {
 
     #[test]
     fn test_validate_rejects_bad_configs() {
-        assert!(PrimarySizeDistribution::Fixed { value: 0.0 }.validate().is_err());
-        assert!(PrimarySizeDistribution::Fixed { value: -1.0 }.validate().is_err());
-        assert!(PrimarySizeDistribution::Uniform { min: 1.2, max: 0.8 }.validate().is_err());
-        assert!(PrimarySizeDistribution::Uniform { min: 0.0, max: 1.0 }.validate().is_err());
-        assert!(PrimarySizeDistribution::Normal { mean: -1.0, std: 0.1 }.validate().is_err());
-        assert!(PrimarySizeDistribution::Normal { mean: 1.0, std: -0.1 }.validate().is_err());
+        assert!(PrimarySizeDistribution::Fixed { value: 0.0 }
+            .validate()
+            .is_err());
+        assert!(PrimarySizeDistribution::Fixed { value: -1.0 }
+            .validate()
+            .is_err());
+        assert!(PrimarySizeDistribution::Uniform { min: 1.2, max: 0.8 }
+            .validate()
+            .is_err());
+        assert!(PrimarySizeDistribution::Uniform { min: 0.0, max: 1.0 }
+            .validate()
+            .is_err());
+        assert!(PrimarySizeDistribution::Normal {
+            mean: -1.0,
+            std: 0.1
+        }
+        .validate()
+        .is_err());
+        assert!(PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: -0.1
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
     fn test_validate_accepts_good_configs() {
-        assert!(PrimarySizeDistribution::Fixed { value: 1.0 }.validate().is_ok());
-        assert!(PrimarySizeDistribution::Normal { mean: 20.0, std: 5.0 }.validate().is_ok());
-        assert!(PrimarySizeDistribution::Uniform { min: 15.0, max: 25.0 }.validate().is_ok());
+        assert!(PrimarySizeDistribution::Fixed { value: 1.0 }
+            .validate()
+            .is_ok());
+        assert!(PrimarySizeDistribution::Normal {
+            mean: 20.0,
+            std: 5.0
+        }
+        .validate()
+        .is_ok());
+        assert!(PrimarySizeDistribution::Uniform {
+            min: 15.0,
+            max: 25.0
+        }
+        .validate()
+        .is_ok());
     }
 }

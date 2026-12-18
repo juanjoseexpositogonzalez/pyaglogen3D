@@ -14,8 +14,8 @@ use super::metrics::{
     calculate_coordination, calculate_fractal_dimension, calculate_inertia_tensor,
     calculate_porosity, calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
 use super::primary_size::PrimarySizeDistribution;
+use super::result::SimulationResult;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// CCA simulation parameters.
@@ -278,13 +278,12 @@ pub fn run_cca_internal(params: CcaParams, seed: u64) -> SimulationResult {
                         &clusters[j],
                         effective_box_size,
                         sintering_coeff,
-                    )
-                        && (params.sticking_probability >= 1.0
-                            || rng.gen::<f64>() < params.sticking_probability)
-                        {
-                            merges.push((i, j));
-                            merged_indices.push(j);
-                        }
+                    ) && (params.sticking_probability >= 1.0
+                        || rng.gen::<f64>() < params.sticking_probability)
+                    {
+                        merges.push((i, j));
+                        merged_indices.push(j);
+                    }
                 }
             }
         }

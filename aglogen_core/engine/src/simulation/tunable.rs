@@ -18,8 +18,8 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
 use super::primary_size::PrimarySizeDistribution;
+use super::result::SimulationResult;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// Tunable PC simulation parameters.

@@ -12,8 +12,8 @@ use super::metrics::{
     calculate_coordination, calculate_fractal_dimension, calculate_inertia_tensor,
     calculate_porosity, calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
 use super::primary_size::PrimarySizeDistribution;
+use super::result::SimulationResult;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// DLA simulation parameters.
@@ -415,7 +415,10 @@ mod tests {
     #[test]
     fn test_dla_primary_size_normal_samples_per_primary() {
         let params = DlaParams {
-            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
             ..DlaParams::default()
         };
         let result = super::run_dla_internal(params, 42);
@@ -426,10 +429,7 @@ mod tests {
             "expected per-primary variation, got {} distinct radii",
             distinct.len()
         );
-        assert!(result
-            .radii
-            .iter()
-            .all(|&r| (0.7..=1.3).contains(&r)));
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
     }
 
     /// #460 S4: Uniform samples per primary within [min, max].
@@ -476,7 +476,10 @@ mod tests {
     #[test]
     fn test_dla_mean_radius_center() {
         let params = DlaParams {
-            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.1, std: 0.1 }),
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.1,
+                std: 0.1,
+            }),
             ..DlaParams::default()
         };
         assert!((params.mean_radius() - 1.1).abs() < 1e-12);

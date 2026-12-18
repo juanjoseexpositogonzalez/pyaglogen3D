@@ -32,8 +32,7 @@ use super::metrics::{
 use super::result::SimulationResult;
 
 /// Connectivity method for ensuring the aggregate is connected.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum ConnectivityMethod {
     /// Use random walk to select sub-boxes (default, from Brown et al.)
     #[default]
@@ -41,7 +40,6 @@ pub enum ConnectivityMethod {
     /// Select nearest neighbors to existing occupied boxes
     NearestNeighbor,
 }
-
 
 /// Box-Counting RFA simulation parameters.
 #[derive(Debug, Clone)]

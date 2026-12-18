@@ -22,12 +22,11 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
 use super::primary_size::PrimarySizeDistribution;
+use super::result::SimulationResult;
 
 /// Split strategy for cluster pairing
-#[derive(Debug, Clone)]
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub enum SplitStrategy {
     /// Symmetric split: N1 ≈ N2 (recovers Filippov for powers of 2)
     #[default]
@@ -37,7 +36,6 @@ pub enum SplitStrategy {
     /// Stochastic split with configurable mean ratio and std
     Stochastic { mean_ratio: f64, std_ratio: f64 },
 }
-
 
 /// A cluster for GCCA aggregation
 #[derive(Clone)]
@@ -515,10 +513,11 @@ pub fn run_gcca_internal(
                         cluster2.translate(new_com - cluster2.center_of_mass);
 
                         if !cluster1.overlaps_with(&cluster2, 0.01)
-                            && (cluster1.has_contact_with(&cluster2, 0.1) || target_df < 1.5) {
-                                placement_ok = true;
-                                break;
-                            }
+                            && (cluster1.has_contact_with(&cluster2, 0.1) || target_df < 1.5)
+                        {
+                            placement_ok = true;
+                            break;
+                        }
                     }
 
                     if !placement_ok {
@@ -650,8 +649,28 @@ mod tests {
 
     #[test]
     fn test_gcca_symmetric_deterministic() {
-        let r1 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42, None);
-        let r2 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42, None);
+        let r1 = run_gcca_internal(
+            30,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            None,
+        );
+        let r2 = run_gcca_internal(
+            30,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            None,
+        );
 
         assert_eq!(r1.coordinates.len(), r2.coordinates.len());
         assert_eq!(r1.seed, r2.seed);

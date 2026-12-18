@@ -23,8 +23,8 @@ use super::metrics::{
     calculate_coordination, calculate_fractal_dimension, calculate_inertia_tensor,
     calculate_porosity, calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
 use super::primary_size::PrimarySizeDistribution;
+use super::result::SimulationResult;
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// Ballistic CC simulation parameters.
@@ -203,9 +203,10 @@ impl Cluster {
                     };
 
                     if t <= max_distance
-                        && (best_collision.is_none() || t < best_collision.unwrap().0) {
-                            best_collision = Some((t, i, j, contact_dist));
-                        }
+                        && (best_collision.is_none() || t < best_collision.unwrap().0)
+                    {
+                        best_collision = Some((t, i, j, contact_dist));
+                    }
                 }
             }
         }
