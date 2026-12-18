@@ -51,7 +51,7 @@ impl PrimarySizeDistribution {
     pub fn center(&self) -> f64 {
         match self {
             Self::Fixed { value } => *value,
-            Self::Normal { mean, std } => *mean,
+            Self::Normal { mean, .. } => *mean,
             Self::Uniform { min, max } => (min + max) / 2.0,
         }
     }
@@ -61,7 +61,7 @@ impl PrimarySizeDistribution {
     pub fn is_polydisperse(&self) -> bool {
         match self {
             Self::Fixed { .. } => false,
-            Self::Normal { mean, std } => *std > 1e-10,
+            Self::Normal { std, .. } => *std > 1e-10,
             Self::Uniform { min, max } => (max - min).abs() > 1e-10,
         }
     }

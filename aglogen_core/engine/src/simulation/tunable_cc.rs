@@ -1267,10 +1267,6 @@ fn build_pc_seeds<R: Rng>(
     clusters
 }
 
-/// Build ⌊N/2⌋ touching dimer pairs + 1 leftover monomer when N is odd.
-///
-/// Each dimer consists of 2 monomers with centers separated by `2·rp` along
-/// a random spherical direction.
 /// #460 S4: dimer seeds under a per-primary distribution. Each dimer's
 /// two particles draw their own radii and sit touching (center distance
 /// r1 + r2). `primary_size: None` delegates to the scalar builder so the
@@ -1353,6 +1349,10 @@ fn build_trimers_per_primary<R: Rng>(
     clusters
 }
 
+/// Build ⌊N/2⌋ touching dimer pairs + 1 leftover monomer when N is odd.
+///
+/// Each dimer consists of 2 monomers with centers separated by `2·rp` along
+/// a random spherical direction.
 fn build_dimers<R: Rng>(n: usize, rp: f64, rng: &mut R) -> Vec<TunableCluster> {
     if n <= 1 {
         // Edge case: N=1 → single monomer regardless of mode

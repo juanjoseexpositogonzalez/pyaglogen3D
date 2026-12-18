@@ -29,7 +29,7 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::{InputDistributionSpec, SimulationResult};
+use super::result::SimulationResult;
 
 /// Connectivity method for ensuring the aggregate is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
