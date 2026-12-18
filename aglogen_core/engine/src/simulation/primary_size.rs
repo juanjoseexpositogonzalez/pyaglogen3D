@@ -84,6 +84,16 @@ impl PrimarySizeDistribution {
                         "primary size: normal mean must be positive and std non-negative (mean {mean}, std {std})"
                     ));
                 }
+                // The truncated normal samples inside [mean - 3*std,
+                // mean + 3*std]; once 3*std >= mean that window reaches
+                // zero and non-positive radii become possible. Fixed and
+                // Uniform already refuse non-positive sizes — Normal must
+                // not be the hole (#460).
+                if 3.0 * *std >= *mean {
+                    return Err(format!(
+                        "primary size: normal 3*std must stay below mean so the truncated support [mean-3*std, mean+3*std] stays positive (mean {mean}, std {std})"
+                    ));
+                }
             }
             Self::Uniform { min, max } => {
                 if !min.is_finite() || !max.is_finite() || *min <= 0.0 || min > max {
@@ -132,6 +142,42 @@ mod tests {
         }
         assert!(!dist.is_polydisperse());
         assert_eq!(dist.center(), 1.0);
+    }
+
+    #[test]
+    fn normal_with_support_crossing_zero_is_refused() {
+        // The truncated normal samples inside [mean - 3*std, mean + 3*std];
+        // once 3*std >= mean that window includes non-positive radii.
+        // Fixed and Uniform already refuse non-positive sizes — Normal must
+        // not be the hole (#460, found during T4 frontend exploration).
+        let bad = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 0.4,
+        };
+        assert!(bad.validate().is_err(), "3*std >= mean must be refused");
+
+        let edge = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 1.0 / 3.0,
+        };
+        assert!(
+            edge.validate().is_err(),
+            "the strict edge 3*std == mean is refused too (the window would touch zero)"
+        );
+    }
+
+    #[test]
+    fn normal_just_inside_the_edge_keeps_every_sample_positive() {
+        let dist = PrimarySizeDistribution::Normal {
+            mean: 1.0,
+            std: 0.32,
+        };
+        assert!(dist.validate().is_ok());
+        let mut rng = create_rng(7);
+        for _ in 0..10_000 {
+            let r = dist.sample_radius(&mut rng);
+            assert!(r > 0.0, "sampled radius {r} must stay positive");
+        }
     }
 
     #[test]
