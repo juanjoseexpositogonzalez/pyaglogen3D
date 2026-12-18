@@ -173,7 +173,7 @@ use super::metrics::{
     calculate_radius_of_gyration,
 };
 use super::primary_size::PrimarySizeDistribution;
-use super::result::{MergeTraceEntry, SimulationResult};
+use super::result::{InputDistributionSpec, MergeTraceEntry, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 use super::tunable::place_particle_ballistic;
 // Note: TunablePc seed strategy with Python context is not available in pure engine.
@@ -1151,10 +1151,7 @@ fn initialize_seed_clusters<R: Rng>(
     // definition. The shortcut therefore applies only to the legacy path
     // (primary_size None keeps R23/R24 byte-identity); Some falls through
     // to the standard monomer path, which samples per primary.
-    if use_low_df_fix
-        && params.seed_type == SeedType::Monomers
-        && params.primary_size.is_none()
-    {
+    if use_low_df_fix && params.seed_type == SeedType::Monomers && params.primary_size.is_none() {
         // Fork a separate RNG stream so the main RNG state is NOT advanced (R24).
         let mut rng_pc = create_rng(seed ^ PC_SEED_RNG_SALT);
         return build_pc_seeds(
@@ -2118,6 +2115,12 @@ pub fn run_tunable_cc_internal(
         dpo_used: Some(dpo_used),
         target_kf_used: Some(target_kf_used),
         merge_trace,
+        primary_size_input: params
+            .primary_size
+            .as_ref()
+            .map(InputDistributionSpec::from),
+        dpo_input: Some(InputDistributionSpec::from(&params.dpo_distribution)),
+        target_kf_input: Some(InputDistributionSpec::from(&params.target_kf_distribution)),
     })
 }
 
@@ -5677,17 +5680,27 @@ mod tests {
     /// #460 S4: None keeps the legacy path; Some delegates per-primary.
     #[test]
     fn test_primary_size_delegation() {
-        use crate::common::rng::create_rng;
         use super::PrimarySizeDistribution;
+        use crate::common::rng::create_rng;
         let mut rng = create_rng(11);
 
-        let legacy = TunableCcParams { radius_min: 0.8, radius_max: 1.2, ..TunableCcParams::default() };
+        let legacy = TunableCcParams {
+            radius_min: 0.8,
+            radius_max: 1.2,
+            ..TunableCcParams::default()
+        };
         let r = legacy.random_radius(&mut rng);
         assert!((0.8..=1.2).contains(&r), "legacy range sampling");
 
-        let dist = TunableCcParams { primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }), ..TunableCcParams::default() };
+        let dist = TunableCcParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+            ..TunableCcParams::default()
+        };
         let r = dist.random_radius(&mut rng);
-        assert!((0.5..=0.6).contains(&r), "Some must override the legacy range");
+        assert!(
+            (0.5..=0.6).contains(&r),
+            "Some must override the legacy range"
+        );
         assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
     }
 
@@ -5700,7 +5713,10 @@ mod tests {
         use super::PrimarySizeDistribution;
         let params = TunableCcParams {
             n_particles: 120,
-            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
             dpo_distribution: DpoDistribution::Uniform { min: 0.8, max: 1.2 },
             ..TunableCcParams::default()
         };
@@ -5714,5 +5730,46 @@ mod tests {
             result.radii.len()
         );
         assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 S3: CC-tunable reports primary_size + dpo + target_kf input
+    /// specs; realized values in radii/dpo_used/target_kf_used.
+    #[test]
+    fn test_input_specs_reported() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        use super::TargetKfDistribution;
+        let params = TunableCcParams {
+            n_particles: 100,
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.8, max: 1.2 }),
+            dpo_distribution: DpoDistribution::Normal {
+                mean: 1.0,
+                std: 0.05,
+            },
+            target_kf_distribution: TargetKfDistribution::Uniform { min: 1.2, max: 1.5 },
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Uniform { min: 0.8, max: 1.2 })
+        );
+        assert_eq!(
+            result.dpo_input,
+            Some(InputDistributionSpec::Normal {
+                mean: 1.0,
+                std: 0.05
+            })
+        );
+        assert_eq!(
+            result.target_kf_input,
+            Some(InputDistributionSpec::Uniform { min: 1.2, max: 1.5 })
+        );
+        // realized: per-primary radii (S4 precedence) + kf within its range
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 80);
+        let kf = result.target_kf_used.unwrap();
+        assert!((1.2..=1.5).contains(&kf));
     }
 }

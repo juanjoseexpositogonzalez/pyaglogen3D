@@ -48,8 +48,9 @@ use aglogen_engine::projection::{
     project_batch_internal, project_directions_internal, project_to_2d_internal, ProjectionResult,
 };
 use aglogen_engine::simulation::dpo_distribution::{DpoDistribution, TargetKfDistribution};
-use aglogen_engine::simulation::primary_size::PrimarySizeDistribution;
 use aglogen_engine::simulation::gcca::compute_structure_factor;
+use aglogen_engine::simulation::primary_size::PrimarySizeDistribution;
+use aglogen_engine::simulation::result::InputDistributionSpec;
 use aglogen_engine::simulation::result::{MergeTraceEntry, SimulationResult};
 use aglogen_engine::simulation::sintering::SinteringDistribution;
 
@@ -347,10 +348,29 @@ pub struct PySimulationResult {
     #[pyo3(get)]
     pub target_kf_used: Option<f64>,
     pub merge_trace_data: Vec<MergeTraceEntry>,
+    // #460 S3 — input distribution specs (engine units); None = legacy path.
+    pub primary_size_input: Option<InputDistributionSpec>,
+    pub dpo_input: Option<InputDistributionSpec>,
+    pub target_kf_input: Option<InputDistributionSpec>,
 }
 
 #[pymethods]
 impl PySimulationResult {
+    /// #460 S3: the input distribution specs this run was given, as dicts.
+    /// {"primary_size": {...}|None, "dpo": {...}|None, "target_kf": {...}|None}
+    /// Each spec dict: {"mode": "fixed"|"normal"|"uniform"|"lognormal", ...params}.
+    #[pyo3(name = "distribution_inputs")]
+    fn distribution_inputs<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("primary_size", spec_to_dict(py, &self.primary_size_input)?)?;
+        dict.set_item("dpo", spec_to_dict(py, &self.dpo_input)?)?;
+        dict.set_item("target_kf", spec_to_dict(py, &self.target_kf_input)?)?;
+        Ok(dict)
+    }
+
     #[getter]
     fn coordinates<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         let n = self.radii_data.len();
@@ -451,6 +471,9 @@ impl From<SimulationResult> for PySimulationResult {
             dpo_used: r.dpo_used,
             target_kf_used: r.target_kf_used,
             merge_trace_data: r.merge_trace,
+            primary_size_input: r.primary_size_input,
+            dpo_input: r.dpo_input,
+            target_kf_input: r.target_kf_input,
         }
     }
 }
@@ -1132,6 +1155,42 @@ fn run_tmatrix(
 // ============================================================================
 // Simulation functions - macro to reduce boilerplate
 // ============================================================================
+
+/// #460: serialize an InputDistributionSpec to a Python dict (or None).
+fn spec_to_dict<'py>(
+    py: Python<'py>,
+    spec: &Option<InputDistributionSpec>,
+) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let d = pyo3::types::PyDict::new(py);
+    match spec {
+        InputDistributionSpec::Fixed { value } => {
+            d.set_item("mode", "fixed")?;
+            d.set_item("value", value)?;
+        }
+        InputDistributionSpec::Normal { mean, std } => {
+            d.set_item("mode", "normal")?;
+            d.set_item("mean", mean)?;
+            d.set_item("std", std)?;
+        }
+        InputDistributionSpec::Uniform { min, max } => {
+            d.set_item("mode", "uniform")?;
+            d.set_item("min", min)?;
+            d.set_item("max", max)?;
+        }
+        InputDistributionSpec::Lognormal {
+            geometric_mean,
+            geometric_std,
+        } => {
+            d.set_item("mode", "lognormal")?;
+            d.set_item("geometric_mean", geometric_mean)?;
+            d.set_item("geometric_std", geometric_std)?;
+        }
+    }
+    Ok(Some(d))
+}
 
 /// #460: parse the `primary_size` dict kwarg into the engine's per-primary
 /// size distribution (engine units — the nm conversion is the backend's,

@@ -13,7 +13,7 @@ use super::metrics::{
     calculate_porosity, calculate_radius_of_gyration,
 };
 use super::primary_size::PrimarySizeDistribution;
-use super::result::SimulationResult;
+use super::result::{InputDistributionSpec, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// DLA simulation parameters.
@@ -252,6 +252,12 @@ pub fn run_dla_internal(params: DlaParams, seed: u64) -> SimulationResult {
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: params
+            .primary_size
+            .as_ref()
+            .map(InputDistributionSpec::from),
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
@@ -483,5 +489,43 @@ mod tests {
             ..DlaParams::default()
         };
         assert!((params.mean_radius() - 1.1).abs() < 1e-12);
+    }
+
+    // ── #460 S3: input spec + realized values in the result ────────────
+
+    /// #460 S3: primary_size=Some reports the exact input spec; None
+    /// reports None (legacy path). Realized values are `radii`.
+    #[test]
+    fn test_primary_size_input_spec_reported() {
+        use super::PrimarySizeDistribution;
+        let params = DlaParams {
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
+            ..DlaParams::default()
+        };
+        let result = super::run_dla_internal(params, 42);
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Normal {
+                mean: 1.0,
+                std: 0.1
+            })
+        );
+        assert_eq!(result.dpo_input, None);
+        assert_eq!(result.target_kf_input, None);
+        // realized: per-primary variation (S4)
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 900);
+    }
+
+    /// #460 S3: None (legacy) reports no input spec.
+    #[test]
+    fn test_primary_size_input_spec_none_for_legacy() {
+        let params = DlaParams::default();
+        let result = super::run_dla_internal(params, 42);
+        assert_eq!(result.primary_size_input, None);
     }
 }

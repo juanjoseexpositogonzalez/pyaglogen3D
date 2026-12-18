@@ -31,10 +31,91 @@ pub struct MergeTraceEntry {
     pub overshoot_pct: Option<f64>,
 }
 
-/// Python wrapper for simulation results.
-#[derive(Clone)]
+/// #460 S3: the input distribution spec a run was GIVEN, reported in the
+/// result so "what was introduced" and "what was generated" are both
+/// auditable. Engine units — the nm re-scaling is the backend's, at the
+/// read boundary.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InputDistributionSpec {
+    Fixed {
+        value: f64,
+    },
+    Normal {
+        mean: f64,
+        std: f64,
+    },
+    Uniform {
+        min: f64,
+        max: f64,
+    },
+    /// FracVAL's primary-size law: lognormal(geometric_mean, geometric_std)
+    /// in engine units (#460 S5 — fracval keeps its own parameterization,
+    /// aligned in reporting).
+    Lognormal {
+        geometric_mean: f64,
+        geometric_std: f64,
+    },
+}
+
+impl Default for InputDistributionSpec {
+    fn default() -> Self {
+        Self::Fixed { value: 0.0 }
+    }
+}
+
+impl From<&crate::simulation::primary_size::PrimarySizeDistribution> for InputDistributionSpec {
+    fn from(d: &crate::simulation::primary_size::PrimarySizeDistribution) -> Self {
+        use crate::simulation::primary_size::PrimarySizeDistribution as P;
+        match d {
+            P::Fixed { value } => Self::Fixed { value: *value },
+            P::Normal { mean, std } => Self::Normal {
+                mean: *mean,
+                std: *std,
+            },
+            P::Uniform { min, max } => Self::Uniform {
+                min: *min,
+                max: *max,
+            },
+        }
+    }
+}
+
+impl From<&crate::simulation::dpo_distribution::DpoDistribution> for InputDistributionSpec {
+    fn from(d: &crate::simulation::dpo_distribution::DpoDistribution) -> Self {
+        use crate::simulation::dpo_distribution::DpoDistribution as D;
+        match d {
+            D::Fixed { value } => Self::Fixed { value: *value },
+            D::Normal { mean, std } => Self::Normal {
+                mean: *mean,
+                std: *std,
+            },
+            D::Uniform { min, max } => Self::Uniform {
+                min: *min,
+                max: *max,
+            },
+        }
+    }
+}
+
+impl From<&crate::simulation::dpo_distribution::TargetKfDistribution> for InputDistributionSpec {
+    fn from(d: &crate::simulation::dpo_distribution::TargetKfDistribution) -> Self {
+        use crate::simulation::dpo_distribution::TargetKfDistribution as K;
+        match d {
+            K::Fixed { value } => Self::Fixed { value: *value },
+            K::Normal { mean, std } => Self::Normal {
+                mean: *mean,
+                std: *std,
+            },
+            K::Uniform { min, max } => Self::Uniform {
+                min: *min,
+                max: *max,
+            },
+        }
+    }
+}
 
 /// Internal simulation result (before conversion to Python).
+#[derive(Clone)]
 pub struct SimulationResult {
     pub coordinates: Vec<[f64; 3]>,
     pub radii: Vec<f64>,
@@ -103,6 +184,17 @@ pub struct SimulationResult {
     /// Per-step merge diagnostic records. One entry per successful merge
     /// (tunable OR ballistic fallback). Non-CC algorithms emit `Vec::new()`.
     pub merge_trace: Vec<MergeTraceEntry>,
+    // #460 S3 — input vs generated auditability
+    /// The per-primary size distribution this run was GIVEN (engine units).
+    /// `None` = the run used the legacy radius_min/radius_max path; the
+    /// realized values are in `radii`.
+    pub primary_size_input: Option<InputDistributionSpec>,
+    /// The per-run dpo distribution this run was GIVEN (CC-tunable only;
+    /// engine units). Realized value in `dpo_used`.
+    pub dpo_input: Option<InputDistributionSpec>,
+    /// The target_kf distribution this run was GIVEN (CC-tunable only;
+    /// engine units). Realized value in `target_kf_used`.
+    pub target_kf_input: Option<InputDistributionSpec>,
 }
 
 impl SimulationResult {}
@@ -156,6 +248,9 @@ mod tests {
             dpo_used: None,
             target_kf_used: None,
             merge_trace: Vec::new(),
+            primary_size_input: None,
+            dpo_input: None,
+            target_kf_input: None,
         };
         assert!(r.merge_trace.is_empty());
     }
@@ -270,6 +365,9 @@ mod tests {
             dpo_used: None,
             target_kf_used: None,
             merge_trace: Vec::new(),
+            primary_size_input: None,
+            dpo_input: None,
+            target_kf_input: None,
         };
         assert_eq!(r.adaptive_merges, 3);
         assert_eq!(r.no_feasible_pair_events, 1);

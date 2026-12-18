@@ -15,7 +15,7 @@ use super::metrics::{
     calculate_porosity, calculate_radius_of_gyration,
 };
 use super::primary_size::PrimarySizeDistribution;
-use super::result::SimulationResult;
+use super::result::{InputDistributionSpec, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// CCA simulation parameters.
@@ -380,6 +380,12 @@ pub fn run_cca_internal(params: CcaParams, seed: u64) -> SimulationResult {
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: params
+            .primary_size
+            .as_ref()
+            .map(InputDistributionSpec::from),
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
@@ -577,17 +583,65 @@ mod tests {
     /// #460 S4: None keeps the legacy path; Some delegates per-primary.
     #[test]
     fn test_primary_size_delegation() {
-        use crate::common::rng::create_rng;
         use super::PrimarySizeDistribution;
+        use crate::common::rng::create_rng;
         let mut rng = create_rng(11);
 
-        let legacy = CcaParams { radius_min: 0.8, radius_max: 1.2, ..CcaParams::default() };
+        let legacy = CcaParams {
+            radius_min: 0.8,
+            radius_max: 1.2,
+            ..CcaParams::default()
+        };
         let r = legacy.random_radius(&mut rng);
         assert!((0.8..=1.2).contains(&r), "legacy range sampling");
 
-        let dist = CcaParams { primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }), ..CcaParams::default() };
+        let dist = CcaParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+            ..CcaParams::default()
+        };
         let r = dist.random_radius(&mut rng);
-        assert!((0.5..=0.6).contains(&r), "Some must override the legacy range");
+        assert!(
+            (0.5..=0.6).contains(&r),
+            "Some must override the legacy range"
+        );
         assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
+    }
+
+    // ── #460 S3: input spec + realized values in the result ────────────
+
+    /// #460 S3: primary_size=Some reports the exact input spec; None
+    /// reports None (legacy path). Realized values are `radii`.
+    #[test]
+    fn test_primary_size_input_spec_reported() {
+        use super::PrimarySizeDistribution;
+        let params = CcaParams {
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
+            ..CcaParams::default()
+        };
+        let result = super::run_cca_internal(params, 42);
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Normal {
+                mean: 1.0,
+                std: 0.1
+            })
+        );
+        assert_eq!(result.dpo_input, None);
+        assert_eq!(result.target_kf_input, None);
+        // realized: per-primary variation (S4)
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 900);
+    }
+
+    /// #460 S3: None (legacy) reports no input spec.
+    #[test]
+    fn test_primary_size_input_spec_none_for_legacy() {
+        let params = CcaParams::default();
+        let result = super::run_cca_internal(params, 42);
+        assert_eq!(result.primary_size_input, None);
     }
 }

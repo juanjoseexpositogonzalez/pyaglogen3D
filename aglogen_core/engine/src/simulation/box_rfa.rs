@@ -29,7 +29,7 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
+use super::result::{InputDistributionSpec, SimulationResult};
 
 /// Connectivity method for ensuring the aggregate is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -534,6 +534,9 @@ pub fn run_box_rfa_internal(params: BoxRfaParams, seed: u64) -> SimulationResult
             budget_exhausted: false,
             operations_used: 0,
             merge_trace: Vec::new(),
+            primary_size_input: None,
+            dpo_input: None,
+            target_kf_input: None,
         };
     }
 
@@ -628,6 +631,9 @@ pub fn run_box_rfa_internal(params: BoxRfaParams, seed: u64) -> SimulationResult
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: None,
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
