@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { AlertTriangle, ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import type { CreateParametricStudyInput, ParametricStudyResults } from '@/lib/types'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 export default function BatchSimulationsPage({
   params,
@@ -261,11 +262,8 @@ export default function BatchSimulationsPage({
   return (
     <div className="mx-auto w-full max-w-6xl">
         {/* Breadcrumb */}
-        <Link
-          href={`/projects/${id}`}
-          className="inline-flex items-center text-muted-foreground hover:text-foreground mb-6"
-        >
-          <ArrowLeft className="h-4 w-4 mr-2" />
+        <Link href={`/projects/${id}`} className={BREADCRUMB_LINK_CLASS}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Back to {project?.name || 'Project'}
         </Link>
 

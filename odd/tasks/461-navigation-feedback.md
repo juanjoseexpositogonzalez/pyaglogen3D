@@ -67,3 +67,6 @@ pestaña nueva» navega bien. En escritorio / otra persona no se reportó.
 - **L5 — JD-B-001:** los crumbs «Back to Projects» navegan a `/projects`, que
   no tenía fallback → se agrega `frontend/src/app/projects/loading.tsx` con la
   misma copy neutra + witness.
+- **L6 — JD ronda 2 (ambos jueces):** 6/6 verified, 0 regresiones; nueva fila
+  común: el breadcrumb «Back to {project}» de `projects/[id]/batch` seguía con
+  la receta vieja → pasa a `BREADCRUMB_LINK_CLASS` con assert en su test.
