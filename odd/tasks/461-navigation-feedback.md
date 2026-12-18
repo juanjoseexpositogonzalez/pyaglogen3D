@@ -56,3 +56,11 @@ pestaña nueva» navega bien. En escritorio / otra persona no se reportó.
   no le funcione, así que sospecho que es cosa de la Tablet, mira si se puede
   hacer algo, si no, lo postergamos.»
 - **L3 — aprobación:** «aprobada» → `status:approved`, AGLO-50 En curso.
+- **L4 — JD ronda 1 (A: 3 WARNING + 1 SUGGESTION · B: 1 WARNING + 1 SUGGESTION):**
+  A-001 el loading.tsx de un segmento también envuelve los hijos → copy neutro
+  «Loading...»; A-002/B-002 el witness de `py-3` cubría 1 de 9 sitios y no
+  cubría la compensación → receta única `BREADCRUMB_LINK_CLASS` usada por los
+  9 breadcrumbs + test de tokens + asserts de `className` en las páginas
+  (mocks de next/link propagan className); A-003 `rounded` inerte → hover/
+  active bg; A-004 el witness corre en build cliente, la compatibilidad
+  server-component la ejerce `next build` (no está en CI) — anotado.
