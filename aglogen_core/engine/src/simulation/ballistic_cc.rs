@@ -23,7 +23,8 @@ use super::metrics::{
     calculate_coordination, calculate_fractal_dimension, calculate_inertia_tensor,
     calculate_porosity, calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
+use super::result::{InputDistributionSpec, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 
 /// Ballistic CC simulation parameters.
@@ -35,6 +36,11 @@ pub struct BallisticCcParams {
     pub radius_max: f64,
     pub max_collision_attempts: usize,
     pub sintering: SinteringDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy `radius_min`/`radius_max` path, bit-for-bit. `Some`
+    /// replaces the per-run uniform with per-primary sampling (real
+    /// polydispersity, S4).
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for BallisticCcParams {
@@ -46,6 +52,7 @@ impl Default for BallisticCcParams {
             radius_max: 1.0,
             max_collision_attempts: 100,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -56,6 +63,11 @@ impl BallisticCcParams {
     }
 
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution replaces the legacy
+        // range (uniform-only). None keeps the legacy path untouched.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -64,6 +76,9 @@ impl BallisticCcParams {
     }
 
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }
@@ -188,9 +203,10 @@ impl Cluster {
                     };
 
                     if t <= max_distance
-                        && (best_collision.is_none() || t < best_collision.unwrap().0) {
-                            best_collision = Some((t, i, j, contact_dist));
-                        }
+                        && (best_collision.is_none() || t < best_collision.unwrap().0)
+                    {
+                        best_collision = Some((t, i, j, contact_dist));
+                    }
                 }
             }
         }
@@ -394,6 +410,12 @@ pub fn run_ballistic_cc_internal(params: BallisticCcParams, seed: u64) -> Simula
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: params
+            .primary_size
+            .as_ref()
+            .map(InputDistributionSpec::from),
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
@@ -472,5 +494,72 @@ mod tests {
             .fold(f64::NEG_INFINITY, f64::max);
 
         assert!(max_r > min_r, "Radii should vary");
+    }
+
+    // ── #460: primary_size delegation ───────────────────────────────────
+
+    /// #460 S4: None keeps the legacy path; Some delegates per-primary.
+    #[test]
+    fn test_primary_size_delegation() {
+        use super::PrimarySizeDistribution;
+        use crate::common::rng::create_rng;
+        let mut rng = create_rng(11);
+
+        let legacy = BallisticCcParams {
+            radius_min: 0.8,
+            radius_max: 1.2,
+            ..BallisticCcParams::default()
+        };
+        let r = legacy.random_radius(&mut rng);
+        assert!((0.8..=1.2).contains(&r), "legacy range sampling");
+
+        let dist = BallisticCcParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+            ..BallisticCcParams::default()
+        };
+        let r = dist.random_radius(&mut rng);
+        assert!(
+            (0.5..=0.6).contains(&r),
+            "Some must override the legacy range"
+        );
+        assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
+    }
+
+    // ── #460 S3: input spec + realized values in the result ────────────
+
+    /// #460 S3: primary_size=Some reports the exact input spec; None
+    /// reports None (legacy path). Realized values are `radii`.
+    #[test]
+    fn test_primary_size_input_spec_reported() {
+        use super::PrimarySizeDistribution;
+        let params = BallisticCcParams {
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
+            ..BallisticCcParams::default()
+        };
+        let result = super::run_ballistic_cc_internal(params, 42);
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Normal {
+                mean: 1.0,
+                std: 0.1
+            })
+        );
+        assert_eq!(result.dpo_input, None);
+        assert_eq!(result.target_kf_input, None);
+        // realized: per-primary variation (S4)
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 900);
+    }
+
+    /// #460 S3: None (legacy) reports no input spec.
+    #[test]
+    fn test_primary_size_input_spec_none_for_legacy() {
+        let params = BallisticCcParams::default();
+        let result = super::run_ballistic_cc_internal(params, 42);
+        assert_eq!(result.primary_size_input, None);
     }
 }

@@ -22,11 +22,11 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
+use super::primary_size::PrimarySizeDistribution;
+use super::result::{InputDistributionSpec, SimulationResult};
 
 /// Split strategy for cluster pairing
-#[derive(Debug, Clone)]
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub enum SplitStrategy {
     /// Symmetric split: N1 ≈ N2 (recovers Filippov for powers of 2)
     #[default]
@@ -36,7 +36,6 @@ pub enum SplitStrategy {
     /// Stochastic split with configurable mean ratio and std
     Stochastic { mean_ratio: f64, std_ratio: f64 },
 }
-
 
 /// A cluster for GCCA aggregation
 #[derive(Clone)]
@@ -370,18 +369,25 @@ pub fn run_gcca_internal(
     split_strategy: SplitStrategy,
     max_placement_attempts: usize,
     seed: u64,
+    // #460: per-primary size distribution (engine units). `None` = legacy
+    // uniform-over-[radius_min, radius_max]; `Some` = per-primary sampling.
+    primary_size: Option<PrimarySizeDistribution>,
 ) -> SimulationResult {
     let start_time = Instant::now();
 
     let mut rng = create_rng(seed);
 
-    // Generate particles with uniform radius distribution
+    // Generate particles: #460 primary_size takes precedence (per-primary
+    // sampling); None keeps the legacy uniform-over-range.
     let radii: Vec<f64> = (0..n_particles)
-        .map(|_| {
-            if (radius_max - radius_min).abs() < 1e-10 {
-                radius_min
-            } else {
-                rng.gen_range(radius_min..=radius_max)
+        .map(|_| match primary_size {
+            Some(dist) => dist.sample_radius(&mut rng),
+            None => {
+                if (radius_max - radius_min).abs() < 1e-10 {
+                    radius_min
+                } else {
+                    rng.gen_range(radius_min..=radius_max)
+                }
             }
         })
         .collect();
@@ -507,10 +513,11 @@ pub fn run_gcca_internal(
                         cluster2.translate(new_com - cluster2.center_of_mass);
 
                         if !cluster1.overlaps_with(&cluster2, 0.01)
-                            && (cluster1.has_contact_with(&cluster2, 0.1) || target_df < 1.5) {
-                                placement_ok = true;
-                                break;
-                            }
+                            && (cluster1.has_contact_with(&cluster2, 0.1) || target_df < 1.5)
+                        {
+                            placement_ok = true;
+                            break;
+                        }
                     }
 
                     if !placement_ok {
@@ -633,6 +640,9 @@ pub fn run_gcca_internal(
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: primary_size.as_ref().map(InputDistributionSpec::from),
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
@@ -642,8 +652,28 @@ mod tests {
 
     #[test]
     fn test_gcca_symmetric_deterministic() {
-        let r1 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42);
-        let r2 = run_gcca_internal(30, 1.8, 1.3, 1.0, 1.0, SplitStrategy::Symmetric, 100, 42);
+        let r1 = run_gcca_internal(
+            30,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            None,
+        );
+        let r2 = run_gcca_internal(
+            30,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            None,
+        );
 
         assert_eq!(r1.coordinates.len(), r2.coordinates.len());
         assert_eq!(r1.seed, r2.seed);
@@ -660,6 +690,7 @@ mod tests {
             SplitStrategy::ParticleCluster,
             100,
             123,
+            None,
         );
 
         assert_eq!(result.coordinates.len(), 50);
@@ -680,6 +711,7 @@ mod tests {
             },
             100,
             456,
+            None,
         );
 
         assert_eq!(result.coordinates.len(), 50);
@@ -696,5 +728,63 @@ mod tests {
         assert_eq!(s_values.len(), q_values.len());
         // S(q→0) should approach N (=3 here)
         assert!(s_values[0] > 2.5);
+    }
+
+    /// #460 S4: gcca per-primary sampling via the primary_size argument.
+    #[test]
+    fn test_gcca_primary_size_per_primary() {
+        use super::PrimarySizeDistribution;
+        let result = run_gcca_internal(
+            60,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
+        );
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 50, "expected per-primary variation");
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 S3: gcca reports the primary_size input spec; realized in radii.
+    #[test]
+    fn test_primary_size_input_spec_reported() {
+        use super::InputDistributionSpec;
+        use super::PrimarySizeDistribution;
+        let result = run_gcca_internal(
+            40,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+        );
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Uniform { min: 0.5, max: 0.6 })
+        );
+        let legacy = run_gcca_internal(
+            40,
+            1.8,
+            1.3,
+            1.0,
+            1.0,
+            SplitStrategy::Symmetric,
+            100,
+            42,
+            None,
+        );
+        assert_eq!(legacy.primary_size_input, None);
     }
 }

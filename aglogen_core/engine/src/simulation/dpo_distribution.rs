@@ -99,7 +99,6 @@ impl DpoDistribution {
         }
         Ok(())
     }
-
 }
 
 impl TargetKfDistribution {
@@ -129,7 +128,6 @@ impl TargetKfDistribution {
         }
         Ok(())
     }
-
 }
 
 #[cfg(test)]

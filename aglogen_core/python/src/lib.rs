@@ -49,6 +49,8 @@ use aglogen_engine::projection::{
 };
 use aglogen_engine::simulation::dpo_distribution::{DpoDistribution, TargetKfDistribution};
 use aglogen_engine::simulation::gcca::compute_structure_factor;
+use aglogen_engine::simulation::primary_size::PrimarySizeDistribution;
+use aglogen_engine::simulation::result::InputDistributionSpec;
 use aglogen_engine::simulation::result::{MergeTraceEntry, SimulationResult};
 use aglogen_engine::simulation::sintering::SinteringDistribution;
 
@@ -346,10 +348,29 @@ pub struct PySimulationResult {
     #[pyo3(get)]
     pub target_kf_used: Option<f64>,
     pub merge_trace_data: Vec<MergeTraceEntry>,
+    // #460 S3 — input distribution specs (engine units); None = legacy path.
+    pub primary_size_input: Option<InputDistributionSpec>,
+    pub dpo_input: Option<InputDistributionSpec>,
+    pub target_kf_input: Option<InputDistributionSpec>,
 }
 
 #[pymethods]
 impl PySimulationResult {
+    /// #460 S3: the input distribution specs this run was given, as dicts.
+    /// {"primary_size": {...}|None, "dpo": {...}|None, "target_kf": {...}|None}
+    /// Each spec dict: {"mode": "fixed"|"normal"|"uniform"|"lognormal", ...params}.
+    #[pyo3(name = "distribution_inputs")]
+    fn distribution_inputs<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("primary_size", spec_to_dict(py, &self.primary_size_input)?)?;
+        dict.set_item("dpo", spec_to_dict(py, &self.dpo_input)?)?;
+        dict.set_item("target_kf", spec_to_dict(py, &self.target_kf_input)?)?;
+        Ok(dict)
+    }
+
     #[getter]
     fn coordinates<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         let n = self.radii_data.len();
@@ -450,6 +471,9 @@ impl From<SimulationResult> for PySimulationResult {
             dpo_used: r.dpo_used,
             target_kf_used: r.target_kf_used,
             merge_trace_data: r.merge_trace,
+            primary_size_input: r.primary_size_input,
+            dpo_input: r.dpo_input,
+            target_kf_input: r.target_kf_input,
         }
     }
 }
@@ -1132,6 +1156,108 @@ fn run_tmatrix(
 // Simulation functions - macro to reduce boilerplate
 // ============================================================================
 
+/// #460: serialize an InputDistributionSpec to a Python dict (or None).
+fn spec_to_dict<'py>(
+    py: Python<'py>,
+    spec: &Option<InputDistributionSpec>,
+) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let d = pyo3::types::PyDict::new(py);
+    match spec {
+        InputDistributionSpec::Fixed { value } => {
+            d.set_item("mode", "fixed")?;
+            d.set_item("value", value)?;
+        }
+        InputDistributionSpec::Normal { mean, std } => {
+            d.set_item("mode", "normal")?;
+            d.set_item("mean", mean)?;
+            d.set_item("std", std)?;
+        }
+        InputDistributionSpec::Uniform { min, max } => {
+            d.set_item("mode", "uniform")?;
+            d.set_item("min", min)?;
+            d.set_item("max", max)?;
+        }
+        InputDistributionSpec::Lognormal {
+            geometric_mean,
+            geometric_std,
+        } => {
+            d.set_item("mode", "lognormal")?;
+            d.set_item("geometric_mean", geometric_mean)?;
+            d.set_item("geometric_std", geometric_std)?;
+        }
+    }
+    Ok(Some(d))
+}
+
+/// #460: parse the `primary_size` dict kwarg into the engine's per-primary
+/// size distribution (engine units — the nm conversion is the backend's,
+/// at the call boundary).
+///
+/// `None` (absent) keeps the legacy `radius_min`/`radius_max` path.
+/// Accepted shapes mirror the frontend `DistributionValue`:
+///   {"mode": "fixed", "value": v}
+///   {"mode": "normal", "mean": m, "std": s}
+///   {"mode": "uniform", "min": lo, "max": hi}
+fn parse_primary_size(
+    dict: Option<Bound<'_, pyo3::types::PyDict>>,
+) -> PyResult<Option<PrimarySizeDistribution>> {
+    let Some(dict) = dict else {
+        return Ok(None);
+    };
+    let mode: String = dict
+        .get_item("mode")?
+        .ok_or_else(|| PyValueError::new_err("primary_size requires 'mode'"))?
+        .extract()?;
+    let get_f64 = |key: &str| -> PyResult<Option<f64>> {
+        match dict.get_item(key)? {
+            Some(v) => Ok(Some(v.extract()?)),
+            None => Ok(None),
+        }
+    };
+    let need = |key: &str| -> PyResult<String> {
+        Ok(format!("primary_size mode '{mode}' requires '{key}'"))
+    };
+    let dist = match mode.as_str() {
+        "fixed" => PrimarySizeDistribution::Fixed {
+            value: match get_f64("value")? {
+                Some(v) => v,
+                None => return Err(PyValueError::new_err(need("value")?)),
+            },
+        },
+        "normal" => PrimarySizeDistribution::Normal {
+            mean: match get_f64("mean")? {
+                Some(v) => v,
+                None => return Err(PyValueError::new_err(need("mean")?)),
+            },
+            std: match get_f64("std")? {
+                Some(v) => v,
+                None => return Err(PyValueError::new_err(need("std")?)),
+            },
+        },
+        "uniform" => PrimarySizeDistribution::Uniform {
+            min: match get_f64("min")? {
+                Some(v) => v,
+                None => return Err(PyValueError::new_err(need("min")?)),
+            },
+            max: match get_f64("max")? {
+                Some(v) => v,
+                None => return Err(PyValueError::new_err(need("max")?)),
+            },
+        },
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "Invalid primary_size mode: '{}' (expected fixed/normal/uniform)",
+                other
+            )))
+        }
+    };
+    dist.validate().map_err(PyValueError::new_err)?;
+    Ok(Some(dist))
+}
+
 macro_rules! sim_function {
     ($name:ident, $internal:path, $params_type:path, { $($field:ident : $fty:ty = $default:expr),* $(,)? }, $build_params:expr) => {
         #[pyfunction]
@@ -1149,7 +1275,7 @@ macro_rules! sim_function {
 
 // DLA
 #[pyfunction]
-#[pyo3(signature = (n_particles, sticking_probability=1.0, lattice_size=200, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None))]
+#[pyo3(signature = (n_particles, sticking_probability=1.0, lattice_size=200, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, primary_size=None))]
 fn run_dla(
     py: Python<'_>,
     n_particles: usize,
@@ -1163,8 +1289,10 @@ fn run_dla(
     sintering_max: f64,
     sintering_std: f64,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let radius_max = radius_max.unwrap_or(radius_min);
     let sintering = parse_sintering(
         sintering_coeff,
@@ -1180,6 +1308,7 @@ fn run_dla(
         radius_min,
         radius_max,
         sintering,
+        primary_size,
         ..Default::default()
     };
     let result =
@@ -1189,7 +1318,7 @@ fn run_dla(
 
 // CCA
 #[pyfunction]
-#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, box_size=100.0, single_agglomerate=true, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None))]
+#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, box_size=100.0, single_agglomerate=true, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, primary_size=None))]
 fn run_cca(
     py: Python<'_>,
     n_particles: usize,
@@ -1204,8 +1333,10 @@ fn run_cca(
     sintering_max: f64,
     sintering_std: f64,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let radius_max = radius_max.unwrap_or(radius_min);
     let sintering = parse_sintering(
         sintering_coeff,
@@ -1222,6 +1353,7 @@ fn run_cca(
         box_size,
         single_agglomerate,
         sintering,
+        primary_size,
         ..Default::default()
     };
     let result =
@@ -1231,7 +1363,7 @@ fn run_cca(
 
 // Ballistic
 #[pyfunction]
-#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None))]
+#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, primary_size=None))]
 fn run_ballistic(
     py: Python<'_>,
     n_particles: usize,
@@ -1244,8 +1376,10 @@ fn run_ballistic(
     sintering_max: f64,
     sintering_std: f64,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let radius_max = radius_max.unwrap_or(radius_min);
     let sintering = parse_sintering(
         sintering_coeff,
@@ -1260,6 +1394,7 @@ fn run_ballistic(
         radius_min,
         radius_max,
         sintering,
+        primary_size,
         ..Default::default()
     };
     let result = py.allow_threads(|| {
@@ -1270,7 +1405,7 @@ fn run_ballistic(
 
 // Ballistic CC
 #[pyfunction]
-#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None))]
+#[pyo3(signature = (n_particles, sticking_probability=1.0, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, primary_size=None))]
 fn run_ballistic_cc(
     py: Python<'_>,
     n_particles: usize,
@@ -1283,8 +1418,10 @@ fn run_ballistic_cc(
     sintering_max: f64,
     sintering_std: f64,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let radius_max = radius_max.unwrap_or(radius_min);
     let sintering = parse_sintering(
         sintering_coeff,
@@ -1299,6 +1436,7 @@ fn run_ballistic_cc(
         radius_min,
         radius_max,
         sintering,
+        primary_size,
         ..Default::default()
     };
     let result = py.allow_threads(|| {
@@ -1309,7 +1447,7 @@ fn run_ballistic_cc(
 
 // Tunable PC
 #[pyfunction]
-#[pyo3(signature = (n_particles, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None))]
+#[pyo3(signature = (n_particles, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=None, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, primary_size=None))]
 fn run_tunable(
     py: Python<'_>,
     n_particles: usize,
@@ -1323,8 +1461,10 @@ fn run_tunable(
     sintering_max: f64,
     sintering_std: f64,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let radius_max = radius_max.unwrap_or(radius_min);
     let sintering = parse_sintering(
         sintering_coeff,
@@ -1340,6 +1480,7 @@ fn run_tunable(
         radius_min,
         radius_max,
         sintering,
+        primary_size,
         ..Default::default()
     };
     let result = py
@@ -1368,7 +1509,7 @@ fn parse_seed_type(
 
 // Tunable CC
 #[pyfunction]
-#[pyo3(signature = (n_particles, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=None, seed_cluster_size=None, max_rotation_attempts=50, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, seed_type=None, dpo_mode=None, dpo_value=None, dpo_mean=None, dpo_std=None, dpo_min=None, dpo_max=None, kf_mode=None, kf_value=None, kf_mean=None, kf_std=None, kf_min=None, kf_max=None, operation_budget=Some(300_000_000)))]
+#[pyo3(signature = (n_particles, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=None, seed_cluster_size=None, max_rotation_attempts=50, sintering_coeff=1.0, sintering_type="fixed", sintering_min=0.85, sintering_max=0.95, sintering_std=0.05, seed=None, seed_type=None, dpo_mode=None, dpo_value=None, dpo_mean=None, dpo_std=None, dpo_min=None, dpo_max=None, kf_mode=None, kf_value=None, kf_mean=None, kf_std=None, kf_min=None, kf_max=None, operation_budget=Some(300_000_000), primary_size=None))]
 fn run_tunable_cc(
     py: Python<'_>,
     n_particles: usize,
@@ -1400,6 +1541,7 @@ fn run_tunable_cc(
     kf_min: Option<f64>,
     kf_max: Option<f64>,
     operation_budget: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     let seed = seed.unwrap_or_else(rand::random);
     let radius_max = radius_max.unwrap_or(radius_min);
@@ -1430,6 +1572,7 @@ fn run_tunable_cc(
         kf_mode, kf_value, kf_mean, kf_std, kf_min, kf_max, target_kf,
     )
     .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let primary_size = parse_primary_size(primary_size)?;
 
     #[allow(deprecated)]
     let seed_strategy = match seed_cluster_size {
@@ -1451,6 +1594,7 @@ fn run_tunable_cc(
         sintering,
         dpo_distribution,
         target_kf_distribution,
+        primary_size,
         ..Default::default()
     };
     let result = py.allow_threads(|| {
@@ -1510,7 +1654,7 @@ fn run_fracval(
 
 // GCCA
 #[pyfunction]
-#[pyo3(signature = (n_particles=100, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=1.0, split_strategy="symmetric", stochastic_mean_ratio=0.5, stochastic_std_ratio=0.1, max_placement_attempts=1000, seed=None))]
+#[pyo3(signature = (n_particles=100, target_df=1.8, target_kf=1.3, radius_min=1.0, radius_max=1.0, split_strategy="symmetric", stochastic_mean_ratio=0.5, stochastic_std_ratio=0.1, max_placement_attempts=1000, seed=None, primary_size=None))]
 fn run_gcca(
     _py: Python<'_>,
     n_particles: usize,
@@ -1523,6 +1667,7 @@ fn run_gcca(
     stochastic_std_ratio: f64,
     max_placement_attempts: usize,
     seed: Option<u64>,
+    primary_size: Option<Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<PySimulationResult> {
     if n_particles < 2 {
         return Err(pyo3::exceptions::PyValueError::new_err(
@@ -1555,6 +1700,7 @@ fn run_gcca(
         }
     };
     let seed = seed.unwrap_or_else(rand::random);
+    let primary_size = parse_primary_size(primary_size)?;
     let result = aglogen_engine::simulation::gcca::run_gcca_internal(
         n_particles,
         target_df,
@@ -1564,6 +1710,7 @@ fn run_gcca(
         strategy,
         max_placement_attempts,
         seed,
+        primary_size,
     );
     Ok(result.into())
 }

@@ -172,7 +172,8 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::{MergeTraceEntry, SimulationResult};
+use super::primary_size::PrimarySizeDistribution;
+use super::result::{InputDistributionSpec, MergeTraceEntry, SimulationResult};
 use super::sintering::{sintered_contact_distance, SinteringDistribution};
 use super::tunable::place_particle_ballistic;
 // Note: TunablePc seed strategy with Python context is not available in pure engine.
@@ -254,6 +255,13 @@ pub struct TunableCcParams {
     /// Default: `Fixed(1.3)` — matches legacy scalar `target_kf`.
     /// See R11 in the parametric-values-dpo-and-kf delta spec.
     pub target_kf_distribution: TargetKfDistribution,
+    /// #460: per-primary size distribution (engine units, radius ~1.0).
+    /// `None` = legacy path (radius_min/max, or the PYA-15 per-run
+    /// `dpo_distribution` override). `Some` = per-primary sampling (real
+    /// polydispersity, S4) and takes precedence over `dpo_distribution`
+    /// for radii — the per-run mechanism remains for the parametric-study
+    /// sweep surface only.
+    pub primary_size: Option<PrimarySizeDistribution>,
 }
 
 impl Default for TunableCcParams {
@@ -275,6 +283,7 @@ impl Default for TunableCcParams {
             sintering: SinteringDistribution::default(),
             dpo_distribution: DpoDistribution::default(),
             target_kf_distribution: TargetKfDistribution::default(),
+            primary_size: None,
         }
     }
 }
@@ -346,6 +355,12 @@ impl TunableCcParams {
     }
 
     pub fn random_radius<R: Rng>(&self, rng: &mut R) -> f64 {
+        // #460: an explicit per-primary distribution takes precedence over
+        // everything (S4). None keeps the legacy path: the PYA-15 per-run
+        // override (radius_min == radius_max == dpo_used) or the raw range.
+        if let Some(dist) = &self.primary_size {
+            return dist.sample_radius(rng);
+        }
         if self.is_polydisperse() {
             rng.gen_range(self.radius_min..=self.radius_max)
         } else {
@@ -354,6 +369,9 @@ impl TunableCcParams {
     }
 
     pub fn mean_radius(&self) -> f64 {
+        if let Some(dist) = &self.primary_size {
+            return dist.center();
+        }
         (self.radius_min + self.radius_max) / 2.0
     }
 }
@@ -647,9 +665,10 @@ fn check_overlap_with_budget(
     let mut pair_comparisons = 0;
     for p1 in &cluster1.particles {
         for p2 in &cluster2.particles {
-            if operations.as_deref_mut().is_some_and(|budget| {
-                !consume_pair_comparison(budget, &mut pair_comparisons)
-            }) {
+            if operations
+                .as_deref_mut()
+                .is_some_and(|budget| !consume_pair_comparison(budget, &mut pair_comparisons))
+            {
                 return None;
             }
 
@@ -715,9 +734,10 @@ fn has_intercluster_contact_with_budget(
     let mut pair_comparisons = 0;
     for p1 in &cluster1.particles {
         for p2 in &cluster2.particles {
-            if operations.as_deref_mut().is_some_and(|budget| {
-                !consume_pair_comparison(budget, &mut pair_comparisons)
-            }) {
+            if operations
+                .as_deref_mut()
+                .is_some_and(|budget| !consume_pair_comparison(budget, &mut pair_comparisons))
+            {
                 return None;
             }
 
@@ -1126,7 +1146,12 @@ fn initialize_seed_clusters<R: Rng>(
     // When the low-Df fix is active and seed_type is Monomers, use the PC-generated
     // default pool (R23). Other seed types and the flag-off path are byte-identical
     // to the pre-fix algorithm (R24).
-    if use_low_df_fix && params.seed_type == SeedType::Monomers {
+    // #460 S4: the R23 PC pool is a monodisperse-scalar design (rp =
+    // mean_radius()); a per-primary distribution supersedes it by
+    // definition. The shortcut therefore applies only to the legacy path
+    // (primary_size None keeps R23/R24 byte-identity); Some falls through
+    // to the standard monomer path, which samples per primary.
+    if use_low_df_fix && params.seed_type == SeedType::Monomers && params.primary_size.is_none() {
         // Fork a separate RNG stream so the main RNG state is NOT advanced (R24).
         let mut rng_pc = create_rng(seed ^ PC_SEED_RNG_SALT);
         return build_pc_seeds(
@@ -1155,8 +1180,13 @@ fn initialize_seed_clusters<R: Rng>(
                 _ => build_monomers(params.n_particles, params, rng),
             }
         }
-        SeedType::Dimers => build_dimers(params.n_particles, params.mean_radius(), rng),
-        SeedType::Trimers => build_trimers(params.n_particles, params.mean_radius(), rng),
+        // #460 S4 (JD460-A-003/B-003): dimers/trimers seeded with a
+        // per-primary distribution sample each particle's radius (the
+        // #311 gate pins dimers at Df >= 2.7, so the scalar-center seed
+        // silently discarded the distribution on a routine route);
+        // None delegates to the legacy scalar builders, byte-identical.
+        SeedType::Dimers => build_dimers_per_primary(params, rng),
+        SeedType::Trimers => build_trimers_per_primary(params, rng),
     }
 }
 
@@ -1234,6 +1264,88 @@ fn build_pc_seeds<R: Rng>(
         clusters.push(TunableCluster::new(Sphere::new(Vector3::zero(), rp)));
     }
 
+    clusters
+}
+
+/// #460 S4: dimer seeds under a per-primary distribution. Each dimer's
+/// two particles draw their own radii and sit touching (center distance
+/// r1 + r2). `primary_size: None` delegates to the scalar builder so the
+/// legacy path stays byte-identical.
+fn build_dimers_per_primary<R: Rng>(
+    params: &TunableCcParams,
+    rng: &mut R,
+) -> Vec<TunableCluster> {
+    if params.primary_size.is_none() {
+        return build_dimers(params.n_particles, params.mean_radius(), rng);
+    }
+    let n = params.n_particles;
+    if n <= 1 {
+        let r = params.random_radius(rng);
+        return vec![TunableCluster::new(Sphere::new(Vector3::zero(), r))];
+    }
+    let n_dimers = n / 2;
+    let leftover = n % 2;
+    let mut clusters = Vec::with_capacity(n_dimers + leftover);
+    for _ in 0..n_dimers {
+        let (dx, dy, dz) = sample_merge_direction(rng);
+        let dir = Vector3::new(dx, dy, dz);
+        let r1 = params.random_radius(rng);
+        let r2 = params.random_radius(rng);
+        let p1 = Sphere::new(Vector3::zero(), r1);
+        let p2 = Sphere::new(dir * (r1 + r2), r2);
+        clusters.push(TunableCluster::from_particles(vec![p1, p2]));
+    }
+    if leftover == 1 {
+        let r = params.random_radius(rng);
+        clusters.push(TunableCluster::new(Sphere::new(Vector3::zero(), r)));
+    }
+    clusters
+}
+
+/// #460 S4: trimer seeds under a per-primary distribution — a touching
+/// chain whose links are the drawn radii. `None` delegates byte-identical.
+fn build_trimers_per_primary<R: Rng>(
+    params: &TunableCcParams,
+    rng: &mut R,
+) -> Vec<TunableCluster> {
+    if params.primary_size.is_none() {
+        return build_trimers(params.n_particles, params.mean_radius(), rng);
+    }
+    let n = params.n_particles;
+    if n < 3 {
+        // Same fallback as the scalar builder (locked decision #3).
+        return build_dimers_per_primary(params, rng);
+    }
+    let n_trimers = n / 3;
+    let leftover = n % 3;
+    let mut clusters = Vec::with_capacity(n_trimers + if leftover > 0 { 1 } else { 0 });
+    for _ in 0..n_trimers {
+        let (dx, dy, dz) = sample_merge_direction(rng);
+        let dir = Vector3::new(dx, dy, dz);
+        let r1 = params.random_radius(rng);
+        let r2 = params.random_radius(rng);
+        let r3 = params.random_radius(rng);
+        let p1 = Sphere::new(Vector3::zero(), r1);
+        let p2 = Sphere::new(dir * (r1 + r2), r2);
+        let p3 = Sphere::new(dir * (r1 + 2.0 * r2 + r3), r3);
+        clusters.push(TunableCluster::from_particles(vec![p1, p2, p3]));
+    }
+    match leftover {
+        1 => {
+            let r = params.random_radius(rng);
+            clusters.push(TunableCluster::new(Sphere::new(Vector3::zero(), r)));
+        }
+        2 => {
+            let (dx, dy, dz) = sample_merge_direction(rng);
+            let dir = Vector3::new(dx, dy, dz);
+            let r1 = params.random_radius(rng);
+            let r2 = params.random_radius(rng);
+            let p1 = Sphere::new(Vector3::zero(), r1);
+            let p2 = Sphere::new(dir * (r1 + r2), r2);
+            clusters.push(TunableCluster::from_particles(vec![p1, p2]));
+        }
+        _ => {}
+    }
     clusters
 }
 
@@ -1322,20 +1434,42 @@ pub fn run_tunable_cc_internal(
     // this, so the sampler's empty ranges use it instead of crashing.
     params.dpo_distribution.validate()?;
     params.target_kf_distribution.validate()?;
+    // #460 (JD460-A-004): same convention as the PYA-15 distributions —
+    // a Rust-side caller gets a readable Err, not a deep gen_range panic
+    // (#292 class). The Python surface validates in parse_primary_size.
+    if let Some(dist) = &params.primary_size {
+        dist.validate()?;
+    }
 
     // P2.3 (PYA-15): sample distributions ONCE at run start, before the
     // main aggregation loop. Fixed distributions return the value without
     // consuming RNG state, preserving bit-for-bit backward compatibility.
-    let dpo_used = params.dpo_distribution.sample(&mut rng);
+    // #460 D2: when primary_size owns the radii the per-run dpo sampling
+    // is skipped and the realized dpo is the distribution's center — the
+    // audit's conversion reference — instead of a sample of the
+    // now-inert dpo_distribution.
+    let dpo_used = match &params.primary_size {
+        Some(dist) => dist.center(),
+        None => params.dpo_distribution.sample(&mut rng),
+    };
     let target_kf_used = params.target_kf_distribution.sample(&mut rng);
 
     // Build effective params: override radius_min/radius_max (monodisperse
     // per run — both set to sampled dpo) and target_kf with sampled values.
-    let params = TunableCcParams {
-        radius_min: dpo_used,
-        radius_max: dpo_used, // monodisperse per run
-        target_kf: target_kf_used,
-        ..params // keep distributions and other fields as-is
+    // #460: when primary_size is set it owns the radii (per-primary, S4) —
+    // the per-run pin is skipped so scalars keep the distribution's center.
+    let params = if params.primary_size.is_some() {
+        TunableCcParams {
+            target_kf: target_kf_used,
+            ..params
+        }
+    } else {
+        TunableCcParams {
+            radius_min: dpo_used,
+            radius_max: dpo_used, // monodisperse per run
+            target_kf: target_kf_used,
+            ..params
+        }
     };
 
     let rp = params.mean_radius();
@@ -2081,13 +2215,16 @@ pub fn run_tunable_cc_internal(
         dpo_used: Some(dpo_used),
         target_kf_used: Some(target_kf_used),
         merge_trace,
+        primary_size_input: params
+            .primary_size
+            .as_ref()
+            .map(InputDistributionSpec::from),
+        dpo_input: Some(InputDistributionSpec::from(&params.dpo_distribution)),
+        target_kf_input: Some(InputDistributionSpec::from(&params.target_kf_distribution)),
     })
 }
 
-fn take_final_particles(
-    clusters: &mut Vec<TunableCluster>,
-    budget_exhausted: bool,
-) -> Vec<Sphere> {
+fn take_final_particles(clusters: &mut Vec<TunableCluster>, budget_exhausted: bool) -> Vec<Sphere> {
     if budget_exhausted {
         clusters
             .iter()
@@ -2693,7 +2830,10 @@ pub(crate) fn select_pair_smart<R: Rng>(
         operation_budget.as_deref_mut(),
     );
 
-    if operation_budget.as_ref().is_some_and(|budget| budget.exhausted) {
+    if operation_budget
+        .as_ref()
+        .is_some_and(|budget| budget.exhausted)
+    {
         return SmartPairResult::NoCandidates;
     }
 
@@ -3087,7 +3227,10 @@ mod tests {
 
     fn scan_test_cluster(size: usize, y: f64) -> TunableCluster {
         TunableCluster::from_particles(
-            (0..size).map(|index| Sphere::new(Vector3::new(index as f64 * 10.0, y, 0.0), 1.0)).collect())
+            (0..size)
+                .map(|index| Sphere::new(Vector3::new(index as f64 * 10.0, y, 0.0), 1.0))
+                .collect(),
+        )
     }
 
     #[test]
@@ -3191,9 +3334,7 @@ mod tests {
         let cluster = |size: usize, x: f64| {
             TunableCluster::from_particles(
                 (0..size)
-                    .map(|offset| {
-                        Sphere::new(Vector3::new(x + offset as f64, 0.0, 0.0), 1.0)
-                    })
+                    .map(|offset| Sphere::new(Vector3::new(x + offset as f64, 0.0, 0.0), 1.0))
                     .collect(),
             )
         };
@@ -4776,6 +4917,7 @@ mod tests {
             launch_distance_factor: 3.0,
             max_ray_steps: 1000,
             sintering: SinteringDistribution::default(),
+            primary_size: None,
         };
         let result = run_ballistic_internal(params, 42);
         assert_eq!(result.dpo_used, None, "Ballistic must have dpo_used=None");
@@ -5232,9 +5374,7 @@ mod tests {
         let clusters = vec![make_compact_cluster(50), make_compact_cluster(50)];
         // With n1=50, n2=50, df=1.4, the required distance is very large
         // but bounding_radius ≈ 1.0 (all at origin) → bounding_sum ≈ 2.0
-        let feasible = find_feasible_pairs(
-            &clusters, 1.4, 1.3, 1.0, 1.0, false, false, None,
-        );
+        let feasible = find_feasible_pairs(&clusters, 1.4, 1.3, 1.0, 1.0, false, false, None);
         assert_eq!(
             feasible.len(),
             0,
@@ -5296,9 +5436,7 @@ mod tests {
             TunableCluster::new(Sphere::new(Vector3::new(0.0, 10.0, 0.0), 1.0)),
         ];
 
-        let result = select_pair_smart(
-            &clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None);
         match result {
             SmartPairResult::Feasible(pair) => {
                 assert!(pair.required_distance > 0.0);
@@ -5327,9 +5465,7 @@ mod tests {
 
         let clusters = vec![make_compact_cluster(50), make_compact_cluster(50)];
 
-        let result = select_pair_smart(
-            &clusters, 1.4, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.4, 1.3, 1.0, 1.0, &mut rng, false, false, None);
         match result {
             SmartPairResult::AllInfeasible {
                 max_achievable_pair,
@@ -5363,9 +5499,7 @@ mod tests {
         let mut rng = create_rng(42);
         let clusters: Vec<TunableCluster> = Vec::new();
 
-        let result = select_pair_smart(
-            &clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None,
-        );
+        let result = select_pair_smart(&clusters, 1.8, 1.3, 1.0, 1.0, &mut rng, false, false, None);
 
         match result {
             SmartPairResult::NoCandidates => {}
@@ -5638,6 +5772,196 @@ mod tests {
             MarchResult::NoContact => {
                 panic!("Expected contact even when target exceeds max");
             }
+        }
+    }
+
+    // ── #460: primary_size delegation ───────────────────────────────────
+
+    /// #460 S4: None keeps the legacy path; Some delegates per-primary.
+    #[test]
+    fn test_primary_size_delegation() {
+        use super::PrimarySizeDistribution;
+        use crate::common::rng::create_rng;
+        let mut rng = create_rng(11);
+
+        let legacy = TunableCcParams {
+            radius_min: 0.8,
+            radius_max: 1.2,
+            ..TunableCcParams::default()
+        };
+        let r = legacy.random_radius(&mut rng);
+        assert!((0.8..=1.2).contains(&r), "legacy range sampling");
+
+        let dist = TunableCcParams {
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.5, max: 0.6 }),
+            ..TunableCcParams::default()
+        };
+        let r = dist.random_radius(&mut rng);
+        assert!(
+            (0.5..=0.6).contains(&r),
+            "Some must override the legacy range"
+        );
+        assert!((dist.mean_radius() - 0.55).abs() < 1e-12);
+    }
+
+    /// #460 S4 precedence: primary_size overrides the PYA-15 per-run pin.
+    /// With primary_size=Some(Normal) AND dpo_distribution=Uniform, radii
+    /// must vary per-primary (the per-run pin would make them all equal).
+    #[test]
+    fn test_primary_size_overrides_per_run_dpo_pin() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 120,
+            primary_size: Some(PrimarySizeDistribution::Normal {
+                mean: 1.0,
+                std: 0.1,
+            }),
+            dpo_distribution: DpoDistribution::Uniform { min: 0.8, max: 1.2 },
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 100,
+            "per-primary sampling expected (S4), got {} distinct radii of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 S3: CC-tunable reports primary_size + dpo + target_kf input
+    /// specs; realized values in radii/dpo_used/target_kf_used.
+    #[test]
+    fn test_input_specs_reported() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        use super::TargetKfDistribution;
+        let params = TunableCcParams {
+            n_particles: 100,
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.8, max: 1.2 }),
+            dpo_distribution: DpoDistribution::Normal {
+                mean: 1.0,
+                std: 0.05,
+            },
+            target_kf_distribution: TargetKfDistribution::Uniform { min: 1.2, max: 1.5 },
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        assert_eq!(
+            result.primary_size_input,
+            Some(InputDistributionSpec::Uniform { min: 0.8, max: 1.2 })
+        );
+        assert_eq!(
+            result.dpo_input,
+            Some(InputDistributionSpec::Normal {
+                mean: 1.0,
+                std: 0.05
+            })
+        );
+        assert_eq!(
+            result.target_kf_input,
+            Some(InputDistributionSpec::Uniform { min: 1.2, max: 1.5 })
+        );
+        // realized: per-primary radii (S4 precedence) + kf within its range
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(distinct.len() > 80);
+        let kf = result.target_kf_used.unwrap();
+        assert!((1.2..=1.5).contains(&kf));
+    }
+
+    /// #460 S4 (JD460-A-003/B-003): seed_type Dimers/Trimers must sample
+    /// per-primary too — the #311 gate pins dimers at Df >= 2.7, so the
+    /// scalar-center seed path silently discarded the distribution on a
+    /// routine route.
+    #[test]
+    fn test_dimers_seed_samples_per_primary() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            seed_type: SeedType::Dimers,
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 0.8, max: 1.2 }),
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 15,
+            "dimers path must sample per-primary (S4), got {} distinct of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.8..=1.2).contains(&r)));
+    }
+
+    #[test]
+    fn test_trimers_seed_samples_per_primary() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            seed_type: SeedType::Trimers,
+            primary_size: Some(PrimarySizeDistribution::Normal { mean: 1.0, std: 0.1 }),
+            ..TunableCcParams::default()
+        };
+        let result = super::run_tunable_cc_internal(params, 42, None).unwrap();
+        let distinct: std::collections::HashSet<u64> =
+            result.radii.iter().map(|r| r.to_bits()).collect();
+        assert!(
+            distinct.len() > 15,
+            "trimers path must sample per-primary (S4), got {} distinct of {}",
+            distinct.len(),
+            result.radii.len()
+        );
+        assert!(result.radii.iter().all(|&r| (0.7..=1.3).contains(&r)));
+    }
+
+    /// #460 (JD460-A-004): invalid primary_size via the internal API is
+    /// a readable Err — the same convention the PYA-15 distributions set.
+    #[test]
+    fn test_invalid_primary_size_is_readable_err() {
+        use super::PrimarySizeDistribution;
+        let params = TunableCcParams {
+            n_particles: 60,
+            primary_size: Some(PrimarySizeDistribution::Uniform {
+                min: 1.2,
+                max: 0.8,
+            }),
+            ..TunableCcParams::default()
+        };
+        let Err(msg) = super::run_tunable_cc_internal(params, 42, None) else {
+            panic!("invalid primary_size must be a readable Err");
+        };
+        assert!(msg.contains("non-empty"));
+    }
+
+    /// #460 D2: when primary_size owns the radii, the per-run dpo sampling
+    /// is skipped — `dpo_used` is the primary_size center (the audit's
+    /// conversion reference), not a sample of the now-inert
+    /// dpo_distribution, and no RNG is consumed for it.
+    #[test]
+    fn test_primary_size_supersedes_dpo_used() {
+        use super::DpoDistribution;
+        use super::PrimarySizeDistribution;
+        for seed in [1u64, 2, 3] {
+            let params = TunableCcParams {
+                n_particles: 60,
+                primary_size: Some(PrimarySizeDistribution::Fixed { value: 2.0 }),
+                dpo_distribution: DpoDistribution::Normal {
+                    mean: 0.9,
+                    std: 0.05,
+                },
+                ..TunableCcParams::default()
+            };
+            let result = super::run_tunable_cc_internal(params, seed, None).unwrap();
+            assert_eq!(
+                result.dpo_used,
+                Some(2.0),
+                "dpo_used must be the primary_size center, not a sampled dpo"
+            );
         }
     }
 }
