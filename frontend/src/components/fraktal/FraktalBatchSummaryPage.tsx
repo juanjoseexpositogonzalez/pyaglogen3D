@@ -50,6 +50,7 @@ import { PageHeader } from '@/components/kit/PageHeader'
 import { Panel } from '@/components/kit/Panel'
 import { FraktalBatchResultsView } from './FraktalBatchResultsView'
 import { FraktalBatchDistributions } from './FraktalBatchDistributions'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 interface Props {
   projectId: string
@@ -127,7 +128,7 @@ export function FraktalBatchSummaryPage({ projectId, batchId }: Props) {
     <div className="mx-auto w-full max-w-5xl">
       <Link
         href={`/projects/${projectId}`}
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to project

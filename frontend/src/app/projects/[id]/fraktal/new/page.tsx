@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
 import { ArrowLeft } from 'lucide-react'
 import type { CreateFraktalInput } from '@/lib/types'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 /**
  * Where a FRAKTAL analysis starts: name it, point it at an image or at a
@@ -100,7 +101,7 @@ export default function NewFraktalAnalysisPage({
       {/* Breadcrumb */}
       <Link
         href={`/projects/${id}`}
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to {project.name}

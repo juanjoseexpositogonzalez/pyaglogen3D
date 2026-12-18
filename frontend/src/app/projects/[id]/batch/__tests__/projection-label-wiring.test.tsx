@@ -65,8 +65,15 @@ vi.mock('@/contexts/AuthContext', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement('a', { href }, children),
+  default: ({
+    children,
+    href,
+    className,
+  }: {
+    children: React.ReactNode
+    href: string
+    className?: string
+  }) => React.createElement('a', { href, className }, children),
 }))
 
 vi.mock('@tanstack/react-query', async () => {
@@ -87,10 +94,18 @@ vi.mock('@tanstack/react-query', async () => {
 })
 
 import BatchPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 describe('batch page — projection row labels (#191)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('carries the shared #461 touch-target recipe on the breadcrumb', () => {
+    render(<BatchPage params={{ id: 'p1' }} />)
+    const back = screen.getByRole('link', { name: /back to/i })
+    expect(back.getAttribute('href')).toBe('/projects/p1')
+    expect(back.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('shows the varying value once and never a placeholder', () => {

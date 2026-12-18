@@ -93,6 +93,7 @@ vi.mock('@/components/fraktal/FraktalBatchSummaryPage', () => ({
 
 import FraktalBatchPage from '../page'
 import FraktalBatchDetailPage from '../[batchId]/page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 // ---- Fixtures ----
 
@@ -236,6 +237,7 @@ describe('FraktalBatchPage — design-system kit presentation', () => {
       name: /back to single-image fraktal/i,
     })
     expect(link.getAttribute('href')).toBe('/projects/proj-1/fraktal/new')
+    expect(link.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('states the sim-fetch fallback with the same sentence, as a note not an alert', async () => {

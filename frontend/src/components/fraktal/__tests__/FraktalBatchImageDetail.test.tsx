@@ -63,6 +63,7 @@ vi.mock('@/lib/api', async () => {
 })
 
 import { FraktalBatchImageDetail } from '../FraktalBatchImageDetail'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 // ---------- Fixtures ----------
 
@@ -418,6 +419,7 @@ describe('<FraktalBatchImageDetail />', () => {
       expect(backLink.getAttribute('href')).toBe(
         `/projects/${PROJECT_ID}/fraktal/batch/${BATCH_ID}`
       )
+      expect(backLink.className).toBe(BREADCRUMB_LINK_CLASS)
     })
   })
 

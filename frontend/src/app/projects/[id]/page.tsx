@@ -27,6 +27,7 @@ import { MAX_COMPARE_SIMS } from '@/lib/compare-utils'
 import { UnitConventionBanner } from '@/components/banners/UnitConventionBanner'
 import { useAuth } from '@/contexts/AuthContext'
 import { ImportAggregateDialog } from '@/components/forms/ImportAggregateDialog'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 export default function ProjectDetailPage({
   params,
@@ -216,7 +217,7 @@ export default function ProjectDetailPage({
 
       <Link
         href="/projects"
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to Projects
