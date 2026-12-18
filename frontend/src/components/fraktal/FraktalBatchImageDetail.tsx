@@ -338,7 +338,7 @@ export function FraktalBatchImageDetail({ projectId, batchId, index }: Props) {
     <div className="mx-auto w-full max-w-5xl">
       <Link
         href={batchUrl}
-        className="mb-5 inline-flex items-center gap-2 text-[12px] text-ink-muted hover:text-ink"
+        className="-mt-3 mb-2 -mx-2 inline-flex items-center gap-2 rounded px-2 py-3 text-[12px] text-ink-muted hover:text-ink"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to batch results

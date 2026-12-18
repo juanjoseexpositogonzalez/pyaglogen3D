@@ -41,14 +41,17 @@ vi.mock('next/link', () => ({
   default: ({
     children,
     href,
+    className,
   }: {
     children: React.ReactNode
     href: string
+    className?: string
   }) =>
     React.createElement(
       'a',
       {
         href,
+        className,
         onClick: (event: React.MouseEvent) => {
           if (!event.defaultPrevented) mockPush(href)
         },
@@ -381,7 +384,11 @@ describe('the simulation detail frame', () => {
   it('keeps the way back to the project the run belongs to', () => {
     renderPage()
 
-    expect(screen.getByRole('link', { name: /back to/i }).getAttribute('href')).toBe('/projects/p1')
+    const back = screen.getByRole('link', { name: /back to/i })
+    expect(back.getAttribute('href')).toBe('/projects/p1')
+    // #461: the 12px text link carries a 42px touch target (py-3) so a tablet
+    // tap lands on it — the compensated margins keep the text where it was.
+    expect(back.className).toContain('py-3')
   })
 
   it('says what state the run is in, in words, under the title', () => {
