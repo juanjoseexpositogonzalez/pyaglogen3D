@@ -64,3 +64,6 @@ pestaña nueva» navega bien. En escritorio / otra persona no se reportó.
   (mocks de next/link propagan className); A-003 `rounded` inerte → hover/
   active bg; A-004 el witness corre en build cliente, la compatibilidad
   server-component la ejerce `next build` (no está en CI) — anotado.
+- **L5 — JD-B-001:** los crumbs «Back to Projects» navegan a `/projects`, que
+  no tenía fallback → se agrega `frontend/src/app/projects/loading.tsx` con la
+  misma copy neutra + witness.
