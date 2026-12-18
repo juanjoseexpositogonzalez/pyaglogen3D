@@ -39,8 +39,15 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement('a', { href }, children),
+  default: ({
+    children,
+    href,
+    className,
+  }: {
+    children: React.ReactNode
+    href: string
+    className?: string
+  }) => React.createElement('a', { href, className }, children),
 }))
 
 // Mirrors `useMutation`, including the part that matters to a failure witness:
@@ -72,6 +79,7 @@ vi.mock('@/hooks/useProjects', () => ({
 }))
 
 import NewProjectPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 const renderPage = () => render(<NewProjectPage />)
 
@@ -143,6 +151,7 @@ describe('new-project page', () => {
 
     const back = screen.getByText('Back to Projects')
     expect(back.closest('a')?.getAttribute('href')).toBe('/projects')
+    expect(back.closest('a')?.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('names the surface that holds the form, and labels both its fields', () => {

@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/kit/PageHeader'
 import { Button } from '@/components/ui/button'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
 import { ArrowLeft, RefreshCw, Trash2 } from 'lucide-react'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 export default function FraktalAnalysisDetailPage({
   params,
@@ -85,7 +86,7 @@ export default function FraktalAnalysisDetailPage({
       {/* Breadcrumb */}
       <Link
         href={`/projects/${id}`}
-        className="-mt-3 mb-2 -mx-2 inline-flex items-center gap-2 rounded px-2 py-3 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to {project?.name || 'Project'}

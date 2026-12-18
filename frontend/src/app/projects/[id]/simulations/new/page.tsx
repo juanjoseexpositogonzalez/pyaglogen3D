@@ -9,6 +9,7 @@ import { SimulationForm } from '@/components/forms/SimulationForm'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
 import { PageHeader } from '@/components/kit/PageHeader'
 import type { CreateSimulationInput } from '@/lib/types'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 /**
  * Where a simulation starts, inside the project it belongs to.
@@ -68,7 +69,7 @@ export default function NewSimulationPage({
       {/* Breadcrumb */}
       <Link
         href={`/projects/${id}`}
-        className="-mt-3 mb-2 -mx-2 inline-flex items-center gap-2 rounded px-2 py-3 text-[12px] text-ink-muted hover:text-ink"
+        className={BREADCRUMB_LINK_CLASS}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         Back to {project?.name || 'Project'}

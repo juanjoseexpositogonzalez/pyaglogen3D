@@ -36,8 +36,15 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement('a', { href }, children),
+  default: ({
+    children,
+    href,
+    className,
+  }: {
+    children: React.ReactNode
+    href: string
+    className?: string
+  }) => React.createElement('a', { href, className }, children),
 }))
 
 vi.mock('@/hooks/useProjects', () => ({
@@ -97,6 +104,7 @@ vi.mock('@/components/forms/SimulationForm', () => ({
 }))
 
 import NewSimulationPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 const project = (overrides: Record<string, unknown> = {}) => ({
   id: 'p1',
@@ -168,6 +176,7 @@ describe('new-simulation page', () => {
 
     const back = screen.getByText(/Back to Soot aggregates/)
     expect(back.closest('a')?.getAttribute('href')).toBe('/projects/p1')
+    expect(back.closest('a')?.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('names the project generically when the project has not arrived', () => {
@@ -179,6 +188,7 @@ describe('new-simulation page', () => {
     // unknown, so the page never strands a reader on a broken run.
     const back = screen.getByText(/Back to Project$/)
     expect(back.closest('a')?.getAttribute('href')).toBe('/projects/p1')
+    expect(back.closest('a')?.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('shows the loading message instead of an empty form while the project loads', () => {

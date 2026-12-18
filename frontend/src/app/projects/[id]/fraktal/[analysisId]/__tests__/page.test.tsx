@@ -31,8 +31,15 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement('a', { href }, children),
+  default: ({
+    children,
+    href,
+    className,
+  }: {
+    children: React.ReactNode
+    href: string
+    className?: string
+  }) => React.createElement('a', { href, className }, children),
 }))
 
 vi.mock('@/hooks/useProjects', () => ({
@@ -53,6 +60,7 @@ vi.mock('@/components/fraktal/FraktalResultsView', () => ({
 }))
 
 import FraktalAnalysisDetailPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 const project = () => ({ id: 'p1', name: 'Soot aggregates' })
 
@@ -111,7 +119,9 @@ describe('FRAKTAL analysis result page', () => {
     expect(headings).toHaveLength(1)
     expect(headings[0].textContent).toBe('FRAKTAL Analysis')
     expect(screen.getByText('Granulated 2012 Model')).toBeTruthy()
-    expect(screen.getByText('Back to Soot aggregates')).toBeTruthy()
+    const back = screen.getByText('Back to Soot aggregates')
+    expect(back).toBeTruthy()
+    expect(back.closest('a')?.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('states a failed load as an alert with a way back', () => {
@@ -127,9 +137,10 @@ describe('FRAKTAL analysis result page', () => {
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('Failed to load analysis')
     expect(alert.textContent).toContain('It may not exist or the backend is unavailable.')
-    expect(screen.getByRole('link', { name: 'Back to Project' }).getAttribute('href')).toBe(
-      '/projects/p1'
-    )
+    // The error callout's way back is a Link wrapping a Button, not the
+    // breadcrumb — the breadcrumb class only pins the happy-path crumb.
+    const back = screen.getByRole('link', { name: 'Back to Project' })
+    expect(back.getAttribute('href')).toBe('/projects/p1')
   })
 
   it('re-runs the analysis and asks for the record again', async () => {

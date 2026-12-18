@@ -141,6 +141,7 @@ vi.mock('@/components/analysis', () => ({
 }))
 
 import SimulationDetailPage from '../page'
+import { BREADCRUMB_LINK_CLASS } from '@/lib/breadcrumbLink'
 
 const simulation = (overrides: Record<string, unknown> = {}) => ({
   id: 's1',
@@ -386,9 +387,9 @@ describe('the simulation detail frame', () => {
 
     const back = screen.getByRole('link', { name: /back to/i })
     expect(back.getAttribute('href')).toBe('/projects/p1')
-    // #461: the 12px text link carries a 42px touch target (py-3) so a tablet
-    // tap lands on it — the compensated margins keep the text where it was.
-    expect(back.className).toContain('py-3')
+    // #461: the 12px text link carries the shared 42px-touch-target recipe
+    // (py-3 + compensated margins) so a tablet tap lands on it.
+    expect(back.className).toBe(BREADCRUMB_LINK_CLASS)
   })
 
   it('says what state the run is in, in words, under the title', () => {
