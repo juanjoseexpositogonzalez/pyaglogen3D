@@ -156,7 +156,9 @@ class TestNonDeliveringBackendInProduction:
         assert "could not send the verification email" in response.data["message"]
         assert mock_send_mail.called is False
         assert (
-            EmailVerificationToken.objects.filter(user__email="silent-fail@example.com").exists()
+            EmailVerificationToken.objects.filter(
+                user__email="silent-fail@example.com"
+            ).exists()
             is False
         )
         assert "does not deliver mail" in caplog.text
@@ -215,7 +217,6 @@ class TestNonDeliveringBackendInProduction:
         assert response.status_code == 201, response.data
         assert response.data["verification_email_status"] == "sent"
         assert mock_send_mail.called is True
-
 
     def test_resend_strict_with_smtp_stays_sent(
         self, api_client: Any, db: Any, mocker: Any, settings: Any

@@ -22,8 +22,9 @@ import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockResendVerification, auth } = vi.hoisted(() => ({
+const { mockResendVerification, auth, mockClearFailed } = vi.hoisted(() => ({
   mockResendVerification: vi.fn(),
+  mockClearFailed: vi.fn(),
   auth: { user: null as { email: string } | null, verificationEmailFailed: false },
 }))
 
@@ -43,6 +44,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     user: auth.user,
     verificationEmailFailed: auth.verificationEmailFailed,
+    clearVerificationEmailFailed: mockClearFailed,
   }),
 }))
 

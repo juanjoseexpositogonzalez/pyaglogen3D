@@ -115,6 +115,7 @@ interface AuthContextType {
   sessionFailed: boolean
   /** #464: the last registration could not send its verification email. */
   verificationEmailFailed: boolean
+  clearVerificationEmailFailed: () => void
   isAuthenticated: boolean
   /**
    * #426 (round 2, JD-B-001): true while a deliberate sign-out is in flight —
@@ -465,6 +466,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         storageBlocked,
         sessionFailed,
         verificationEmailFailed,
+        clearVerificationEmailFailed: () => setVerificationEmailFailed(false),
         isAuthenticated,
         isSigningOut,
         error,

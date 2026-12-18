@@ -48,7 +48,7 @@ import { Callout } from '@/components/kit/Callout'
 import { Panel } from '@/components/kit/Panel'
 
 export default function CheckEmailPage() {
-  const { user, verificationEmailFailed } = useAuth()
+  const { user, verificationEmailFailed, clearVerificationEmailFailed } = useAuth()
   const [isResending, setIsResending] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -62,7 +62,8 @@ export default function CheckEmailPage() {
 
     try {
       const response = await authApi.resendVerification(user.email)
-      setMessage(response.message || 'Verification email sent!')
+      clearVerificationEmailFailed()
+    setMessage(response.message || 'Verification email sent!')
     } catch (err) {
       if (err instanceof AuthApiError) {
         setError(err.message)
