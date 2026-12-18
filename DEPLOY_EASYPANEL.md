@@ -47,6 +47,40 @@ Verificá especialmente:
 
 `DATABASE_URL` debe coincidir con las credenciales `POSTGRES_*` del mismo archivo.
 
+#### Email (registro / verificación) — #464
+
+Sin `EMAIL_BACKEND` Django usa el backend de **consola**: el mail se imprime en el
+log y nunca se envía. En producción (`EMAIL_DELIVERY_STRICT` es `true` por
+default) los endpoints de verificación responden `verification_email_status:
+"failed"` en ese caso, en vez de decir «sent».
+
+- `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`
+- `EMAIL_HOST`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=true`
+- `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`
+- `DEFAULT_FROM_EMAIL`
+
+#### Asistente IA — #464
+
+- `AI_ENCRYPTION_KEY` — clave Fernet para cifrar las API keys de los proveedores.
+  Generala con
+  `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`.
+  Si está vacía, guardar una API key en `/ai/settings` falla con
+  `AI_ENCRYPTION_KEY must be set`.
+
+#### Cuentas: admin y acceso al asistente IA — #464
+
+- El link **Users** del panel (`/admin`) sólo aparece si la cuenta tiene
+  `is_staff=true` (`AppShell` → `Sidebar`); la página `/admin` también redirige
+  sin ese flag.
+- El asistente IA (`/ai`, `/ai/settings`) requiere `has_ai_access`: staff siempre
+  lo tiene; el resto se otorga por cuenta desde `/admin`.
+- Promover un admin desde el contenedor backend:
+
+  ```bash
+  docker compose -f docker-compose.prod.yml exec backend python manage.py shell -c \
+    "from apps.accounts.models import User; print(list(User.objects.filter(email='tu@email').values('is_staff','is_active','email_verified'))); User.objects.filter(email='tu@email').update(is_staff=True)"
+  ```
+
 ### `frontend/.env`
 
 Variable clave:

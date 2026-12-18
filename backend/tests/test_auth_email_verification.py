@@ -1,6 +1,7 @@
 """Tests for email verification delivery responses."""
 
 import logging
+from typing import Any
 
 from django.contrib.auth import get_user_model
 
@@ -118,3 +119,93 @@ class TestResendEmailVerification:
 
         assert response.status_code == 200, response.data
         assert response.data["verification_email_status"] == "unknown"
+
+
+class TestNonDeliveringBackendInProduction:
+    """#464: a console/locmem backend must not report the mail as sent."""
+
+    def test_register_fails_loud_when_backend_only_prints(
+        self, api_client: Any, db: Any, mocker: Any, caplog: Any, settings: Any
+    ) -> None:
+        settings.EMAIL_DELIVERY_STRICT = True
+        settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+        mock_send_mail = mocker.patch("apps.accounts.views.send_mail", return_value=1)
+
+        with caplog.at_level(logging.WARNING):
+            response = api_client.post(
+                "/api/v1/auth/register/",
+                {
+                    "email": "silent-fail@example.com",
+                    "password": "StrongPassword123!",
+                    "password_confirm": "StrongPassword123!",
+                    "first_name": "Silent",
+                    "last_name": "Fail",
+                },
+                format="json",
+            )
+
+        assert response.status_code == 201, response.data
+        assert response.data["verification_email_status"] == "failed"
+        assert "could not send the verification email" in response.data["message"]
+        assert mock_send_mail.called is False
+        assert (
+            EmailVerificationToken.objects.filter(user__email="silent-fail@example.com").exists()
+            is False
+        )
+        assert "does not deliver mail" in caplog.text
+
+    def test_resend_fails_loud_when_backend_only_prints(
+        self, api_client: Any, db: Any, mocker: Any, caplog: Any, settings: Any
+    ) -> None:
+        settings.EMAIL_DELIVERY_STRICT = True
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        user = User.objects.create_user(
+            email="resend-silent@example.com",
+            password="StrongPassword123!",
+        )
+        token = EmailVerificationToken.objects.create(
+            user=user,
+            token="existing-token",
+            expires_at=__import__("django.utils.timezone", fromlist=["now"]).now()
+            + __import__("datetime").timedelta(hours=24),
+        )
+        mock_send_mail = mocker.patch("apps.accounts.views.send_mail", return_value=1)
+
+        with caplog.at_level(logging.WARNING):
+            response = api_client.post(
+                "/api/v1/auth/resend-verification/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == 503, response.data
+        assert response.data["verification_email_status"] == "failed"
+        assert "could not send the verification email" in response.data["message"]
+        assert mock_send_mail.called is False
+        # The existing token is NOT invalidated when nothing could be sent.
+        token.refresh_from_db()
+        assert token.used is False
+        assert "does not deliver mail" in caplog.text
+
+    def test_register_still_reports_sent_with_a_real_backend(
+        self, api_client: Any, db: Any, mocker: Any, settings: Any
+    ) -> None:
+        settings.EMAIL_DELIVERY_STRICT = True
+        settings.EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+        mock_send_mail = mocker.patch("apps.accounts.views.send_mail", return_value=1)
+
+        response = api_client.post(
+            "/api/v1/auth/register/",
+            {
+                "email": "real-backend@example.com",
+                "password": "StrongPassword123!",
+                "password_confirm": "StrongPassword123!",
+                "first_name": "Real",
+                "last_name": "Backend",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.data
+        assert response.data["verification_email_status"] == "sent"
+        assert mock_send_mail.called is True

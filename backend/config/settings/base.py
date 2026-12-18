@@ -263,6 +263,11 @@ EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@pyaglogen3d.com")
 
+# #464: when True, a non-delivering email backend (console/locmem/filebased/
+# dummy) is treated as a misconfiguration: the verification endpoints answer
+# "failed" instead of reporting a mail nobody receives.
+EMAIL_DELIVERY_STRICT = False
+
 # AI Assistant Settings
 AI_ENCRYPTION_KEY = config("AI_ENCRYPTION_KEY", default="")
 AI_DEFAULT_PROVIDER = config("AI_DEFAULT_PROVIDER", default="anthropic")
