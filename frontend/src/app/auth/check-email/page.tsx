@@ -48,7 +48,7 @@ import { Callout } from '@/components/kit/Callout'
 import { Panel } from '@/components/kit/Panel'
 
 export default function CheckEmailPage() {
-  const { user } = useAuth()
+  const { user, verificationEmailFailed, clearVerificationEmailFailed } = useAuth()
   const [isResending, setIsResending] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -62,7 +62,8 @@ export default function CheckEmailPage() {
 
     try {
       const response = await authApi.resendVerification(user.email)
-      setMessage(response.message || 'Verification email sent!')
+      clearVerificationEmailFailed()
+    setMessage(response.message || 'Verification email sent!')
     } catch (err) {
       if (err instanceof AuthApiError) {
         setError(err.message)
@@ -82,13 +83,26 @@ export default function CheckEmailPage() {
           Check Your Email
         </span>
       }
-      hint={<>We&apos;ve sent a verification link to {user?.email || 'your email address'}</>}
+      hint={
+        verificationEmailFailed ? (
+          <>We couldn&apos;t send the verification link to {user?.email || 'your email address'}</>
+        ) : (
+          <>We&apos;ve sent a verification link to {user?.email || 'your email address'}</>
+        )
+      }
       bodyClassName="space-y-4"
     >
       <p className="text-center text-sm text-ink">
         Click the link in the email to verify your account. If you don&apos;t see it, check your
         spam folder.
       </p>
+
+      {verificationEmailFailed && error === '' && (
+        <Callout
+          tone="warning"
+          title="We could not send the verification email. Please try resending it shortly."
+        />
+      )}
 
       {message !== '' && <Callout tone="success" title={message} />}
 

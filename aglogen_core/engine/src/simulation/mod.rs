@@ -9,6 +9,7 @@ pub mod dpo_distribution;
 pub mod fracval;
 pub mod gcca;
 pub mod metrics;
+pub mod primary_size;
 pub mod result;
 pub mod sintering;
 pub mod tunable;

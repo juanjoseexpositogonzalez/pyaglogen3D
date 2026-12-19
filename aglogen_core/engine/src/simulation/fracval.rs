@@ -68,7 +68,7 @@ use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
 };
-use super::result::SimulationResult;
+use super::result::{InputDistributionSpec, SimulationResult};
 
 /// A cluster of particles during the aggregation process
 #[derive(Clone)]
@@ -654,6 +654,19 @@ pub fn run_fracval_internal(
         budget_exhausted: false,
         operations_used: 0,
         merge_trace: Vec::new(),
+        primary_size_input: Some(if geometric_std > 1.001 {
+            InputDistributionSpec::Lognormal {
+                geometric_mean,
+                geometric_std,
+            }
+        } else {
+            // std <= 1.001 is monodisperse: every primary = geometric_mean
+            InputDistributionSpec::Fixed {
+                value: geometric_mean,
+            }
+        }),
+        dpo_input: None,
+        target_kf_input: None,
     }
 }
 
@@ -747,6 +760,26 @@ mod tests {
         assert!(
             max_r > min_r * 1.1,
             "Polydisperse should have varying radii"
+        );
+    }
+
+    /// #460 S3/S5: fracval reports its lognormal input spec (poly) or
+    /// Fixed (std <= 1.001 mono); realized in radii.
+    #[test]
+    fn test_primary_size_input_spec_lognormal() {
+        use super::InputDistributionSpec;
+        let poly = super::run_fracval_internal(40, 1.8, 1.3, 1.0, 1.2, 500, 42);
+        assert_eq!(
+            poly.primary_size_input,
+            Some(InputDistributionSpec::Lognormal {
+                geometric_mean: 1.0,
+                geometric_std: 1.2
+            })
+        );
+        let mono = super::run_fracval_internal(40, 1.8, 1.3, 1.0, 1.0, 500, 42);
+        assert_eq!(
+            mono.primary_size_input,
+            Some(InputDistributionSpec::Fixed { value: 1.0 })
         );
     }
 }

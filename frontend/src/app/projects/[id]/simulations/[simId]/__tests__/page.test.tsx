@@ -1371,3 +1371,49 @@ describe('the values behind the scaling plot', () => {
     expect(screen.queryByText(/sampled Rg points/i)).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// #460 S3 — the result reports what was introduced vs what was generated.
+// ---------------------------------------------------------------------------
+
+describe('the distribution audit of a completed run (#460 S3)', () => {
+  const audit = {
+    primary_size: {
+      input_nm: { mode: 'normal', mean: 30, std: 5 },
+      center_nm: 30,
+      realized_nm: { min: 18.4, max: 41.7, mean: 29.6 },
+    },
+    engine_specs: {
+      primary_size: { mode: 'normal', mean: 1, std: 0.1667 },
+      target_kf: null,
+    },
+  }
+
+  it('shows the introduced distribution and the generated sizes', () => {
+    mockUseSimulation.mockReturnValue({
+      data: simulation({ metrics: { ...simulation().metrics, distribution_audit: audit } }),
+      isLoading: false,
+      isError: false,
+    })
+    renderPage()
+
+    expect(screen.getByText('Distribution audit')).toBeDefined()
+    // What was introduced: the normal spec, readable, with its parameters.
+    expect(screen.getByText(/Normal: μ = 30 nm, σ = 5 nm/)).toBeDefined()
+    // What was generated: the realized sizes in nm.
+    expect(screen.getByText(/18\.4/)).toBeDefined()
+    expect(screen.getByText(/41\.7/)).toBeDefined()
+    expect(screen.getByText(/29\.6/)).toBeDefined()
+  })
+
+  it('is absent on a legacy run with no audit', () => {
+    mockUseSimulation.mockReturnValue({
+      data: simulation(),
+      isLoading: false,
+      isError: false,
+    })
+    renderPage()
+
+    expect(screen.queryByText('Distribution audit')).toBeNull()
+  })
+})

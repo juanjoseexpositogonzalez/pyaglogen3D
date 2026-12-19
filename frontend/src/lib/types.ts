@@ -38,6 +38,8 @@ export interface DlaParams {
   sticking_probability: number
   lattice_size: number
   seed_radius: number
+  // #460: per-primary size distribution in nm (S4/S5).
+  primary_size?: CompleteDistributionValue
   // Sintering parameters (optional)
   sintering_coeff?: number
   sintering_type?: SinteringDistributionType
@@ -47,6 +49,8 @@ export interface DlaParams {
 }
 
 export interface CcaParams {
+  // #460: per-primary size distribution in nm (S4/S5).
+  primary_size?: CompleteDistributionValue
   n_particles: number
   sticking_probability: number
   particle_radius: number
@@ -60,6 +64,8 @@ export interface CcaParams {
 }
 
 export interface BallisticParams {
+  // #460: per-primary size distribution in nm (S4/S5).
+  primary_size?: CompleteDistributionValue
   n_particles: number
   sticking_probability: number
   particle_radius: number
@@ -72,6 +78,8 @@ export interface BallisticParams {
 }
 
 export interface TunableParams {
+  // #460: per-primary size distribution in nm (S4/S5).
+  primary_size?: CompleteDistributionValue
   n_particles: number
   target_df: number
   target_kf: number
@@ -118,11 +126,17 @@ export interface TunableCcParams extends TunableParams {
   // type is the gate that keeps a `null` from an empty box out of a payload.
   dpo_distribution?: CompleteDistributionValue
   target_kf_distribution?: CompleteDistributionValue
+  // #460: per-primary size distribution in nm (the form's only size surface;
+  // the per-run dpo_distribution stays accepted for API/parametric-study
+  // compatibility but is no longer written by the form).
+  primary_size?: CompleteDistributionValue
 }
 
 export type GccaSplitStrategy = 'symmetric' | 'particle_cluster' | 'stochastic'
 
 export interface GccaParams {
+  // #460: per-primary size distribution in nm (S4/S5).
+  primary_size?: CompleteDistributionValue
   n_particles: number
   target_df: number
   target_kf: number
@@ -304,6 +318,21 @@ export interface SimulationMetrics {
   acylindricity: number
   principal_moments: [number, number, number]
   principal_axes: [[number, number, number], [number, number, number], [number, number, number]]
+  /*
+    #460 S3: what the run introduced (input) vs what it generated
+    (realized), per sampled parameter. Written by the worker only when the
+    run carried a `primary_size` distribution; absent on legacy runs and on
+    runs from wheels predating #460. A JSONField, not a schema (#186
+    lesson): optional AND nullable, members read defensively.
+  */
+  distribution_audit?: {
+    primary_size?: {
+      input_nm?: Record<string, unknown> | null
+      center_nm?: number | null
+      realized_nm?: { min?: number | null; max?: number | null; mean?: number | null } | null
+    } | null
+    engine_specs?: Record<string, Record<string, unknown> | null> | null
+  } | null
   // Optional diagnostic notes (e.g. why a metric wasn't computed).
   notes?: Record<string, string>
   // Optical properties (optional, computed separately)

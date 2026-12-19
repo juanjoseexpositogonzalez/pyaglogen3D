@@ -6,6 +6,9 @@ from .base import *  # noqa: F403
 # Temporarily enable DEBUG to see OAuth errors
 DEBUG = config("DEBUG", default=False, cast=bool)
 
+# #464: in production a console/locmem email backend is a misconfiguration.
+EMAIL_DELIVERY_STRICT = config("EMAIL_DELIVERY_STRICT", default=True, cast=bool)
+
 # Logging for debugging OAuth issues
 LOGGING = {
     "version": 1,

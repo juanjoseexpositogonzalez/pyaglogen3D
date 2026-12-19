@@ -44,6 +44,8 @@ export interface AuthResponse {
   user: User
   tokens: AuthTokens
   message?: string
+  /** #464: "failed" when the verification email could not be sent. */
+  verification_email_status?: string
 }
 
 export interface AuthError {
