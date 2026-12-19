@@ -28,8 +28,8 @@
 
 use rand::seq::index::sample as rand_sample;
 use rand::Rng;
-use rand_pcg::Pcg64;
 use rand::SeedableRng;
+use rand_pcg::Pcg64;
 
 /// Result of the Ahlfors-regularity diagnostic (`ahlfors_regularity`).
 #[derive(Debug, Clone)]
@@ -164,10 +164,9 @@ pub fn ahlfors_regularity(
         let inside: Vec<usize> = (0..n)
             .filter(|&i| {
                 let p = points[i];
-                let dist = ((p[0] - cm[0]).powi(2)
-                    + (p[1] - cm[1]).powi(2)
-                    + (p[2] - cm[2]).powi(2))
-                .sqrt();
+                let dist =
+                    ((p[0] - cm[0]).powi(2) + (p[1] - cm[1]).powi(2) + (p[2] - cm[2]).powi(2))
+                        .sqrt();
                 dist + r_max_default <= r_max_dist
             })
             .collect();
@@ -205,8 +204,7 @@ pub fn ahlfors_regularity(
         let mut v: Vec<f64> = points
             .iter()
             .map(|p| {
-                ((p[0] - pc[0]).powi(2) + (p[1] - pc[1]).powi(2) + (p[2] - pc[2]).powi(2))
-                    .sqrt()
+                ((p[0] - pc[0]).powi(2) + (p[1] - pc[1]).powi(2) + (p[2] - pc[2]).powi(2)).sqrt()
             })
             .collect();
         v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -389,7 +387,9 @@ mod tests {
 
     fn uniform_cube(seed: u64, n: usize) -> Vec<[f64; 3]> {
         let mut rng = Pcg64::seed_from_u64(seed);
-        (0..n).map(|_| [rng.gen::<f64>(), rng.gen::<f64>(), rng.gen::<f64>()]).collect()
+        (0..n)
+            .map(|_| [rng.gen::<f64>(), rng.gen::<f64>(), rng.gen::<f64>()])
+            .collect()
     }
 
     #[test]
@@ -421,24 +421,26 @@ mod tests {
 
     #[test]
     fn ahlfors_no_range_errors_for_tiny_cluster() {
-        let pts: Vec<[f64; 3]> = (0..20)
-            .map(|i| [i as f64 * 0.1, 0.0, 0.0])
-            .collect();
+        let pts: Vec<[f64; 3]> = (0..20).map(|i| [i as f64 * 0.1, 0.0, 0.0]).collect();
         let e = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, None, None, Some(1));
         assert!(e.is_err());
         // even with 30 points the range can be empty (chain: r_min >= r_max/2)
         let chain: Vec<[f64; 3]> = (0..30).map(|i| [i as f64 * 0.1, 0.0, 0.0]).collect();
-        assert!(ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1)).is_err()
-            || ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1))
-                .map(|r| r.slope_mean.is_finite())
-                .unwrap_or(false));
+        assert!(
+            ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1)).is_err()
+                || ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1))
+                    .map(|r| r.slope_mean.is_finite())
+                    .unwrap_or(false)
+        );
     }
 
     #[test]
     fn ahlfors_reproducible_with_same_seed() {
         let pts = uniform_cube(4, 2000);
-        let a = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
-        let b = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
+        let a =
+            ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
+        let b =
+            ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
         assert_eq!(a.slope_mean, b.slope_mean);
         assert_eq!(a.q, b.q);
         assert_eq!(a.radii, b.radii);

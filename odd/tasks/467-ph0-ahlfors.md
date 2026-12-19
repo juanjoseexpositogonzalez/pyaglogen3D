@@ -36,12 +36,19 @@ crates Rust para Delaunay/EMST. Rama `feat/467-ph0-ahlfors`.
   (Cantor slope_mean 1.806 vs ref 1,80; cubo uniforme ≈3; sin rango → Err; repro).
 - [x] **T3a** (S4) — bindings pyo3 `ph0_dimension` / `ahlfors_regularity` → dicts
   (validados desde Python: PH₀ 1.874, Ahlfors slope_mean 1.806, Q 1.817). Falta docs+OpenSpec.
-- [ ] **T4** (S4) — script de validación §7 (aglomerados reales, CSV+figura).
+- [x] **T4** (S4) — script de validación §7 (`scripts/validate_ph0_ahlfors.py`)
+  ejecutado: 150 aglomerados (Df×N×10), CSV+figura en `docs/validation/467/`.
 - [ ] **T5** — gates, PR, JD dual, merge, cierre, AGLO-52, cleanup.
 
 ## Log
 
 - **L1 — aprobación:** «A» (opción A) → `status:approved`, AGLO-52 En curso.
+- **L4 — validación §7 (150 aglomerados, tunable_cc kf=1.3):** medias por (Df,N) —
+  box-counting 3D: 1.47/1.62/1.73/1.78/1.98 (comprime fuerte); **PH₀: 1.72/1.95/2.19/2.42/2.53**
+  (sesgo positivo ~+0.1–0.35, mucho más cerca del objetivo); **Ahlfors slope_mean:
+  1.68/1.89/2.10/2.30/2.50**, muy cerca de PH₀; C/c ≈ 2.7–3.1 estable; Ahlfors sin
+  rango en N=256 con Df≥2.0 y en Df≥2.2 con N=4096 (clústeres compactos: sin centros
+  interiores / sin rango de escalas) — NaN registrado, no aborta.
 - **L3 — bindings:** `cargo check -p aglogen-python` verde; wheel + smoke Python OK.
 - **L2 — adaptación:** sin Delaunay crate: EMST por Prim O(m²) sobre el grafo
   completo (el MST del grafo completo ES el EMST; la vía QJ/coplanar de la spec
