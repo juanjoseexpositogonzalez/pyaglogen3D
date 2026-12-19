@@ -695,6 +695,57 @@ export default function SimulationDetailPage({
       : undefined
   const coordinationNumber = (value: unknown): number | undefined =>
     typeof value === 'number' ? value : undefined
+  /*
+    #460 S3: the distribution audit — what was introduced vs what was
+    generated. Present only on runs that carried a primary_size
+    distribution; a legacy payload keeps the panel hidden, which is the
+    coordination/shape panels' own rule. Members are read defensively:
+    `metrics` is a JSONField, not a schema (#186).
+  */
+  const audit = simulation.metrics?.distribution_audit?.primary_size ?? null
+  const auditRealized = audit?.realized_nm ?? null
+  const auditInput = audit?.input_nm ?? null
+  const auditInputMode =
+    typeof auditInput === 'object' && auditInput !== null
+      ? (auditInput as { mode?: unknown }).mode
+      : undefined
+  const auditInputLabel = (() => {
+    const n = (v: unknown) => (typeof v === 'number' ? v.toLocaleString() : '—')
+    const spec = auditInput as Record<string, unknown> | null
+    if (spec === null) return null
+    if (auditInputMode === 'fixed')
+      return `Fixed: ${n(spec.value)} nm`
+    if (auditInputMode === 'normal')
+      return `Normal: μ = ${n(spec.mean)} nm, σ = ${n(spec.std)} nm`
+    if (auditInputMode === 'uniform')
+      return `Uniform: [${n(spec.min)}, ${n(spec.max)}] nm`
+    return null
+  })()
+  const auditItems: DetailItem[] =
+    auditInputLabel !== null
+      ? [
+          { label: 'Introduced', value: auditInputLabel },
+          {
+            label: 'Generated min',
+            value: auditRealized?.min ?? null,
+            unit: 'nm',
+            digits: 1,
+          },
+          {
+            label: 'Generated max',
+            value: auditRealized?.max ?? null,
+            unit: 'nm',
+            digits: 1,
+          },
+          {
+            label: 'Generated mean',
+            value: auditRealized?.mean ?? null,
+            unit: 'nm',
+            digits: 1,
+          },
+        ]
+      : []
+
   const coordinationItems: DetailItem[] = simulation.metrics
     ? [
         {
@@ -994,6 +1045,18 @@ export default function SimulationDetailPage({
                 </Panel>
               )}
             </div>
+
+            {/* #460 S3: the introduced-vs-generated recap of the size
+                distribution the run sampled from. Absent on legacy runs. */}
+            {auditItems.length > 0 && (
+              <Panel
+                className="mb-8"
+                title="Distribution audit"
+                hint="What the run introduced and what the simulation generated, per sampled parameter."
+              >
+                <DetailList items={auditItems} />
+              </Panel>
+            )}
 
             {/* Fractal scaling plot. `ShowValues` hands back the control and
                 the table so the page can put the toggle in the panel header and

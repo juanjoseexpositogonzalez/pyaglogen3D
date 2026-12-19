@@ -18,6 +18,7 @@ import {
 import type { SimulationAlgorithm, CreateSimulationInput } from '@/lib/types'
 import { Callout } from '@/components/kit/Callout'
 import { distributionValueError } from '@/lib/distributionShape'
+import { PRIMARY_SIZE_ALGORITHMS, primarySizeCenterNm, primarySizeError } from '@/lib/primarySize'
 import { isComplete } from '@/lib/sinteringShape'
 import { DistributionSelector, type DistributionValue } from './DistributionSelector'
 
@@ -160,12 +161,10 @@ interface FormParams {
   configuration_type: ChainConfig | PlaneConfig | SphereConfig
   packing: PackingType
   layers: number | null  // layer-based input
-  // Primary particle size for display scaling (v2 schema: diameter `dpo` in nm)
+  // Primary particle size for display scaling (v2 schema: diameter `dpo` in nm).
+  // #460 D3: this field mirrors the fixed mode / the distribution center —
+  // the size spec IS the mono/poly choice; the ratio trio is gone.
   primary_particle_diameter_nm: number
-  // Polydisperse radius ratio (all algorithms)
-  radius_ratio_min: number  // ratio relative to primary (1.0 = same size)
-  radius_ratio_max: number
-  polydisperse: boolean
   // Sintering parameters
   sintering_enabled: boolean
   sintering_type: SinteringDistributionType
@@ -202,9 +201,6 @@ const defaultParams: FormParams = {
   packing: 'HC',
   layers: null,
   primary_particle_diameter_nm: 25.0,  // typical soot primary particle diameter (dpo)
-  radius_ratio_min: 1.0,
-  radius_ratio_max: 1.0,
-  polydisperse: false,
   // Sintering defaults (disabled by default)
   sintering_enabled: false,
   sintering_type: 'fixed',
@@ -587,7 +583,9 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
   // submit refuses here, with the message naming which distribution is incomplete.
   const [distributionError, setDistributionError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [dpoDistribution, setDpoDistribution] = useState<DistributionValue>({ mode: 'fixed', value: 1.0 })
+  // #460 S4/D3: the per-primary size distribution in nm. Default fixed at
+  // 25 nm — the monodisperse flow the diameter field always described.
+  const [primarySize, setPrimarySize] = useState<DistributionValue>({ mode: 'fixed', value: 25.0 })
   const [targetKfDistribution, setTargetKfDistribution] = useState<DistributionValue>({ mode: 'fixed', value: 1.3 })
 
   const handleAlgorithmChange = (value: SimulationAlgorithm) => {
@@ -685,30 +683,53 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
     // fell back to a radius nobody typed or died in the worker with an internal
     // message. The submit refuses here, and `isComplete` is what lets the compiler
     // keep a `null` out of the payload's complete-only type.
-    const dpoBroken = distributionValueError(dpoDistribution, 'dpo_distribution')
+    // JD460-A-001/B-001/B-002/A-006: the spec is only the payload's
+    // size surface for the algorithms that render the selector —
+    // the others keep their typed diameter as the scale, and a stale
+    // hidden spec from a previous algorithm choice must neither
+    // override that diameter nor block the submit.
+    const sizeSpecActive = PRIMARY_SIZE_ALGORITHMS.includes(algorithm)
+    const activePrimarySize = sizeSpecActive ? primarySize : undefined
+    const sizeBroken = sizeSpecActive ? primarySizeError(primarySize) : null
     const kfBroken = distributionValueError(targetKfDistribution, 'target_kf_distribution')
-    const incomplete = dpoBroken
-      ? `Primary particle size distribution: ${dpoBroken.message}`
+    const incomplete = sizeBroken
+      ? `Primary particle size distribution: ${sizeBroken.message}`
       : kfBroken
         ? `Prefactor distribution: ${kfBroken.message}`
         : null
     setDistributionError(incomplete)
     if (incomplete !== null) return
-    if (!isComplete(dpoDistribution) || !isComplete(targetKfDistribution)) return
+    // JD4602-A-002: the completeness gate follows the same scope as the
+    // message — a cleared box in a selector the algorithm never shows
+    // must not dead-button the submit (the box is not in the payload).
+    if (
+      (sizeSpecActive && !isComplete(primarySize)) ||
+      !isComplete(targetKfDistribution)
+    )
+      return
 
     // Build algorithm-specific parameters
     // Backend uses dimensionless units (radius ~1.0); we persist the primary
     // particle DIAMETER in nm for result scaling (v2 schema). The legacy
     // primary_particle_radius_nm key is never written from this form.
-    let algorithmParams: Record<string, number | boolean | string | undefined> = {
+    let algorithmParams: Record<string, number | boolean | string | object | undefined> = {
       n_particles: params.n_particles,
       sticking_probability: params.sticking_probability,
-      // v2 schema: primary particle diameter (dpo) in nm
-      primary_particle_diameter_nm: params.primary_particle_diameter_nm,
-      // Send dimensionless ratios to backend
-      radius_min: params.radius_ratio_min,
-      // Only include radius_max if polydisperse
-      radius_max: params.polydisperse ? params.radius_ratio_max : undefined,
+      // v2 schema: primary particle diameter (dpo) in nm. #460 D3: the
+      // diameter mirrors the size spec — the fixed value, or the
+      // distribution's center (Normal mean / Uniform midpoint) — so the
+      // nm scale the results are read in matches the sizes introduced.
+      primary_particle_diameter_nm:
+        (activePrimarySize !== undefined
+          ? primarySizeCenterNm(activePrimarySize)
+          : null) ?? params.primary_particle_diameter_nm,
+      // #460 S4: the per-primary size distribution in nm travels as-is;
+      // the worker converts to engine units relative to this center.
+      // Only for the algorithms that sample per-primary (JD460-B-002).
+      primary_size:
+        activePrimarySize !== undefined && isComplete(activePrimarySize)
+          ? activePrimarySize
+          : undefined,
     }
 
     // Add sintering parameters if enabled (for non-limiting algorithms)
@@ -741,17 +762,11 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       // `effectiveSeedType`, not `params.seed_type`: above the gate the payload has
       // to carry what the control shows (#341).
       algorithmParams.seed_type = effectiveSeedType
-      // Distribution configs (PYA-15)
-      ;(algorithmParams as Record<string, unknown>).dpo_distribution = dpoDistribution
+      // Distribution config (PYA-15): target_kf stays per-run — kf is a
+      // model parameter, one value per run by nature. #460 S4/D2: the dpo
+      // distribution is superseded by the per-primary `primary_size`
+      // (already in the base params above); it is not written here anymore.
       ;(algorithmParams as Record<string, unknown>).target_kf_distribution = targetKfDistribution
-      // Backward compat: include scalar fields when mode is fixed
-      // `value` is `null` when its box is empty (#243): a scalar alias of an empty
-      // box would be a number nobody typed, so the key is left out and validation
-      // refuses the submission.
-      if (dpoDistribution.mode === 'fixed' && dpoDistribution.value !== null) {
-        algorithmParams.radius_min = dpoDistribution.value
-        algorithmParams.radius_max = dpoDistribution.value
-      }
     } else if (algorithm === 'fracval') {
       algorithmParams.target_df = params.target_df
       algorithmParams.target_kf = params.target_kf
@@ -1014,8 +1029,34 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
             </div>
           )}
 
-          {/* Primary Particle Diameter in nm - hidden for imported (uses file data) */}
-          {algorithm !== 'imported' && (
+
+          {/* #460 S1/S4/D3: the primary-size distribution in nm IS the
+              mono/poly choice — Determinista (fixed nm) is the monodisperse
+              flow; Normal/Uniforme sample EACH primary's diameter. Shown for
+              every algorithm whose sizes are distributed (S5); fracval keeps
+              its geometric_std, and limiting/box_rfa/imported carry no
+              per-primary sizes (their results still scale with the record's
+              diameter, which the payload mirrors from the spec center). */}
+          {PRIMARY_SIZE_ALGORITHMS.includes(algorithm) && (
+            <div className="space-y-2">
+              <DistributionSelector
+                label="Primary particle size (nm)"
+                value={primarySize}
+                onChange={setPrimarySize}
+              />
+              <p className="text-xs text-muted-foreground">
+                {primarySize.mode === 'fixed'
+                  ? `All primaries will have diameter ${primarySize.value ?? '—'} nm.`
+                  : primarySize.mode === 'normal'
+                    ? `Each primary's diameter is drawn from Normal(μ = ${primarySize.mean ?? '—'} nm, σ = ${primarySize.std ?? '—'} nm), truncated to [μ−3σ, μ+3σ].`
+                    : `Each primary's diameter is drawn from Uniform[${primarySize.min ?? '—'}, ${primarySize.max ?? '—'}] nm.`}
+                {' '}Results (Rg, coordinates) are displayed in nm.
+              </p>
+            </div>
+          )}
+          {/* Algorithms without the per-primary selector keep a plain diameter
+              field as the nm scale for their results (display-only, v2 schema). */}
+          {!PRIMARY_SIZE_ALGORITHMS.includes(algorithm) && algorithm !== 'imported' && (
             <div className="space-y-2">
               <Label htmlFor="primary_diameter">Primary Particle Diameter (nm)</Label>
               <Input
@@ -1031,73 +1072,6 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 Primary particle diameter (dpo) in nm (soot convention). Results (Rg, coordinates) will be displayed in nm.
               </p>
             </div>
-          )}
-
-          {/* Polydisperse Section - hidden for limiting, fracval (uses geometric_std), gcca, box_rfa, and imported */}
-          {!['limiting', 'fracval', 'gcca', 'box_rfa', 'imported'].includes(algorithm) && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <Label>Size Distribution</Label>
-              <Button
-                type="button"
-                variant={params.polydisperse ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => {
-                  updateParam('polydisperse', !params.polydisperse)
-                  if (!params.polydisperse) {
-                    // Enable polydisperse: set ratio range
-                    updateParam('radius_ratio_min', 0.8)
-                    updateParam('radius_ratio_max', 1.2)
-                  } else {
-                    // Disable: reset to monodisperse
-                    updateParam('radius_ratio_min', 1.0)
-                    updateParam('radius_ratio_max', 1.0)
-                  }
-                }}
-              >
-                {params.polydisperse ? 'Polydisperse' : 'Monodisperse'}
-              </Button>
-            </div>
-
-            {params.polydisperse && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="radius_ratio_min">
-                    Min Ratio ({(params.radius_ratio_min * params.primary_particle_diameter_nm).toFixed(1)} nm)
-                  </Label>
-                  <Input
-                    id="radius_ratio_min"
-                    type="number"
-                    min={0.5}
-                    max={1.0}
-                    step={0.05}
-                    value={params.radius_ratio_min}
-                    onChange={(e) => updateParam('radius_ratio_min', parseFloat(e.target.value) || 0.8)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="radius_ratio_max">
-                    Max Ratio ({(params.radius_ratio_max * params.primary_particle_diameter_nm).toFixed(1)} nm)
-                  </Label>
-                  <Input
-                    id="radius_ratio_max"
-                    type="number"
-                    min={1.0}
-                    max={2.0}
-                    step={0.05}
-                    value={params.radius_ratio_max}
-                    onChange={(e) => updateParam('radius_ratio_max', parseFloat(e.target.value) || 1.2)}
-                  />
-                </div>
-              </div>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {params.polydisperse
-                ? `Particle sizes will vary from ${(params.radius_ratio_min * params.primary_particle_diameter_nm).toFixed(1)} to ${(params.radius_ratio_max * params.primary_particle_diameter_nm).toFixed(1)} nm (diameter)`
-                : `All particles will have diameter ${params.primary_particle_diameter_nm} nm`
-              }
-            </p>
-          </div>
           )}
 
           {/* Sintering Section - hidden for limiting, fracval, gcca, box_rfa, and imported cases */}
@@ -1413,12 +1387,9 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 </p>
               </div>
 
-              {/* Distribution selectors for dpo and target_kf (PYA-15) */}
-              <DistributionSelector
-                label="dpo"
-                value={dpoDistribution}
-                onChange={setDpoDistribution}
-              />
+              {/* Distribution selector for target_kf (PYA-15). #460: the
+                  dpo selector is gone — the per-primary nm selector at the
+                  top of the form owns size for every algorithm (S4/D2). */}
               {/*
                 #344: the sync is bidirectional — the slider writes the scalar
                 (see its `onValueChange`), and the box writes it back. Without

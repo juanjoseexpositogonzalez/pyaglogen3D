@@ -23,19 +23,14 @@ describe('SimulationForm — dpo distribution (PYA-15 P5.3-P5.5)', () => {
   // -----------------------------------------------------------------------
   // dpo selector: always visible for tunable_cc
   // -----------------------------------------------------------------------
-  it('renders dpo distribution selector for tunable_cc algorithm', () => {
+  it('renders no per-run dpo selector for tunable_cc (#460 S4/D2)', () => {
     renderWithAlgorithm('tunable_cc')
 
-    // The label "dpo" should exist somewhere in the form
-    expect(screen.getByText('dpo')).toBeDefined()
-
-    // There should be a "Determinista" option in a combobox
-    const selects = screen.getAllByRole('combobox')
-    const dpoSelect = selects.find((s) => {
-      const el = s as HTMLSelectElement
-      return Array.from(el.options).some((o) => o.textContent === 'Determinista')
-    })
-    expect(dpoSelect).toBeDefined()
+    // The per-run dpo selector is superseded by the shared per-primary
+    // nm selector; the label "dpo" is gone from the form.
+    expect(screen.queryByText('dpo')).toBeNull()
+    // The shared selector is present instead.
+    expect(screen.getByText('Primary particle size (nm)')).toBeDefined()
   })
 
   it('does NOT render dpo distribution selector for dla algorithm', () => {
@@ -80,7 +75,7 @@ describe('SimulationForm — dpo distribution (PYA-15 P5.3-P5.5)', () => {
   // -----------------------------------------------------------------------
   // Payload includes dpo_distribution in correct shape
   // -----------------------------------------------------------------------
-  it('payload includes dpo_distribution with fixed mode', async () => {
+  it('payload includes primary_size (nm) instead of dpo_distribution (#460)', async () => {
     const { onSubmit } = renderWithAlgorithm('tunable_cc')
 
     const submitBtn = screen.getByRole('button', { name: /run simulation/i })
@@ -91,15 +86,18 @@ describe('SimulationForm — dpo distribution (PYA-15 P5.3-P5.5)', () => {
     })
 
     const payload = onSubmit.mock.calls[0][0]
-    expect(payload.parameters.dpo_distribution).toBeDefined()
-    expect(payload.parameters.dpo_distribution.mode).toBe('fixed')
-    expect(typeof payload.parameters.dpo_distribution.value).toBe('number')
+    // The form no longer writes the per-run dpo_distribution; the
+    // per-primary nm spec travels under primary_size.
+    expect(payload.parameters.dpo_distribution).toBeUndefined()
+    expect(payload.parameters.primary_size).toBeDefined()
+    expect(payload.parameters.primary_size.mode).toBe('fixed')
+    expect(typeof payload.parameters.primary_size.value).toBe('number')
   })
 
   // -----------------------------------------------------------------------
   // Payload includes scalar radius_min/max when fixed mode (backward compat)
   // -----------------------------------------------------------------------
-  it('payload includes scalar radius_min when dpo mode is fixed', async () => {
+  it('payload no longer writes the radius_min/max ratio aliases (#460 D2)', async () => {
     const { onSubmit } = renderWithAlgorithm('tunable_cc')
 
     const submitBtn = screen.getByRole('button', { name: /run simulation/i })
@@ -110,9 +108,10 @@ describe('SimulationForm — dpo distribution (PYA-15 P5.3-P5.5)', () => {
     })
 
     const payload = onSubmit.mock.calls[0][0]
-    // In fixed mode, radius_min should be set for backward compat
-    expect(payload.parameters.radius_min).toBeDefined()
-    expect(typeof payload.parameters.radius_min).toBe('number')
+    // The ratio mechanism is gone from the form; the backend still
+    // accepts the keys for legacy clients, but the form does not write them.
+    expect(payload.parameters.radius_min).toBeUndefined()
+    expect(payload.parameters.radius_max).toBeUndefined()
   })
 
   // -----------------------------------------------------------------------
