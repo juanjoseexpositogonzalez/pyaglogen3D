@@ -10,12 +10,17 @@ Contract (owner, issue #460):
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import pytest
 
 from apps.simulations.services.params import (
     primary_size_center_nm,
     primary_size_nm_to_engine,
 )
+
+if TYPE_CHECKING:
+    from apps.simulations.serializers import SimulationSerializer
 
 
 class TestPrimarySizeCenterNm:
@@ -218,7 +223,7 @@ class TestWorkerDistributionAudit:
         assert "distribution_audit" not in sim.metrics
 
 
-def _jd_models():
+def _jd_models() -> tuple[Any, Any, Any, Any, Any]:
     """The file's convention: DB-touching tests import inside the test."""
     from apps.accounts.models import User
     from apps.projects.models import Project
@@ -235,7 +240,7 @@ class TestJdRoundOneBackend:
     # A-005 / B-004: a non-dict primary_size is a readable 400, not a
     # silent legacy run.
     @pytest.mark.parametrize("bad", ["25", 42, [], True, {}])
-    def test_non_dict_primary_size_refused_at_boundary(self, bad) -> None:
+    def test_non_dict_primary_size_refused_at_boundary(self, bad: Any) -> None:
         with pytest.raises(ValueError):
             primary_size_nm_to_engine(bad)
 
@@ -411,7 +416,7 @@ class TestSerializerPrimarySizeValidation:
     """S1 boundary: an invalid primary_size in parameters is a 400 with a
     readable message, not a worker failure at run time."""
 
-    def _make(self, parameters: dict) -> object:
+    def _make(self, parameters: dict[str, Any]) -> SimulationSerializer:
         from apps.simulations.serializers import SimulationSerializer
 
         return SimulationSerializer(
