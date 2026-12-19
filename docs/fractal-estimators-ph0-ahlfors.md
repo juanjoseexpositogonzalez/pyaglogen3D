@@ -1,0 +1,83 @@
+# Fractal estimators: PH₀ dimension and Ahlfors regularity (#467)
+
+Two geometry-level fractal estimators computed from the monomer centers of an aggregate, implemented in the Rust engine (`aglogen_core/engine/src/fractal/ph0.rs`, `ahlfors.rs`) and exposed by the Python bindings as `aglogen_core.ph0_dimension(...)` and `aglogen_core.ahlfors_regularity(...)`. Issue #467; Jira AGLO-52.
+
+They complement — not replace — the existing estimators:
+
+| Estimator | Input | Bias vs target Df (real agglomerates, §7) |
+|---|---|---|
+| Box-counting 3D | centers | compresses the high-Df end (1.47–1.98 for targets 1.6–2.5) |
+| **PH₀** | centers (EMST) | positive bias, closest to target (1.72–2.53) |
+| **Ahlfors slope_mean** | centers (counts) | close to PH₀ (1.68–2.50) |
+
+## PH₀ dimension (degree-0 persistent homology)
+
+Schweinhart (arXiv:1802.00533, arXiv:1808.02196); Jaquette & Schweinhart (arXiv:1907.11182). For a point set `x` of `m` samples:
+
+```
+E⁰_α(x) = Σ_{e ∈ EMST(x)} |e|^α ~ m^{(d−α)/d}
+```
+
+so plotting `log E⁰_α` against `log m` over a range of subsample sizes gives a slope `b`, and
+
+```
+D_PH0 = α / (1 − b),      σ_D = α·σ_b / (1−b)²
+```
+
+Under Ahlfors regularity of the measure, `D_PH0` equals the Hausdorff dimension — the theoretical guarantee the box-counting family lacks.
+
+**Saturation rule (mandatory):** the regression draws subsample sizes `m ≪ N` (default up to `max_fraction = 0.2` of the points, `n_m = 7` sizes from `m_min = 30`, `n_reps = 10` random subsamples per size). A sample with `m ≈ N` measures the monomer scale (~2a), not the aggregate; the function warns when `max_fraction > 0.3` or `N < 500`, and when `α ≥ D`.
+
+**EMST without dependencies (owner decision, option A):** Prim's algorithm over the complete graph, O(m²). The MST of the complete graph IS the EMST of the point set — identical to the Delaunay-based route, with no triangulation crate (and none of the Qhull coplanar degeneracies).
+
+Refusals (readable `Err`/`ValueError`, before any compute): `alpha ≤ 0` or non-finite, `N < 50`, non-finite coordinates, `max_fraction ∉ (0,1]`, `n_reps < 2`, fewer than 4 distinct `m` values, fitted `b ≥ 1`.
+
+Result dict: `dimension`, `dimension_stderr`, `slope`, `intercept`, `r2`, `alpha`, `m_values`, `log_e_mean`, `log_e_std`, `n_points`, `n_reps`, `warnings`.
+
+## Ahlfors regularity diagnostic (Ahlfors–David)
+
+The hypothesis the PH₀ guarantee rests on, reported as numbers — never as a boolean "is regular":
+
+- For each center `x`: `N(x, r)` (excluding the point itself) over a geometric ladder of `n_radii = 8` radii, from a per-center `r_min` (median so that `N ≥ min_count = 10`) up to `r_max = r_max_factor × Rg` (`0.5` by default), `interior_only = true`, `n_centers = 500` subsampled centers.
+- Global exponent `Q`: median of `log N` vs `log r`.
+- Local slopes per center: `slope_mean`, `slope_std`, `slope_p05`, `slope_p95`.
+- Normalized constants: `ρ = N / r^D` (D = the PH₀ dimension or a caller-supplied `d`), `c` = 5th percentile, `C` = 95th percentile, `regularity_ratio = C/c` (and its minmax variant).
+
+**Honest negatives:** when a center has no usable scale range (`r_min ≥ r_max/2` — compact clusters with no interior centers), it is dropped (`n_centers_dropped`) and the rest are measured; when NO center has a range, the call refuses with a readable error. In the §7 validation this happens on real agglomerates (N=256 at Df ≥ 2.0; Df ≥ 2.2 at N=4096) and is recorded as NaN in the table, never imputed.
+
+Refusals: `N < 30`, non-finite coordinates, `min_count` outside `1..N`, `r_max_factor ≤ 0`, `n_radii < 3`, and the no-scale-range case above.
+
+Result dict: `Q`, `local_slopes`, `slope_mean`, `slope_std`, `slope_p05`, `slope_p95`, `c`, `C`, `regularity_ratio`, `regularity_ratio_minmax`, `radii`, `n_centers`, `n_centers_dropped`, `warnings`.
+
+## Reference checks (synthetic)
+
+| Fixture | PH₀ | Ahlfors slope_mean |
+|---|---|---|
+| Random 3D Cantor dust (k=7, 5 levels, N=16807; reference D=1.7712) | ≈1.874 | ≈1.806 (reference 1.80) |
+| Uniform cube (volume) | ≈3 | ≈3 |
+| Straight segment | ≈1 | — |
+
+## Validation on real agglomerates (§7)
+
+`scripts/validate_ph0_ahlfors.py` — 150 agglomerates (target Df 1.6/1.8/2.0/2.2/2.5 × N ∈ {256, 1024, 4096} × 10 seeds, tunable_cc kf=1.3). Artifacts: `docs/validation/467/validation.csv` (per-agglomerate) and `validation.png`.
+
+Means per target Df (box-counting 3D / PH₀ / Ahlfors slope_mean):
+
+| Df target | 1.6 | 1.8 | 2.0 | 2.2 | 2.5 |
+|---|---|---|---|---|---|
+| box-counting 3D | 1.47 | 1.62 | 1.73 | 1.78 | 1.98 |
+| PH₀ | 1.72 | 1.95 | 2.19 | 2.42 | 2.53 |
+| Ahlfors slope_mean | 1.68 | 1.89 | 2.10 | 2.30 | 2.50 |
+
+Reading: box-counting compresses the high-Df end; PH₀ and Ahlfors carry a positive bias (~+0.1–0.35) but stay much closer to the target, and PH₀ ↔ Ahlfors agree with each other — the Ahlfors `regularity_ratio` (C/c ≈ 2.7–3.1, stable) is the number that decides whether to trust a given PH₀ estimate.
+
+## Usage
+
+```python
+import aglogen_core
+
+r = aglogen_core.ph0_dimension(centers, seed=42)        # (N,3) float array
+a = aglogen_core.ahlfors_regularity(centers, d=r["dimension"], seed=42)
+```
+
+Out of scope (#467): PH₁/PH₂ with `ripser` (optional phase 2); the conformal Ahlfors-regular dimension (theoretical object, no practical estimator); payload integration into the simulation result (the estimators are invocable analysis functions beside the existing ones).

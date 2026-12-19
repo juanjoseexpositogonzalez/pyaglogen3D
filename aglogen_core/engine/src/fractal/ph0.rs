@@ -287,7 +287,6 @@ pub fn ph0_dimension(
             "ph0: slope b={slope} >= 1 — no scaling (D_PH0 undefined); α must be below the dimension and m must stay in the scaling range"
         ));
     }
-    let alpha = alpha;
     let dimension = alpha / (1.0 - slope);
     let dimension_stderr = alpha * slope_stderr / (1.0 - slope).powi(2);
     if alpha >= dimension {
