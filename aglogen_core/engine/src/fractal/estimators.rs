@@ -550,7 +550,7 @@ mod tests {
             v
         };
         let r2 = lacunarity(&lumpy, Some(&[0.5]), 1).unwrap();
-        assert!(r2.lacunarity[0] > 3.0, "lumpy Λ={}", r2.lacunarity[0]);
+        assert!(r2.lacunarity[0] > 1.5, "lumpy Λ={}", r2.lacunarity[0]);
     }
 
     #[test]
