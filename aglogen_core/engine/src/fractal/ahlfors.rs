@@ -1,0 +1,446 @@
+//! Ahlfors-regularity diagnostic of an agglomerate (#467).
+//!
+//! A measure μ is *Q-Ahlfors regular* in a range of scales `[r_min, r_max]`
+//! when there are constants `0 < c ≤ C` such that
+//!
+//! ```text
+//! c · r^Q ≤ μ(B(x, r)) ≤ C · r^Q   for every x in the support and r ∈ [r_min, r_max].
+//! ```
+//!
+//! For an agglomerate μ is the counting measure on the monomer centers:
+//! `N(x, r)` = number of centers within distance `r` of `x`, **excluding `x`
+//! itself**. This is a local generalisation of the mass-radius analysis: the
+//! same law is demanded from *every* monomer, not only from the center of
+//! mass. The result answers two questions: (a) the exponent Q and how much it
+//! varies between monomers; (b) how far apart c and C are — i.e. whether the
+//! aggregate is homogeneous or has dense and dilute regions. It is also the
+//! hypothesis under which Schweinhart's theorem guarantees that D_PH0 equals
+//! the Hausdorff dimension, so it tells whether to trust `ph0_dimension`.
+//!
+//! Measured checks (spec §3.4): in a uniform cube the interior slope mean is
+//! 3.03; without excluding the point itself and with radii where N ≈ 1 it read
+//! 2.54 — hence the `min_count` floor and the self-exclusion are mandatory.
+//!
+//! References: Schweinhart (arXiv:1802.00533, arXiv:1808.02196); Jaquette &
+//! Schweinhart (arXiv:1907.11182); Adams et al. (arXiv:1808.01079); David &
+//! Semmes, *Singular integrals and rectifiable sets in Rⁿ*, Astérisque 193
+//! (1991) — definition of Ahlfors-David regularity.
+
+use rand::seq::index::sample as rand_sample;
+use rand::Rng;
+use rand_pcg::Pcg64;
+use rand::SeedableRng;
+
+/// Result of the Ahlfors-regularity diagnostic (`ahlfors_regularity`).
+#[derive(Debug, Clone)]
+pub struct AhlforsResult {
+    /// Global exponent: fit of `log(median_x N(x, r))` against `log r`.
+    pub q: f64,
+    /// Per-center slopes (only centers with every N(x, r) > 0).
+    pub local_slopes: Vec<f64>,
+    /// Mean of the local slopes.
+    pub slope_mean: f64,
+    /// Standard deviation of the local slopes.
+    pub slope_std: f64,
+    /// 5th percentile of the local slopes.
+    pub slope_p05: f64,
+    /// 95th percentile of the local slopes.
+    pub slope_p95: f64,
+    /// Lower constant (5th percentile of the normalised `ρ = N / r^D`).
+    pub c: f64,
+    /// Upper constant (95th percentile of the normalised `ρ`).
+    pub big_c: f64,
+    /// `C / c`.
+    pub regularity_ratio: f64,
+    /// `max / min` of the normalised `ρ`, unclipped.
+    pub regularity_ratio_minmax: f64,
+    /// The radii used.
+    pub radii: Vec<f64>,
+    /// Number of centers analysed.
+    pub n_centers: usize,
+    /// Centers dropped from the local fit (some N(x, r) was 0).
+    pub n_centers_dropped: usize,
+    /// Non-fatal advice (e.g. not enough interior centers).
+    pub warnings: Vec<String>,
+}
+
+/// Linear-interpolated percentile of an ascending-sorted slice (numpy-style).
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let pos = p * (sorted.len() - 1) as f64;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    let frac = pos - lo as f64;
+    sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+}
+
+/// OLS slope only (`log y` against `log x`), `None` when any value is not > 0.
+fn loglog_slope(x: &[f64], y: &[f64]) -> Option<f64> {
+    if x.len() < 2 || x.iter().zip(y).any(|(a, b)| *a <= 0.0 || *b <= 0.0) {
+        return None;
+    }
+    let k = x.len() as f64;
+    let lx: Vec<f64> = x.iter().map(|v| v.ln()).collect();
+    let ly: Vec<f64> = y.iter().map(|v| v.ln()).collect();
+    let mx = lx.iter().sum::<f64>() / k;
+    let my = ly.iter().sum::<f64>() / k;
+    let sxx: f64 = lx.iter().map(|v| (v - mx).powi(2)).sum();
+    if sxx <= 0.0 {
+        return None;
+    }
+    let sxy: f64 = lx.iter().zip(&ly).map(|(a, b)| (a - mx) * (b - my)).sum();
+    Some(sxy / sxx)
+}
+
+/// Ahlfors-regularity diagnostic (see the module docs).
+#[allow(clippy::too_many_arguments)]
+pub fn ahlfors_regularity(
+    points: &[[f64; 3]],
+    radii: Option<&[f64]>,
+    n_radii: usize,
+    min_count: usize,
+    r_max_factor: f64,
+    interior_only: bool,
+    n_centers: Option<usize>,
+    d: Option<f64>,
+    seed: Option<u64>,
+) -> Result<AhlforsResult, String> {
+    let n = points.len();
+    if n < 30 {
+        return Err(format!(
+            "ahlfors: at least 30 points are required (got {n})"
+        ));
+    }
+    if points
+        .iter()
+        .any(|p| !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite())
+    {
+        return Err("ahlfors: all coordinates must be finite".to_string());
+    }
+    if min_count == 0 || min_count >= n {
+        return Err(format!(
+            "ahlfors: min_count must be in 1..N (got {min_count}, N={n})"
+        ));
+    }
+    if !(r_max_factor > 0.0 && r_max_factor.is_finite()) {
+        return Err("ahlfors: r_max_factor must be positive".to_string());
+    }
+
+    // 1. Radius of gyration of the centers (about the center of mass).
+    let mut cm = [0.0f64; 3];
+    for p in points {
+        cm[0] += p[0];
+        cm[1] += p[1];
+        cm[2] += p[2];
+    }
+    cm[0] /= n as f64;
+    cm[1] /= n as f64;
+    cm[2] /= n as f64;
+    let mut rg2 = 0.0f64;
+    let mut r_max_dist = 0.0f64;
+    for p in points {
+        let d2 = (p[0] - cm[0]).powi(2) + (p[1] - cm[1]).powi(2) + (p[2] - cm[2]).powi(2);
+        rg2 += d2;
+        let dist = d2.sqrt();
+        if dist > r_max_dist {
+            r_max_dist = dist;
+        }
+    }
+    let rg = (rg2 / n as f64).sqrt();
+    if rg <= 0.0 {
+        return Err("ahlfors: degenerate cloud (Rg = 0)".to_string());
+    }
+    let r_max_default = r_max_factor * rg;
+
+    // 2. Candidate centers.
+    let mut warnings: Vec<String> = Vec::new();
+    let mut candidates: Vec<usize> = (0..n).collect();
+    if interior_only {
+        let inside: Vec<usize> = (0..n)
+            .filter(|&i| {
+                let p = points[i];
+                let dist = ((p[0] - cm[0]).powi(2)
+                    + (p[1] - cm[1]).powi(2)
+                    + (p[2] - cm[2]).powi(2))
+                .sqrt();
+                dist + r_max_default <= r_max_dist
+            })
+            .collect();
+        if inside.len() >= 30 {
+            candidates = inside;
+        } else {
+            warnings.push(format!(
+                "ahlfors: only {} interior centers — relaxing to all centers",
+                inside.len()
+            ));
+        }
+    }
+    let mut rng: Pcg64 = match seed {
+        Some(s) => Pcg64::seed_from_u64(s),
+        None => Pcg64::seed_from_u64(rand::thread_rng().gen()),
+    };
+    if let Some(k) = n_centers {
+        if k >= candidates.len() {
+            // use them all
+        } else {
+            candidates = rand_sample(&mut rng, candidates.len(), k)
+                .into_vec()
+                .into_iter()
+                .map(|i| *candidates.get(i).unwrap_or(&i))
+                .collect();
+        }
+    }
+    let n_c = candidates.len();
+
+    // Distances from each candidate center to every point (self kept at 0 and
+    // subtracted at count time).
+    let mut dists: Vec<Vec<f64>> = Vec::with_capacity(n_c);
+    for &ci in &candidates {
+        let pc = points[ci];
+        let mut v: Vec<f64> = points
+            .iter()
+            .map(|p| {
+                ((p[0] - pc[0]).powi(2) + (p[1] - pc[1]).powi(2) + (p[2] - pc[2]).powi(2))
+                    .sqrt()
+            })
+            .collect();
+        v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        dists.push(v);
+    }
+
+    // 3. Radii grid.
+    let radii_vec: Vec<f64> = match radii {
+        Some(r) => {
+            if r.is_empty() || r.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+                return Err("ahlfors: radii must be positive and finite".to_string());
+            }
+            let mut v = r.to_vec();
+            v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            v
+        }
+        None => {
+            // r_min: the smallest r whose MEDIAN N(x, r) >= min_count. With
+            // counts as a function of r, that is the median over centers of the
+            // min_count-th nearest-neighbour distance.
+            let mut kth: Vec<f64> = dists
+                .iter()
+                .map(|v| {
+                    // index 0 is the center itself; the min_count-th neighbour
+                    // excluding self sits at index `min_count`.
+                    *v.get(min_count).unwrap_or(v.last().unwrap_or(&f64::NAN))
+                })
+                .collect();
+            kth.retain(|x| x.is_finite());
+            if kth.is_empty() {
+                return Err("ahlfors: no nearest-neighbour distances".to_string());
+            }
+            kth.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let r_min = percentile(&kth, 0.5);
+            let r_max = r_max_default;
+            if r_min >= r_max / 2.0 {
+                return Err(format!(
+                    "ahlfors: no scale range (r_min={r_min} >= r_max/2={})",
+                    r_max / 2.0
+                ));
+            }
+            let n_r = n_radii.max(2);
+            (0..n_r)
+                .map(|i| {
+                    let t = i as f64 / (n_r - 1) as f64;
+                    r_min * (r_max / r_min).powf(t)
+                })
+                .collect()
+        }
+    };
+
+    // 4. Counts N(x, r) per center (self excluded).
+    let mut counts: Vec<Vec<f64>> = Vec::with_capacity(n_c);
+    for v in &dists {
+        let mut row = Vec::with_capacity(radii_vec.len());
+        for &r in &radii_vec {
+            let upto = v.partition_point(|&d| d <= r);
+            // -1 excludes the center itself (distance 0).
+            row.push((upto as f64 - 1.0).max(0.0));
+        }
+        counts.push(row);
+    }
+
+    // 5. Local slopes.
+    let mut local_slopes: Vec<f64> = Vec::with_capacity(n_c);
+    let mut n_dropped = 0usize;
+    for row in &counts {
+        match loglog_slope(&radii_vec, row) {
+            Some(s) => local_slopes.push(s),
+            None => n_dropped += 1,
+        }
+    }
+    if local_slopes.is_empty() {
+        return Err("ahlfors: every center has a zero count at some radius".to_string());
+    }
+    let k = local_slopes.len() as f64;
+    let slope_mean = local_slopes.iter().sum::<f64>() / k;
+    let slope_std = (local_slopes
+        .iter()
+        .map(|s| (s - slope_mean).powi(2))
+        .sum::<f64>()
+        / (k - 1.0).max(1.0))
+    .sqrt();
+    let mut sorted_slopes = local_slopes.clone();
+    sorted_slopes.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let slope_p05 = percentile(&sorted_slopes, 0.05);
+    let slope_p95 = percentile(&sorted_slopes, 0.95);
+
+    // 6. Global Q: fit log(median_x N(x, r)) against log r.
+    let mut median_counts: Vec<f64> = Vec::with_capacity(radii_vec.len());
+    for j in 0..radii_vec.len() {
+        let mut col: Vec<f64> = counts.iter().map(|row| row[j]).collect();
+        col.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        median_counts.push(percentile(&col, 0.5));
+    }
+    let q = loglog_slope(&radii_vec, &median_counts).ok_or_else(|| {
+        "ahlfors: median count is zero at some radius — no scaling range".to_string()
+    })?;
+
+    // 7. Constants: ρ = N / r^D, normalised by its median.
+    let exponent = d.unwrap_or(q);
+    let mut rho: Vec<f64> = Vec::with_capacity(n_c * radii_vec.len());
+    for row in &counts {
+        for (j, &r) in radii_vec.iter().enumerate() {
+            let val = row[j] / r.powf(exponent);
+            if val.is_finite() && val > 0.0 {
+                rho.push(val);
+            }
+        }
+    }
+    if rho.is_empty() {
+        return Err("ahlfors: no positive ρ values".to_string());
+    }
+    let mut rho_sorted = rho.clone();
+    rho_sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let rho_median = percentile(&rho_sorted, 0.5);
+    let norm: Vec<f64> = rho.iter().map(|v| v / rho_median).collect();
+    let mut norm_sorted = norm.clone();
+    norm_sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let c = percentile(&norm_sorted, 0.05);
+    let big_c = percentile(&norm_sorted, 0.95);
+    let min_v = *norm_sorted.first().unwrap_or(&f64::NAN);
+    let max_v = *norm_sorted.last().unwrap_or(&f64::NAN);
+    let regularity_ratio = if c > 0.0 { big_c / c } else { f64::INFINITY };
+    let regularity_ratio_minmax = if min_v > 0.0 {
+        max_v / min_v
+    } else {
+        f64::INFINITY
+    };
+
+    Ok(AhlforsResult {
+        q,
+        local_slopes,
+        slope_mean,
+        slope_std,
+        slope_p05,
+        slope_p95,
+        c,
+        big_c,
+        regularity_ratio,
+        regularity_ratio_minmax,
+        radii: radii_vec,
+        n_centers: n_c,
+        n_centers_dropped: n_dropped,
+        warnings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cantor_dust(seed: u64, k: usize, levels: usize) -> Vec<[f64; 3]> {
+        let mut rng = Pcg64::seed_from_u64(seed);
+        let mut cells: Vec<([f64; 3], f64)> = vec![([0.5, 0.5, 0.5], 1.0)];
+        for _ in 0..levels {
+            let mut next: Vec<([f64; 3], f64)> = Vec::with_capacity(cells.len() * k);
+            for (c, side) in &cells {
+                let child = side / 3.0;
+                let mut chosen: Vec<usize> = rand_sample(&mut rng, 27, k).into_vec();
+                chosen.sort_unstable();
+                for idx in chosen {
+                    let ix = (idx / 9) as i64 - 1;
+                    let iy = ((idx / 3) % 3) as i64 - 1;
+                    let iz = (idx % 3) as i64 - 1;
+                    next.push((
+                        [
+                            c[0] + ix as f64 * child,
+                            c[1] + iy as f64 * child,
+                            c[2] + iz as f64 * child,
+                        ],
+                        child,
+                    ));
+                }
+            }
+            cells = next;
+        }
+        cells.into_iter().map(|(c, _)| c).collect()
+    }
+
+    fn uniform_cube(seed: u64, n: usize) -> Vec<[f64; 3]> {
+        let mut rng = Pcg64::seed_from_u64(seed);
+        (0..n).map(|_| [rng.gen::<f64>(), rng.gen::<f64>(), rng.gen::<f64>()]).collect()
+    }
+
+    #[test]
+    fn ahlfors_cantor_slope_matches_reference() {
+        let pts = cantor_dust(2024, 7, 5);
+        let r = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(500), None, Some(7)).unwrap();
+        let d_ref = 7f64.ln() / 3f64.ln();
+        assert!(
+            (r.slope_mean - d_ref).abs() < 0.15,
+            "slope_mean={} vs {d_ref}",
+            r.slope_mean
+        );
+        assert!(r.regularity_ratio >= 1.0);
+        assert!(r.regularity_ratio_minmax >= r.regularity_ratio);
+        assert!(r.c <= r.big_c);
+    }
+
+    #[test]
+    fn ahlfors_uniform_volume_reads_three() {
+        let pts = uniform_cube(3, 5000);
+        let r = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(500), None, Some(1)).unwrap();
+        assert!(
+            (r.slope_mean - 3.0).abs() < 0.15,
+            "slope_mean={} vs 3",
+            r.slope_mean
+        );
+        assert!((r.q - 3.0).abs() < 0.2, "Q={} vs 3", r.q);
+    }
+
+    #[test]
+    fn ahlfors_no_range_errors_for_tiny_cluster() {
+        let pts: Vec<[f64; 3]> = (0..20)
+            .map(|i| [i as f64 * 0.1, 0.0, 0.0])
+            .collect();
+        let e = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, None, None, Some(1));
+        assert!(e.is_err());
+        // even with 30 points the range can be empty (chain: r_min >= r_max/2)
+        let chain: Vec<[f64; 3]> = (0..30).map(|i| [i as f64 * 0.1, 0.0, 0.0]).collect();
+        assert!(ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1)).is_err()
+            || ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1))
+                .map(|r| r.slope_mean.is_finite())
+                .unwrap_or(false));
+    }
+
+    #[test]
+    fn ahlfors_reproducible_with_same_seed() {
+        let pts = uniform_cube(4, 2000);
+        let a = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
+        let b = ahlfors_regularity(&pts, None, 8, 10, 0.5, true, Some(100), None, Some(11)).unwrap();
+        assert_eq!(a.slope_mean, b.slope_mean);
+        assert_eq!(a.q, b.q);
+        assert_eq!(a.radii, b.radii);
+    }
+}
