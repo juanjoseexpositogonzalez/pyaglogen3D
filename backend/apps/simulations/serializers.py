@@ -34,7 +34,9 @@ from .services.params import (
     PARAM_KEY_DIAMETER,
     PARAM_KEY_RADIUS_LEGACY,
     PARAM_KEY_SCHEMA_VERSION,
+    PRIMARY_SIZE_ALGORITHMS,
     SCHEMA_VERSION_CURRENT,
+    primary_size_nm_to_engine,
 )
 from .sintering_shape import (
     AlgorithmScopeError,
@@ -291,6 +293,49 @@ class SimulationSerializer(serializers.ModelSerializer):
     def validate_parameters(self, value: dict) -> dict:
         """Validate algorithm-specific parameters."""
         algorithm = self.initial_data.get("algorithm")
+
+        # #460: validate the primary_size distribution (nm) early — an
+        # invalid shape is a readable 400 here, not a worker ValueError at
+        # run time. Absent = legacy path. Guarded: `value` itself may not
+        # be a dict (the non-object-parameters cases below refuse it later).
+        # JD460-A-002/B-002: the key is only valid for the algorithms that
+        # sample primary sizes per particle — fracval sizes its primaries
+        # with the lognormal geometric_std, and an audit describing a
+        # distribution the engine never saw would violate PS.1/PS.3.
+        if isinstance(value, dict) and "primary_size" in value:
+            # JD4602-A-004: a PATCH may carry the key without repeating
+            # `algorithm`; the other scope checks in this method skip
+            # when it is unknown, and so does this one — but an existing
+            # instance still names its algorithm.
+            checked_algorithm = algorithm or getattr(
+                self.instance, "algorithm", None
+            )
+            if checked_algorithm not in PRIMARY_SIZE_ALGORITHMS:
+                # JD4602-A-006: name the refused algorithm's own mechanism,
+                # not always fracval's — box_rfa/limiting/imported carry
+                # no per-primary sizes at all.
+                if checked_algorithm == "fracval":
+                    mechanism = (
+                        "fracval sizes its primaries with the lognormal "
+                        "geometric_std"
+                    )
+                else:
+                    mechanism = (
+                        f"{checked_algorithm!r} carries no per-primary "
+                        "size distribution"
+                    )
+                raise serializers.ValidationError(
+                    "primary_size: only the algorithms that sample each "
+                    "primary's size accept it (dla, cca, ballistic, "
+                    "ballistic_cc, tunable, tunable_cc, gcca); "
+                    + mechanism
+                )
+            try:
+                primary_size_nm_to_engine(value["primary_size"])
+            except (ValueError, TypeError) as exc:
+                # JD460-A-008: the converter's messages already carry the
+                # 'primary_size:' prefix — do not double it.
+                raise serializers.ValidationError(str(exc)) from exc
 
         if algorithm == "dla":
             required = ["n_particles"]

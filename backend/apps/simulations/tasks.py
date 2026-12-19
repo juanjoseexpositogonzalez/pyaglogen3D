@@ -15,6 +15,12 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.simulations.services.params import (
+    PRIMARY_SIZE_ALGORITHMS,
+    primary_size_center_nm,
+    primary_size_nm_to_engine,
+)
+
 from .param_policy import rotation_attempts
 
 logger = logging.getLogger(__name__)
@@ -1914,6 +1920,26 @@ def run_simulation_task(self, simulation_id: str) -> dict:
         sintering_max = params.get("sintering_max", 0.95)  # For uniform distribution
         sintering_std = params.get("sintering_std", 0.05)  # For normal distribution
 
+        # #460: primary_size distribution (nm) -> engine units. The
+        # conversion reference is the distribution's own center (D1: the
+        # engine is dimensionless; μ→1.0, σ→σ/μ). None = legacy
+        # radius_min/radius_max path, untouched.
+        primary_size_cfg = params.get("primary_size")
+        primary_size_engine = None
+        # JD460-A-002/B-002: only the algorithms that sample each
+        # primary's size receive the kwarg — fracval's sizes come from
+        # its lognormal geometric_std, so a row carrying the key must
+        # not produce an audit describing a distribution the engine
+        # never saw (PS.1/PS.3). The serializer already refuses the
+        # key for these algorithms; this is defense in depth.
+        if primary_size_cfg and algorithm in PRIMARY_SIZE_ALGORITHMS:
+            primary_size_engine = primary_size_nm_to_engine(primary_size_cfg)
+        center_nm = (
+            primary_size_center_nm(primary_size_cfg)
+            if primary_size_engine is not None
+            else None
+        )
+
         # Run the appropriate algorithm
         if algorithm == "dla":
             result = aglogen_core.run_dla(
@@ -1928,6 +1954,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_max=sintering_max,
                 sintering_std=sintering_std,
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "cca":
             result = aglogen_core.run_cca(
@@ -1943,6 +1970,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_max=sintering_max,
                 sintering_std=sintering_std,
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "ballistic":
             result = aglogen_core.run_ballistic(
@@ -1956,6 +1984,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_max=sintering_max,
                 sintering_std=sintering_std,
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "ballistic_cc":
             # Ballistic Cluster-Cluster aggregation (thesis section 6.2)
@@ -1970,6 +1999,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_max=sintering_max,
                 sintering_std=sintering_std,
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "tunable":
             # Tunable PC with controllable fractal dimension.
@@ -2002,6 +2032,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_max=sintering_max,
                 sintering_std=sintering_std,
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "tunable_cc":
             # Tunable CC with controllable fractal dimension (cluster-cluster)
@@ -2081,6 +2112,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 sintering_std=sintering_std,
                 seed=seed,
                 seed_type=sim_seed_type,
+                primary_size=primary_size_engine,
                 **dpo_kwargs,
                 **kf_kwargs,
             )
@@ -2130,6 +2162,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 stochastic_std_ratio=params.get("stochastic_std_ratio", 0.1),
                 max_placement_attempts=params.get("max_placement_attempts", 1000),
                 seed=seed,
+                primary_size=primary_size_engine,
             )
         elif algorithm == "box_rfa":
             # Box-Counting RFA (Brown et al. 2010) - grid-based fractal construction
@@ -2426,6 +2459,54 @@ def run_simulation_task(self, simulation_id: str) -> dict:
         merge_trace = getattr(result, "merge_trace", None)
         if merge_trace is not None:
             simulation.metrics["merge_trace"] = list(merge_trace)
+
+        # #460 S3 — distribution audit: what was INTRODUCED (the nm
+        # distribution, verbatim) and what the simulation GENERATED
+        # (realized values, re-scaled to nm). Read defensively: a wheel
+        # built before #460 has no distribution_inputs, and its absence
+        # must not turn a completed run into a failed one.
+        if primary_size_engine is not None and center_nm is not None:
+            radii_nm = [
+                float(r) * center_nm
+                for r in result.radii.tolist()
+            ]
+            audit: dict[str, dict[str, object] | None] = {
+                "primary_size": {
+                    # input: EXACTLY what was introduced (nm), verbatim.
+                    "input_nm": primary_size_cfg,
+                    "center_nm": center_nm,
+                    # realized: per-primary diameters, re-scaled (D1).
+                    "realized_nm": {
+                        "min": min(radii_nm) if radii_nm else None,
+                        "max": max(radii_nm) if radii_nm else None,
+                        "mean": (
+                            sum(radii_nm) / len(radii_nm) if radii_nm else None
+                        ),
+                    },
+                }
+            }
+            engine_specs: dict[str, dict[str, float | str] | None] = {}
+            distribution_inputs = getattr(result, "distribution_inputs", None)
+            if distribution_inputs is not None:
+                engine_specs = distribution_inputs()
+                # The engine spec (relative units) is reported alongside
+                # for cross-checking: input_nm × (spec/1.0) ≈ realized.
+                audit["engine_specs"] = {
+                    k: (dict(v) if v is not None else None)
+                    for k, v in engine_specs.items()
+                }
+            # JD460-A-007/B-005: S3 pairs every sampled parameter's input
+            # with its generated value — kf was input-only. The realized
+            # target_kf travels beside its input spec (engine units: kf
+            # is dimensionless, no nm re-scaling applies).
+            target_kf_used = getattr(result, "target_kf_used", None)
+            if target_kf_used is not None:
+                kf_input = engine_specs.get("target_kf")
+                audit["target_kf"] = {
+                    "input": dict(kf_input) if kf_input is not None else None,
+                    "realized": float(target_kf_used),
+                }
+            simulation.metrics["distribution_audit"] = audit
 
         simulation.execution_time_ms = result.execution_time_ms
         simulation.engine_version = aglogen_core.version()

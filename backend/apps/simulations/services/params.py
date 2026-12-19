@@ -99,6 +99,25 @@ def _coerce_positive_finite(value: Any) -> float | None:
     return f
 
 
+def _coerce_nonneg_finite(value: Any) -> float | None:
+    """Return ``value`` as a non-negative finite float, or ``None``.
+
+    Same refusal set as `_coerce_positive_finite` (bool, NaN, Infinity,
+    non-numeric) but 0 is allowed — the monodisperse edge of a Normal
+    std is a valid degenerate distribution (#460).
+    """
+    if isinstance(value, bool):
+        return None
+    if not isinstance(value, (int, float)):
+        return None
+    f = float(value)
+    if not math.isfinite(f):
+        return None
+    if f < 0.0:
+        return None
+    return f
+
+
 def _as_params_dict(params: Any) -> dict[str, Any] | None:
     """Return ``params`` if it's a mapping, else ``None``."""
     if isinstance(params, dict):
@@ -208,6 +227,7 @@ def get_schema_version(params: dict[str, Any] | None) -> str | None:
 
 __all__ = [
     "PARAM_KEY_DIAMETER",
+    "PRIMARY_SIZE_ALGORITHMS",
     "PARAM_KEY_RADIUS_LEGACY",
     "PARAM_KEY_SCHEMA_VERSION",
     "PARAM_KEY_SCALE_NM",
@@ -216,4 +236,122 @@ __all__ = [
     "get_primary_particle_diameter_nm",
     "get_scale_factor_nm",
     "get_schema_version",
+    "primary_size_center_nm",
+    "primary_size_nm_to_engine",
 ]
+
+
+# --- #460: primary size distribution (nm ↔ engine) --------------------------
+
+
+#: The algorithms that sample each primary's size (#460 S5). primary_size
+#: is only valid for these; the serializer refuses it elsewhere and the
+#: worker never passes it to the engine otherwise.
+PRIMARY_SIZE_ALGORITHMS = frozenset(
+    {"dla", "cca", "ballistic", "ballistic_cc", "tunable", "tunable_cc", "gcca"}
+)
+
+
+
+def primary_size_center_nm(primary_size: object) -> float | None:
+    """The center of a primary-size distribution in nm — the conversion
+    reference (D1: the engine is dimensionless; nm lives at the boundary).
+
+    ``normal`` → mean; ``uniform`` → midpoint; ``fixed`` → value.
+    ``None``/``{}``/anything else → ``None`` (the legacy path has no
+    distribution to convert).
+    """
+    if not isinstance(primary_size, dict):
+        return None
+    mode = primary_size.get("mode")
+    if mode == "normal":
+        center = _coerce_positive_finite(primary_size.get("mean"))
+    elif mode == "uniform":
+        lo = _coerce_positive_finite(primary_size.get("min"))
+        hi = _coerce_positive_finite(primary_size.get("max"))
+        center = (lo + hi) / 2.0 if lo is not None and hi is not None else None
+    elif mode == "fixed":
+        center = _coerce_positive_finite(primary_size.get("value"))
+    else:
+        return None
+    return center
+
+
+def primary_size_nm_to_engine(primary_size: object) -> dict[str, float | str] | None:
+    """Convert a primary-size distribution in nm to ENGINE units (#460 D1).
+
+    Relative to the distribution's center (D1): μ→1.0, σ→σ/μ, and
+    uniform/fixed endpoints become ratios. Radii sampled by the engine
+    multiply by ``center_nm`` to come back to nm.
+
+    Raises:
+        ValueError: mode not fixed/normal/uniform, non-positive center,
+            or a non-empty uniform range — refused at the boundary, not
+            left for the engine to panic on (#292 class).
+    """
+    # JD460-A-005/B-004: `None` is the legacy path (no distribution), but
+    # anything else that is not a non-empty dict is an INVALID shape —
+    # silently running the legacy radii on a key the user did send would
+    # answer 201 to a payload the contract refuses. A readable 400 here.
+    if primary_size is None:
+        return None
+    if not isinstance(primary_size, dict) or not primary_size:
+        raise ValueError(
+            f"primary_size: must be a non-empty object with a 'mode', "
+            f"got {primary_size!r}"
+        )
+    center = primary_size_center_nm(primary_size)
+    if center is None or center <= 0.0:
+        if isinstance(primary_size, dict) and primary_size.get("mode") in (
+            "fixed",
+            "normal",
+            "uniform",
+        ):
+            raise ValueError(
+                "primary_size: conversion reference must be positive, got "
+                f"center {center!r} from {primary_size!r}"
+            )
+        raise ValueError(
+            f"primary_size: mode must be fixed/normal/uniform, got "
+            f"{primary_size.get('mode')!r}"
+        )
+    mode = primary_size["mode"]
+    if mode == "fixed":
+        value = _coerce_positive_finite(primary_size.get("value"))
+        if value is None:
+            raise ValueError("primary_size: fixed mode requires a positive 'value'")
+        return {"mode": "fixed", "value": value / center}
+    if mode == "normal":
+        mean = _coerce_positive_finite(primary_size.get("mean"))
+        # std may legitimately be 0 (the monodisperse edge), so the strict
+        # positive helper does not fit; but bool and NaN still must not pass:
+        # `isinstance(True, int)` is True and `NaN < 0` is False (#460
+        # pre-review finding 2 — refused at the boundary, not by the engine
+        # at worker time).
+        std = _coerce_nonneg_finite(primary_size.get("std"))
+        if mean is None or std is None:
+            raise ValueError(
+                "primary_size: normal mode requires positive 'mean' and non-negative 'std'"
+            )
+        if 3.0 * std >= mean:
+            # The engine truncates Normal samples to [mu-3*std, mu+3*std];
+            # 3*std >= mean reaches zero and non-positive radii become
+            # possible. Refused at the boundary (#460), mirroring the
+            # engine's validate() — Fixed/Uniform were never the hole.
+            raise ValueError(
+                "primary_size: normal std must satisfy 3*std < mean "
+                f"(got 3*std = {3.0 * std:g} nm >= mean = {mean:g} nm); "
+                "the sampled sizes would reach zero"
+            )
+        return {"mode": "normal", "mean": mean / center, "std": std / center}
+    if mode == "uniform":
+        lo = _coerce_positive_finite(primary_size.get("min"))
+        hi = _coerce_positive_finite(primary_size.get("max"))
+        if lo is None or hi is None or lo > hi:
+            raise ValueError(
+                "primary_size: uniform mode requires a positive non-empty [min, max]"
+            )
+        return {"mode": "uniform", "min": lo / center, "max": hi / center}
+    raise ValueError(
+        f"primary_size: mode must be fixed/normal/uniform, got {mode!r}"
+    )
