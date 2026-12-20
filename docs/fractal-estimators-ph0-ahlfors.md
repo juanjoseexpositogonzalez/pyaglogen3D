@@ -38,12 +38,22 @@ Result dict: `dimension`, `dimension_stderr`, `slope`, `intercept`, `r2`, `alpha
 
 The hypothesis the PH₀ guarantee rests on, reported as numbers — never as a boolean "is regular":
 
-- For each center `x`: `N(x, r)` (excluding the point itself) over a geometric ladder of `n_radii = 8` radii, from a per-center `r_min` (median so that `N ≥ min_count = 10`) up to `r_max = r_max_factor × Rg` (`0.5` by default), `interior_only = true`, `n_centers = 500` subsampled centers.
+- For each center `x`: `N(x, r)` (excluding the point itself) over a geometric ladder of `n_radii = 8` radii, from a **global** `r_min` — the median over candidate centers of the `min_count`-th nearest-neighbour distance (a common ladder so the per-radius medians of `N(x, r)` are comparable across centers) — up to `r_max = r_max_factor × Rg` (`0.5` by default), `interior_only = true`, `n_centers = 500` subsampled centers. By construction ~half the centers carry `N(x, r_min) < min_count = 10`; the ladder anchors the medians, not each center.
 - Global exponent `Q`: median of `log N` vs `log r`.
 - Local slopes per center: `slope_mean`, `slope_std`, `slope_p05`, `slope_p95`.
-- Normalized constants: `ρ = N / r^D` (D = the PH₀ dimension or a caller-supplied `d`), `c` = 5th percentile, `C` = 95th percentile, `regularity_ratio = C/c` (and its minmax variant).
+- Normalized constants: `ρ = N / r^D` (D = the measured Ahlfors `Q` by default; pass `d` — e.g. the PH₀ dimension — to normalize against a caller-supplied exponent), `c` = 5th percentile, `C` = 95th percentile, `regularity_ratio = C/c` (and its minmax variant). Zero-count `(x, r)` pairs enter `ρ` as `0` — the strongest violation of the `c·r^Q` lower bound is kept, never filtered; a cloud whose `c` lands at 0 reports the honest infinite ratio.
 
-**Honest negatives:** when a center has no usable scale range (`r_min ≥ r_max/2` — compact clusters with no interior centers), it is dropped (`n_centers_dropped`) and the rest are measured; when NO center has a range, the call refuses with a readable error. In the §7 validation this happens on real agglomerates (N=256 at Df ≥ 2.0; Df ≥ 2.2 at N=4096) and is recorded as NaN in the table, never imputed.
+**Honest negatives:** a center whose count is `0` at some radius of the ladder has no log-log slope and is dropped (`n_centers_dropped`); the rest are measured. When the whole cloud has no scale range (`r_min ≥ r_max/2` — compact clusters with no interior centers), the call refuses with a readable error instead of reporting a NaN as if measured. In the §7 validation both estimators refuse on real agglomerates, and every refusal is recorded as NaN, never imputed:
+
+| Condition | PH₀ | Ahlfors |
+|---|---|---|
+| (1.8, 256) | measures 10/10 | 4/10 no range |
+| (2.0, 256) | measures 10/10 | 10/10 no range |
+| (2.0, 4096) | measures 10/10 | 6/10 no range |
+| (2.2, 256) | measures 10/10 | 10/10 no range |
+| (2.2, 4096) | measures 10/10 | 10/10 no range |
+| (2.5, 256) | measures 10/10 | 10/10 no range |
+| (2.5, 4096) | **9/10 ValueError** (b ≥ 1 saturation) | 10/10 no range |
 
 Refusals: `N < 30`, non-finite coordinates, `min_count` outside `1..N`, `r_max_factor ≤ 0`, `n_radii < 3`, and the no-scale-range case above.
 
@@ -65,11 +75,14 @@ Means per target Df (box-counting 3D / PH₀ / Ahlfors slope_mean):
 
 | Df target | 1.6 | 1.8 | 2.0 | 2.2 | 2.5 |
 |---|---|---|---|---|---|
-| box-counting 3D | 1.47 | 1.62 | 1.73 | 1.78 | 1.98 |
-| PH₀ | 1.72 | 1.95 | 2.19 | 2.42 | 2.53 |
-| Ahlfors slope_mean | 1.68 | 1.89 | 2.10 | 2.30 | 2.50 |
+| box-counting 3D | 1.48 | 1.59 | 1.71 | 1.75 | 1.94 |
+| PH₀ | 1.72 | 1.95 | 2.19 | 2.42 | 2.65 |
+| Ahlfors slope_mean | 1.67 | 1.89 | 2.10 | 2.29 | 2.50 |
+| measured runs (PH₀ / Ahlfors) | 30/30 | 30/30 | 30/30 | 30/30 | 21/10 |
 
-Reading: box-counting compresses the high-Df end; PH₀ and Ahlfors carry a positive bias (~+0.1–0.35) but stay much closer to the target, and PH₀ ↔ Ahlfors agree with each other — the Ahlfors `regularity_ratio` (C/c ≈ 2.7–3.1, stable) is the number that decides whether to trust a given PH₀ estimate.
+The means are recomputed per target Df over the non-NaN rows of `validation.csv` (never over the full grid: a NaN mean would impute a measurement that never happened).
+
+Reading: box-counting compresses the high-Df end — at (Df=2.5, N=4096) two independent seeds (3502/3509) yield `bc3d_df` agreeing to 5e-15 on *different* agglomerates, which is the pre-existing high-Df clamp of the box-counting estimator, not a seed collision; PH₀ and Ahlfors carry a positive bias (~+0.1–0.35) but stay much closer to the target, and PH₀ ↔ Ahlfors agree with each other — the Ahlfors `regularity_ratio` (C/c ≈ 2.8–3.0, stable) is the number that decides whether to trust a given PH₀ estimate. The PH₀ mean at Df=2.5 is a survivor mean (21/30 runs): the b ≥ 1 saturation refusal removed 9 runs, and survivors-only averaging is itself a caution the honest-negatives table above spells out.
 
 ## Usage
 

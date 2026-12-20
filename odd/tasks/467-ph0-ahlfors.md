@@ -55,3 +55,25 @@ crates Rust para Delaunay/EMST. Rama `feat/467-ph0-ahlfors`.
   desaparece porque no hay Qhull). Conteos Ahlfors por distancias por centro.
 - **L5 (2026-12-19, T5 — handoff aceptado por la hermana):** delta OpenSpec (change `467-ph0-ahlfors-estimators`, capability nueva `fractal-estimators-ph0-ahlfors` 4 ADDED: R1 PH₀ con regla de saturación + rechazos, R2 Ahlfors con honest-negatives, R3 bindings-dicts + ValueError, R4 validación §7 con los números reales), doc `docs/fractal-estimators-ph0-ahlfors.md` (metodología, tabla §7, usage), fix clippy (`let alpha = alpha` redundante). Suite engine verde (job full 0 failed), smoke wheel OK (dicts + ValueError + seed).
 - **L6 (2026-12-19, INCIDENTE stash compartido — MÍO, reparado):** un `git stash pop` mío para un before/after de clippy popeó el stash de la hermana (fix/357, compartido entre worktrees del clon) → conflicto UU en test_box_counting_dispatch_worker.py; y mi `git stash drop` posterior lo quitó de la lista. REPARACIÓN: stash restaurado con `git stash store f254f74` (contenido íntegro en stash@{0}), conflicto revertido de mi worktree (0 markers, PARSE-OK, status limpio). LECCIÓN: NUNCA `git stash`/`pop`/`drop` en este clon sin verificar ANTES `git stash list` — los stashes son de TODAS las sesiones; el before/after de una herramienta se hace con `git diff` contra una base, no con stash.
+- **L7 (2026-12-20, JD ronda 1 — 24 hallazgos A:13/B:11, TODOS verificados y corregidos):**
+  jueces ciegos contra freeze `42af881` (diff `c010596a`). HIGH convergentes: (1) tabla §7 del doc
+  NO reproducible del CSV commiteado — números reales: bc3d 1.48/1.59/1.71/1.75/1.94, PH₀
+  1.72/1.95/2.19/2.42/**2.65** (el 2.53 publicado era de una corrida anterior), Ahlfors
+  1.67/1.89/2.10/2.29/2.50; (2) honest-negatives subestimados: PH₀ rechaza 9/10 en (2.5,4096)
+  (b≥1), Ahlfors NaN también en (1.8,256) 4/10, (2.0,4096) 6/10 y (2.2/2.5,4096) 10/10;
+  (3) `scripts/` estaba gitignored y la R4 exige el script versionado → `.gitignore` `scripts/*`
+  + `!scripts/validate_ph0_ahlfors.py`, script commiteado. WARNING de código (RED→GREEN):
+  n_radii<3 rechazado (A-006/B-004), filtro interior respeta radii explícitos (A-007),
+  test tautológico del no-range reemplazado por testigo real (A-008), tests de TODOS los
+  rechazos/warnings de ph0 (A-009/B-007: alpha≤0/NaN, n_reps<2, max_fraction, N<500, b≥1 vía
+  overflow), m_values explícitos cerca de N también advierten saturación (B-006), slope NaN
+  (E→inf con alpha enorme) es Err legible, no NaN devuelto (A-010), dedupe O(N²)→O(N log N)
+  preservando orden/primera-ocurrencia (A-011), zeros de N(x,r) ENTRAN en ρ (A-013; c=0 → ratio
+  ∞ honesto). Spec R2 corregida a diseño real (r_min GLOBAL por mediana de la min_count-ésima
+  NN, no per-center; drop = count 0 en algún radio; D de ρ por defecto = Q medido, B-008).
+  Placeholder `16807?` eliminado de R4 (grid real {256,1024,4096}). B-010 verificado: seeds
+  3502/3509 dan aglomerados DISTINTOS (coords hash distinto) con bc3d idéntico a 5e-15 — es el
+  clamp high-Df pre-existente de box-counting, no colisión de seeds; anotado en el doc §7.
+  Re-ejecutada la validación completa (150) con el wheel rebuilt del motor corregido: CSV
+  **byte-idéntico** al commiteado (fix A-013 preserva comportamiento en el corpus §7; los
+  NaN≠NaN del diff eran las 60+9 filas NaN). Suites engine: ph0 11 + ahlfors 8 GREEN.

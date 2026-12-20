@@ -41,11 +41,11 @@ The result MUST carry: `dimension`, `dimension_stderr` (α·σ_b/(1−b)²), `sl
 
 ### Requirement: R2. Ahlfors regularity diagnostic (engine)
 
-The engine MUST provide `ahlfors_regularity(points, radii?, n_radii, min_count, r_max_factor, interior_only, n_centers?, d?, seed?)` computing the Ahlfors–David regularity numbers of a point set: for each center, `N(x, r)` (excluding the point itself) over a geometric ladder of `n_radii` radii from `r_min` to `r_max = r_max_factor × Rg` (defaults `n_radii=8`, `min_count=10`, `r_max_factor=0.5`, `interior_only=true`, `n_centers=500` subsampled centers), with `r_min` set per center so `N ≥ min_count`.
+The engine MUST provide `ahlfors_regularity(points, radii?, n_radii, min_count, r_max_factor, interior_only, n_centers?, d?, seed?)` computing the Ahlfors–David regularity numbers of a point set: for each center, `N(x, r)` (excluding the point itself) over a geometric ladder of `n_radii` radii from `r_min` to `r_max = r_max_factor × Rg` (defaults `n_radii=8`, `min_count=10`, `r_max_factor=0.5`, `interior_only=true`, `n_centers=500` subsampled centers). `r_min` MUST be global — the median over candidate centers of the `min_count`-th nearest-neighbour distance — so the per-radius medians of `N(x, r)` are comparable across centers; by construction roughly half the centers carry `N(x, r_min) < min_count` and the ladder anchors the medians, not each center. The interior filter MUST use the largest radius actually measured (the caller-supplied `radii` maximum when explicit radii are given, `r_max_factor × Rg` otherwise), so an "interior" center's measurement ball stays inside the cloud.
 
-It MUST report: the global exponent `Q` (median of `log N` vs `log r`), the per-center local slopes summarized as `slope_mean/std/p05/p95`, and the normalized regularity constants `c` (5th percentile) and `C` (95th percentile) of `ρ = N/r^D` with `regularity_ratio = C/c` and its minmax variant. No boolean "is regular" MUST be produced — only the numbers.
+It MUST report: the global exponent `Q` (median of `log N` vs `log r`), the per-center local slopes summarized as `slope_mean/std/p05/p95`, and the normalized regularity constants `c` (5th percentile) and `C` (95th percentile) of `ρ = N/r^D` with `regularity_ratio = C/c` and its minmax variant. `D` MUST default to the measured `Q` (pass `d` to normalize against a caller-supplied exponent, e.g. the PH₀ dimension). Zero-count `(x, r)` pairs MUST enter `ρ` as `0` — never filtered — so a cloud whose `c` lands at 0 reports the honest infinite ratio. No boolean "is regular" MUST be produced — only the numbers.
 
-The function MUST refuse with a readable `Err` when a usable scale range does not exist (`r_min ≥ r_max / 2`: compact clusters with no interior centers have no range to measure) — the caller sees the reason instead of a silent NaN; when only SOME centers lack a range, they MUST be dropped (`n_centers_dropped`) with the rest still measured.
+The function MUST refuse with a readable `Err` when a usable scale range does not exist (`r_min ≥ r_max / 2`: compact clusters with no interior centers have no range to measure) — the caller sees the reason instead of a silent NaN — and when `n_radii < 3` or explicit `radii` carry fewer than 3 values (a 2-point log-log fit has no scale discrimination). A center whose count is `0` at some radius of the ladder has no log-log slope; it MUST be dropped (`n_centers_dropped`) with the rest still measured.
 
 #### Scenario: Cantor dust slopes match the reference
 
@@ -87,9 +87,9 @@ The pyo3 surface MUST expose `ph0_dimension` and `ahlfors_regularity` as module 
 
 ### Requirement: R4. Validation on real agglomerates (§7 evidence)
 
-The estimators MUST be validated on real pyAgloGen3D agglomerates — not only synthetic references — with the run recorded as reproducible artifacts: 150 agglomerates (5 target Df values 1.6/1.8/2.0/2.2/2.5 × N ∈ {256, 1024, 4096, 16807?} × 10 seeds, tunable_cc kf=1.3), the per-agglomerate table and the summary figure stored under `docs/validation/467/`, and the validation script versioned at `scripts/validate_ph0_ahlfors.py`.
+The estimators MUST be validated on real pyAgloGen3D agglomerates — not only synthetic references — with the run recorded as reproducible artifacts: 150 agglomerates (5 target Df values 1.6/1.8/2.0/2.2/2.5 × N ∈ {256, 1024, 4096} × 10 seeds, tunable_cc kf=1.3), the per-agglomerate table and the summary figure stored under `docs/validation/467/`, and the validation script versioned at `scripts/validate_ph0_ahlfors.py` in the repository (committed, so the §7 evidence is reproducible from the branch).
 
-The recorded evidence MUST include the honest negatives: Ahlfors produces no scale range on compact clusters (N=256 at Df ≥ 2.0; Df ≥ 2.2 at N=4096) — recorded as NaN/absent in the table, never as a fabricated measurement.
+The recorded evidence MUST include the honest negatives of BOTH estimators, recorded as NaN/absent in the table, never as a fabricated measurement: Ahlfors produces no scale range on compact clusters — all 10 seeds at (Df ≥ 2.0, N=256), (Df=2.2, N=4096) and (Df=2.5, N=4096), plus 4/10 at (1.8, 256) and 6/10 at (2.0, 4096) — and PH₀ refuses via its b ≥ 1 saturation rule on 9 of 10 seeds at (Df=2.5, N=4096).
 
 #### Scenario: the validation table exists and is honest
 
@@ -101,4 +101,4 @@ The recorded evidence MUST include the honest negatives: Ahlfors produces no sca
 
 - GIVEN the §7 summary (means per target Df)
 - WHEN comparing the three estimators
-- THEN PH₀ (1.72/1.95/2.19/2.42/2.53) and Ahlfors slope_mean (1.68/1.89/2.10/2.30/2.50) sit closer to the target (1.6–2.5) than 3D box-counting (1.47/1.62/1.73/1.78/1.98), which compresses the high-Df end
+- THEN PH₀ (1.72/1.95/2.19/2.42/2.65) and Ahlfors slope_mean (1.67/1.89/2.10/2.29/2.50) sit closer to the target (1.6–2.5) than 3D box-counting (1.48/1.59/1.71/1.75/1.94), which compresses the high-Df end, and the means equal the recomputation over the non-NaN rows of the committed `validation.csv`

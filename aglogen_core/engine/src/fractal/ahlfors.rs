@@ -130,6 +130,21 @@ pub fn ahlfors_regularity(
     if !(r_max_factor > 0.0 && r_max_factor.is_finite()) {
         return Err("ahlfors: r_max_factor must be positive".to_string());
     }
+    // JD467-A-006/B-004: a 2-point log-log fit has no scale
+    // discrimination — refuse instead of returning a degenerate slope.
+    if n_radii < 3 {
+        return Err(format!(
+            "ahlfors: n_radii must be >= 3 for a scale range (got {n_radii})"
+        ));
+    }
+    if let Some(r) = radii {
+        if r.len() < 3 {
+            return Err(format!(
+                "ahlfors: explicit radii must carry >= 3 values for a scale range (got {})",
+                r.len()
+            ));
+        }
+    }
 
     // 1. Radius of gyration of the centers (about the center of mass).
     let mut cm = [0.0f64; 3];
@@ -156,6 +171,23 @@ pub fn ahlfors_regularity(
         return Err("ahlfors: degenerate cloud (Rg = 0)".to_string());
     }
     let r_max_default = r_max_factor * rg;
+    // JD467-A-007: the interior guarantee must hold for the radii the
+    // measurement will actually use — when the caller supplies explicit
+    // radii, the boundary test uses their maximum, not r_max_default.
+    let r_max_effective = match radii {
+        Some(r) if !r.is_empty() => {
+            let m = r
+                .iter()
+                .filter(|v| v.is_finite() && **v > 0.0)
+                .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+            if m.is_finite() {
+                m
+            } else {
+                r_max_default
+            }
+        }
+        _ => r_max_default,
+    };
 
     // 2. Candidate centers.
     let mut warnings: Vec<String> = Vec::new();
@@ -167,7 +199,7 @@ pub fn ahlfors_regularity(
                 let dist =
                     ((p[0] - cm[0]).powi(2) + (p[1] - cm[1]).powi(2) + (p[2] - cm[2]).powi(2))
                         .sqrt();
-                dist + r_max_default <= r_max_dist
+                dist + r_max_effective <= r_max_dist
             })
             .collect();
         if inside.len() >= 30 {
@@ -310,13 +342,16 @@ pub fn ahlfors_regularity(
     for row in &counts {
         for (j, &r) in radii_vec.iter().enumerate() {
             let val = row[j] / r.powf(exponent);
-            if val.is_finite() && val > 0.0 {
+            // JD467-A-013: a zero count is the STRONGEST violation of the
+            // c·r^Q lower bound — dropping it would bias c/C optimistically.
+            // Keep it (rho = 0); only non-finite values are excluded.
+            if val.is_finite() {
                 rho.push(val);
             }
         }
     }
     if rho.is_empty() {
-        return Err("ahlfors: no positive ρ values".to_string());
+        return Err("ahlfors: no finite ρ values".to_string());
     }
     let mut rho_sorted = rho.clone();
     rho_sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -432,6 +467,95 @@ mod tests {
                     .map(|r| r.slope_mean.is_finite())
                     .unwrap_or(false)
         );
+    }
+
+    /// JD467-A-006/B-004: n_radii < 3 is refused — a 2-point log-log fit
+    /// has no scale discrimination and must not be returned as a slope.
+    #[test]
+    fn ahlfors_refuses_two_radii() {
+        let pts = uniform_cube(7, 500);
+        let err = super::ahlfors_regularity(&pts, None, 2, 10, 0.5, true, None, None, Some(7));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().contains("n_radii"));
+    }
+
+    /// JD467-A-008: the no-scale-range refusal must be a real is_err with
+    /// the message naming the range — the old witness was a tautology.
+    #[test]
+    fn ahlfors_no_range_is_a_real_refusal() {
+        // A tight compact blob: every center's r_min lands beyond r_max/2.
+        let mut pts = Vec::new();
+        for i in 0..60 {
+            let a = i as f64 * 0.001;
+            pts.push([a, a * 0.5, a * 0.25]);
+        }
+        let err = super::ahlfors_regularity(&pts, None, 8, 10, 0.5, true, None, None, Some(7));
+        let msg = err
+            .err()
+            .expect("a compact blob with no scale range must be refused");
+        assert!(msg.contains("no scale range"), "message was: {msg}");
+    }
+
+    /// JD467-A-013: zero counts are part of the measurement — a (x, r)
+    /// pair with N=0 is the strongest violation of the c·r^Q lower bound
+    /// and must not be silently dropped from c/C.
+    #[test]
+    fn ahlfors_zero_counts_enter_the_constants() {
+        // A dense core plus far outliers: the outliers' counts are zero at
+        // every radius of the core's scale range, so ~6% of the rho pool
+        // is zeros — more than the 5% the c percentile needs. With zeros
+        // kept, c == 0 and the ratio is honestly infinite; the old
+        // `val > 0` filter silently discarded them and reported a
+        // finite, optimistic ratio.
+        let mut pts: Vec<[f64; 3]> = (0..300)
+            .map(|i| {
+                let mut rng = Pcg64::seed_from_u64(21 + i as u64);
+                [
+                    rng.gen::<f64>() * 0.1,
+                    rng.gen::<f64>() * 0.1,
+                    rng.gen::<f64>() * 0.1,
+                ]
+            })
+            .collect();
+        for i in 0..20 {
+            let a = i as f64 * 0.314;
+            pts.push([1.0 + a.cos(), a.sin(), a.cos() * a.sin()]);
+        }
+        let r = super::ahlfors_regularity(&pts, None, 8, 10, 0.5, false, None, None, Some(9))
+            .expect("core+outliers should measure");
+        assert_eq!(
+            r.c, 0.0,
+            "c (p5 of rho) must include the zero-count outliers"
+        );
+        assert!(
+            r.regularity_ratio.is_infinite(),
+            "c=0 makes the honest ratio infinite, got {}",
+            r.regularity_ratio
+        );
+    }
+
+    /// JD467-B-007: self-exclusion — N(x, r) never counts the center
+    /// itself (the '-1' at count time). Sharp witness: 60 points on a
+    /// line with spacing 1.0 and every radius below the nearest-neighbour
+    /// distance. With self excluded every count is 0 and the call must
+    /// refuse; if the '-1' were dropped, counts would be 1 everywhere and
+    /// a degenerate slope-0 'measurement' would succeed.
+    #[test]
+    fn ahlfors_counts_exclude_the_center_itself() {
+        let pts: Vec<[f64; 3]> = (0..60).map(|i| [i as f64, 0.0, 0.0]).collect();
+        let err = super::ahlfors_regularity(
+            &pts,
+            Some(&[0.2, 0.3, 0.4, 0.5, 0.6]),
+            5,
+            10,
+            0.5,
+            false,
+            None,
+            None,
+            Some(7),
+        );
+        let msg = err.err().expect("all-zero counts must refuse");
+        assert!(msg.contains("zero count"), "was: {msg}");
     }
 
     #[test]

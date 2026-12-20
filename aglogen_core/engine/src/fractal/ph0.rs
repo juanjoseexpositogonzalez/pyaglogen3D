@@ -37,8 +37,8 @@
 
 use rand::seq::index::sample as rand_sample;
 use rand::Rng;
-use rand_pcg::Pcg64;
 use rand::SeedableRng;
+use rand_pcg::Pcg64;
 
 /// Result of the PH₀ dimension estimator (`ph0_dimension`).
 #[derive(Debug, Clone)]
@@ -97,10 +97,9 @@ fn emst_weight_sum(points: &[[f64; 3]], idx: &[usize], alpha: f64) -> f64 {
         for v in 0..m {
             if !in_tree[v] {
                 let pv = points[idx[v]];
-                let d = ((pu[0] - pv[0]).powi(2)
-                    + (pu[1] - pv[1]).powi(2)
-                    + (pu[2] - pv[2]).powi(2))
-                .sqrt();
+                let d =
+                    ((pu[0] - pv[0]).powi(2) + (pu[1] - pv[1]).powi(2) + (pu[2] - pv[2]).powi(2))
+                        .sqrt();
                 if d < best[v] {
                     best[v] = d;
                 }
@@ -139,15 +138,36 @@ fn ols(x: &[f64], y: &[f64]) -> (f64, f64, f64, f64) {
     (slope, intercept, r2, stderr)
 }
 
-/// Remove exact duplicate points (order preserved).
+/// Remove exact duplicate points (order preserved, first occurrence kept).
+///
+/// JD467-A-011: sort-based O(N log N). The old linear rescan was O(N²) —
+/// ~1.25e9 triple comparisons at N=50k — and dominated the estimator at
+/// the top of the size range the saturation rule is meant for. Coordinates
+/// are validated finite upstream, so the lexicographic order is a total
+/// order and exact-equal points are adjacent after the stable sort; the
+/// later input index of each adjacent equal pair is the duplicate.
 fn dedupe(points: &[[f64; 3]]) -> Vec<[f64; 3]> {
-    let mut out: Vec<[f64; 3]> = Vec::with_capacity(points.len());
-    for p in points {
-        if !out.iter().any(|q| q[0] == p[0] && q[1] == p[1] && q[2] == p[2]) {
-            out.push(*p);
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (p, q) = (&points[a], &points[b]);
+        p[0].partial_cmp(&q[0])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| p[1].partial_cmp(&q[1]).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| p[2].partial_cmp(&q[2]).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut is_dup = vec![false; points.len()];
+    for w in order.windows(2) {
+        let (p, q) = (&points[w[0]], &points[w[1]]);
+        if p[0] == q[0] && p[1] == q[1] && p[2] == q[2] {
+            is_dup[w[1]] = true;
         }
     }
-    out
+    points
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !is_dup[*i])
+        .map(|(_, p)| *p)
+        .collect()
 }
 
 /// PH₀ dimension estimator (see the module docs).
@@ -205,6 +225,16 @@ pub fn ph0_dimension(
             let mut v = v.to_vec();
             v.sort_unstable();
             v.dedup();
+            // JD467-B-006: explicit m_values near N run exactly the
+            // saturated monomer-scale regime the rule warns about — the
+            // warning fires for them too, not only for max_fraction.
+            if let Some(&m_top) = v.last() {
+                if (m_top as f64) > 0.3 * n as f64 {
+                    warnings.push(format!(
+                        "ph0: m_values top out at {m_top} > 0.3*N={n} — the estimator saturates at the monomer scale (MST edges ~2a) and may measure the monomer, not the aggregate"
+                    ));
+                }
+            }
             v
         }
         None => {
@@ -271,17 +301,21 @@ pub fn ph0_dimension(
         let mean_log = logs.iter().sum::<f64>() / k;
         // Mean of E (not mean of log) per the spec, then take the log.
         let mean_e = logs.iter().map(|l| l.exp()).sum::<f64>() / k;
-        let var = logs
-            .iter()
-            .map(|l| (l - mean_log).powi(2))
-            .sum::<f64>()
-            / (k - 1.0).max(1.0);
+        let var = logs.iter().map(|l| (l - mean_log).powi(2)).sum::<f64>() / (k - 1.0).max(1.0);
         log_e_mean.push(mean_e.ln());
         log_e_std.push(var.sqrt());
         log_m.push((m as f64).ln());
     }
 
     let (slope, intercept, r2, slope_stderr) = ols(&log_m, &log_e_mean);
+    // JD467-A-010: `slope >= 1.0` is false for NaN — an overflowed E
+    // (huge alpha) must refuse, not return a NaN dimension as a
+    // measurement.
+    if !slope.is_finite() {
+        return Err(format!(
+            "ph0: the log E regression produced a non-finite slope ({slope}) — alpha={alpha} overflows the edge energies; lower it"
+        ));
+    }
     if slope >= 1.0 {
         return Err(format!(
             "ph0: slope b={slope} >= 1 — no scaling (D_PH0 undefined); α must be below the dimension and m must stay in the scaling range"
@@ -348,13 +382,7 @@ mod tests {
     fn uniform_cube(seed: u64, n: usize) -> Vec<[f64; 3]> {
         let mut rng = Pcg64::seed_from_u64(seed);
         (0..n)
-            .map(|_| {
-                [
-                    rng.gen::<f64>(),
-                    rng.gen::<f64>(),
-                    rng.gen::<f64>(),
-                ]
-            })
+            .map(|_| [rng.gen::<f64>(), rng.gen::<f64>(), rng.gen::<f64>()])
             .collect()
     }
 
@@ -363,11 +391,7 @@ mod tests {
         (0..n)
             .map(|i| {
                 let t = i as f64 / (n as f64 - 1.0);
-                [
-                    t,
-                    t * 0.5,
-                    t * 0.25 + (rng.gen::<f64>() - 0.5) * noise,
-                ]
+                [t, t * 0.5, t * 0.25 + (rng.gen::<f64>() - 0.5) * noise]
             })
             .collect()
     }
@@ -418,6 +442,95 @@ mod tests {
             "expected saturation warning, got {:?}",
             r.warnings
         );
+    }
+
+    /// JD467-A-011: the sort-based dedupe keeps the FIRST occurrence and
+    /// the original input order (a naive sort-and-chop would reorder).
+    #[test]
+    fn ph0_dedupe_preserves_input_order() {
+        let pts = vec![
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [2.0, 2.0, 2.0],
+        ];
+        let d = dedupe(&pts);
+        assert_eq!(d, vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2.0, 2.0, 2.0]]);
+    }
+
+    /// JD467-A-009/B-007: the documented refusals need witnesses.
+    #[test]
+    fn ph0_refuses_bad_alpha_reps_and_fraction() {
+        let pts = uniform_cube(5, 600);
+        // alpha <= 0
+        let e = super::ph0_dimension(&pts, 0.0, None, 7, 30, 0.2, 10, None);
+        assert!(e.is_err() && e.unwrap_err().contains("alpha"));
+        // non-finite alpha
+        let e = super::ph0_dimension(&pts, f64::NAN, None, 7, 30, 0.2, 10, None);
+        assert!(e.is_err() && e.unwrap_err().contains("alpha"));
+        // n_reps < 2
+        let e = super::ph0_dimension(&pts, 1.0, None, 7, 30, 0.2, 1, None);
+        assert!(e.is_err() && e.unwrap_err().contains("n_reps"));
+        // max_fraction outside (0, 1]
+        let e = super::ph0_dimension(&pts, 1.0, None, 7, 30, 1.5, 10, None);
+        assert!(e.is_err() && e.unwrap_err().contains("max_fraction"));
+        let e = super::ph0_dimension(&pts, 1.0, None, 7, 30, 0.0, 10, None);
+        assert!(e.is_err() && e.unwrap_err().contains("max_fraction"));
+    }
+
+    /// JD467-A-009: the N < 500 warning fires on a short cloud.
+    #[test]
+    fn ph0_warns_on_short_cloud() {
+        let pts = uniform_cube(5, 300);
+        let r = super::ph0_dimension(&pts, 1.0, None, 7, 30, 0.2, 10, None)
+            .expect("300 points still measure");
+        assert!(
+            r.warnings.iter().any(|w| w.contains("< 500")),
+            "expected the short-range warning, got {:?}",
+            r.warnings
+        );
+    }
+
+    /// JD467-B-006: explicit m_values near N run the saturated monomer
+    /// regime — the saturation warning must fire for them too.
+    #[test]
+    fn ph0_warns_when_explicit_m_values_saturate() {
+        let pts = uniform_cube(5, 600);
+        let r = super::ph0_dimension(
+            &pts,
+            1.0,
+            Some(&[30, 100, 200, 400, 590]),
+            7,
+            30,
+            0.2, // unused for explicit m_values — the warning keyed on them
+            10,
+            None,
+        )
+        .expect("explicit m_values should still measure");
+        assert!(
+            r.warnings.iter().any(|w| w.contains("saturat")),
+            "expected a saturation warning for m near N, got {:?}",
+            r.warnings
+        );
+    }
+
+    /// JD467-A-010: a NaN slope (E overflow) must be a readable refusal,
+    /// not a NaN dimension returned as a measurement. The cube is scaled
+    /// ×10 so MST edges exceed 1 and |e|^alpha overflows to +inf (in a
+    /// unit cube the energies underflow to 0 and the separate
+    /// E-vanished refusal fires first).
+    #[test]
+    fn ph0_refuses_overflowed_energy() {
+        let pts: Vec<[f64; 3]> = uniform_cube(5, 600)
+            .into_iter()
+            .map(|p| [p[0] * 10.0, p[1] * 10.0, p[2] * 10.0])
+            .collect();
+        let e = super::ph0_dimension(&pts, 1e6, None, 7, 30, 0.2, 10, None);
+        let msg = e
+            .err()
+            .expect("overflowed alpha must not be returned as NaN");
+        assert!(msg.contains("non-finite slope"), "was: {msg}");
     }
 
     #[test]
