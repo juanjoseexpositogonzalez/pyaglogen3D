@@ -6,9 +6,9 @@
 
 The engine MUST provide `ph0_dimension(points, alpha, m_values?, n_m, m_min, max_fraction, n_reps, seed?)` computing the degree-0 persistent-homology dimension of a point set (Schweinhart: `E⁰_α(x) = Σ_{e ∈ EMST(x)} |e|^α ~ m^{(d−α)/d}`, so `D = α/(1−b)` with `b` the slope of `log E` against `log m`), where the EMST is computed with Prim's algorithm over the complete graph — the MST of the complete graph IS the EMST of the point set, so no Delaunay triangulation or external crate is needed (owner decision: option A, no new mandatory dependencies).
 
-The saturation rule MUST hold: the regression draws `n_m` sizes `m` from `m_min` up to `max_fraction × N` (defaults `n_m=7`, `m_min=30`, `max_fraction=0.2`, `n_reps=10` random subsamples per size), because an `m ≈ N` sample measures the monomer scale, not the aggregate; a warning MUST be emitted when `max_fraction > 0.3` or `N < 500`.
+The saturation rule MUST hold: the regression draws `n_m` sizes `m` from `m_min` up to `max_fraction × N` (defaults `n_m=7`, `m_min=30`, `max_fraction=0.2`, `n_reps=10` random subsamples per size), because an `m ≈ N` sample measures the monomer scale, not the aggregate; a warning MUST be emitted when `max_fraction > 0.3`, when `N < 500`, and when caller-supplied `m_values` top out above `0.3 × N` (explicit sizes run the same saturated regime).
 
-The function MUST refuse with a readable `Err`: non-finite or non-positive `alpha`, fewer than 50 points, non-finite coordinates, `max_fraction` outside `(0, 1]`, `n_reps < 2`, fewer than 4 distinct `m` values, and a fitted `b ≥ 1` (which would give `D ≤ 0`); it MUST emit a warning when `alpha ≥ D`.
+The function MUST refuse with a readable `Err`: non-finite or non-positive `alpha`, fewer than 50 points, non-finite coordinates, a coordinate span above `1e153` on any axis (squared distances would overflow f64 — the estimator is scale-free, so the caller can rescale), `max_fraction` outside `(0, 1]`, `n_reps < 2`, fewer than 4 distinct `m` values, a non-finite fitted slope (overflowed edge energies), and a fitted `b ≥ 1` (which would give `D ≤ 0`); it MUST emit a warning when `alpha ≥ D`.
 
 The result MUST carry: `dimension`, `dimension_stderr` (α·σ_b/(1−b)²), `slope`, `intercept`, `r2`, `alpha`, the `m_values` used, per-`m` `log_e_mean`/`log_e_std`, `n_points`, `n_reps`, and `warnings`.
 
@@ -89,13 +89,13 @@ The pyo3 surface MUST expose `ph0_dimension` and `ahlfors_regularity` as module 
 
 The estimators MUST be validated on real pyAgloGen3D agglomerates — not only synthetic references — with the run recorded as reproducible artifacts: 150 agglomerates (5 target Df values 1.6/1.8/2.0/2.2/2.5 × N ∈ {256, 1024, 4096} × 10 seeds, tunable_cc kf=1.3), the per-agglomerate table and the summary figure stored under `docs/validation/467/`, and the validation script versioned at `scripts/validate_ph0_ahlfors.py` in the repository (committed, so the §7 evidence is reproducible from the branch).
 
-The recorded evidence MUST include the honest negatives of BOTH estimators, recorded as NaN/absent in the table, never as a fabricated measurement: Ahlfors produces no scale range on compact clusters — all 10 seeds at (Df ≥ 2.0, N=256), (Df=2.2, N=4096) and (Df=2.5, N=4096), plus 4/10 at (1.8, 256) and 6/10 at (2.0, 4096) — and PH₀ refuses via its b ≥ 1 saturation rule on 9 of 10 seeds at (Df=2.5, N=4096).
+The recorded evidence MUST include the honest negatives of BOTH estimators, recorded as NaN in the table, never as a fabricated measurement, with the refusal reason captured per run in `ph0_error`/`ahlfors_error` columns (never swallowed): Ahlfors produces no scale range on compact clusters — all 10 seeds at (Df ≥ 2.0, N=256), (Df=2.2, N=4096) and (Df=2.5, N=4096), plus 4/10 at (1.8, 256) and 6/10 at (2.0, 4096) — and PH₀ refuses on 9 of 10 seeds at (Df=2.5, N=4096) with `fewer than 4 distinct m values`: tunable_cc at N=4096 collapses to ~110–200 distinct primaries (the `n_placed` column records it), so the m-grid guard fires, not the b ≥ 1 rule.
 
 #### Scenario: the validation table exists and is honest
 
 - GIVEN `docs/validation/467/validation.csv`
 - WHEN the validation is inspected
-- THEN it carries the 150 rows with per-agglomerate `bc3d_df`, `ph0_df` and Ahlfors columns, and the no-range runs appear as NaN (not zero, not imputed)
+- THEN it carries the 150 rows with per-agglomerate `bc3d_df`, `ph0_df`, `n_placed` and Ahlfors columns, the no-range runs appear as NaN (not zero, not imputed), and every NaN carries its engine refusal message in `ph0_error`/`ahlfors_error`
 
 #### Scenario: the estimators sit closer to the target than box-counting on real agglomerates
 

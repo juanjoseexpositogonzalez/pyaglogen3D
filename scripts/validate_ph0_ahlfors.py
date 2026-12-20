@@ -42,18 +42,23 @@ def run(out: Path, quick: bool = False) -> None:
                 bc = aglogen_core.box_counting_3d(coords, 18)
                 try:
                     ph0 = aglogen_core.ph0_dimension(coords, seed=seed)
-                except ValueError:
+                    ph0_error = ""
+                except ValueError as exc:
                     ph0 = {"dimension": math.nan, "dimension_stderr": math.nan, "r2": math.nan}
+                    ph0_error = str(exc)
                 try:
                     ah = aglogen_core.ahlfors_regularity(coords, n_centers=500, seed=seed)
-                except ValueError:
+                    ah_error = ""
+                except ValueError as exc:
                     # small clusters can have no scale range inside the interior
                     ah = {"Q": math.nan, "slope_mean": math.nan, "slope_std": math.nan,
                           "c": math.nan, "C": math.nan, "regularity_ratio": math.nan}
+                    ah_error = str(exc)
                 rows.append(
                     {
                         "target_df": df,
                         "n": n,
+                        "n_placed": int(coords.shape[0]),
                         "rep": rep,
                         "seed": seed,
                         "bc3d_df": bc.dimension,
@@ -66,6 +71,8 @@ def run(out: Path, quick: bool = False) -> None:
                         "ahlfors_c": ah["c"],
                         "ahlfors_C": ah["C"],
                         "ahlfors_ratio": ah["regularity_ratio"],
+                        "ph0_error": ph0_error,
+                        "ahlfors_error": ah_error,
                     }
                 )
     csv_path = out / "validation.csv"
@@ -89,14 +96,29 @@ def run(out: Path, quick: bool = False) -> None:
         ]
         for ax, (key, label) in zip(axes, methods):
             for n in sorted({r["n"] for r in rows}):
-                xs, ys, es = [], [], []
+                xs, ys, es, ns = [], [], [], []
                 for df in sorted({r["target_df"] for r in rows}):
-                    vals = [r[key] for r in rows if r["n"] == n and r["target_df"] == df]
+                    vals = [
+                        r[key]
+                        for r in rows
+                        if r["n"] == n
+                        and r["target_df"] == df
+                        and not (isinstance(r[key], float) and math.isnan(r[key]))
+                    ]
                     if vals:
                         xs.append(df)
+                        # survivor mean over the MEASURED runs only — a group
+                        # with refusals must show its surviving mean and n,
+                        # not silently disappear (JD4672-A-005)
                         ys.append(float(np.mean(vals)))
                         es.append(float(np.std(vals)))
+                        ns.append(len(vals))
                 ax.errorbar(xs, ys, yerr=es, marker="o", capsize=3, label=f"N={n}")
+                for x, y, m in zip(xs, ys, ns, strict=True):
+                    ax.annotate(
+                        f"n={m}", (x, y), fontsize=6, alpha=0.7,
+                        xytext=(0, -12), textcoords="offset points",
+                    )
             ax.plot([1.5, 2.6], [1.5, 2.6], "k--", lw=0.8, alpha=0.5)
             ax.set_title(label)
             ax.set_xlabel("target Df")

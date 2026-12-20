@@ -122,6 +122,26 @@ pub fn ahlfors_regularity(
     {
         return Err("ahlfors: all coordinates must be finite".to_string());
     }
+    {
+        const MAX_SPAN: f64 = 1.0e153;
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in points {
+            for a in 0..3 {
+                min[a] = min[a].min(p[a]);
+                max[a] = max[a].max(p[a]);
+            }
+        }
+        for a in 0..3 {
+            if max[a] - min[a] > MAX_SPAN {
+                return Err(
+                    "ahlfors: the point set spans more than 1e153 on one axis — squared \
+                     distances would overflow f64; rescale the cloud (the estimator is scale-free)"
+                        .to_string(),
+                );
+            }
+        }
+    }
     if min_count == 0 || min_count >= n {
         return Err(format!(
             "ahlfors: min_count must be in 1..N (got {min_count}, N={n})"
@@ -461,12 +481,11 @@ mod tests {
         assert!(e.is_err());
         // even with 30 points the range can be empty (chain: r_min >= r_max/2)
         let chain: Vec<[f64; 3]> = (0..30).map(|i| [i as f64 * 0.1, 0.0, 0.0]).collect();
-        assert!(
-            ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1)).is_err()
-                || ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1))
-                    .map(|r| r.slope_mean.is_finite())
-                    .unwrap_or(false)
-        );
+        let e = ahlfors_regularity(&chain, None, 8, 10, 0.5, false, None, None, Some(1));
+        // real witness: the chain MUST refuse (it has no scale range) —
+        // a `|| is_finite` tautology here once masked a deleted refusal
+        let msg = e.expect_err("a dense chain must refuse for lack of scale range");
+        assert!(msg.contains("no scale range"), "was: {msg}");
     }
 
     /// JD467-A-006/B-004: n_radii < 3 is refused — a 2-point log-log fit
@@ -556,6 +575,35 @@ mod tests {
         );
         let msg = err.err().expect("all-zero counts must refuse");
         assert!(msg.contains("zero count"), "was: {msg}");
+    }
+
+    /// Coordinates whose SQUARED distances overflow f64 (|x| > ~1e154)
+    /// must refuse with a readable error, not panic in the distance matrix.
+    #[test]
+    fn ahlfors_refuses_huge_coordinates() {
+        let pts: Vec<[f64; 3]> = (0..600).map(|j| [2.0f64.powi(j), 0.0, 0.0]).collect();
+        let e = super::ahlfors_regularity(&pts, None, 8, 10, 0.5, true, None, None, Some(7));
+        let msg = e
+            .err()
+            .expect("huge coordinates must be refused, not panic");
+        assert!(msg.contains("rescale"), "was: {msg}");
+    }
+
+    /// JD4672 (B-011 remainder): every documented parameter refusal needs
+    /// an asserting witness — N < 30, min_count out of 1..N and
+    /// r_max_factor <= 0 were only reachable by accident.
+    #[test]
+    fn ahlfors_refuses_bad_params() {
+        let pts = uniform_cube(3, 400);
+        // N < 30
+        let e = super::ahlfors_regularity(&pts[..29], None, 8, 10, 0.5, true, None, None, Some(1));
+        assert!(e.is_err() && e.unwrap_err().contains("at least 30"));
+        // min_count = 0
+        let e = super::ahlfors_regularity(&pts, None, 8, 0, 0.5, true, None, None, Some(2));
+        assert!(e.is_err() && e.unwrap_err().contains("min_count"));
+        // r_max_factor <= 0
+        let e = super::ahlfors_regularity(&pts, None, 8, 10, 0.0, true, None, None, Some(3));
+        assert!(e.is_err() && e.unwrap_err().contains("r_max_factor"));
     }
 
     #[test]

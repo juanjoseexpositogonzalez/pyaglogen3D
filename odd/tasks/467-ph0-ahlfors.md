@@ -77,3 +77,22 @@ crates Rust para Delaunay/EMST. Rama `feat/467-ph0-ahlfors`.
   Re-ejecutada la validación completa (150) con el wheel rebuilt del motor corregido: CSV
   **byte-idéntico** al commiteado (fix A-013 preserva comportamiento en el corpus §7; los
   NaN≠NaN del diff eran las 60+9 filas NaN). Suites engine: ph0 11 + ahlfors 8 GREEN.
+- **L8 (2026-12-20, JD ronda 2 — A2: 20 verified/2 corroborated/2 regresiones; B2c: 15/7/2, convergencia total):**
+  las 2 «regresiones» (A-001/B-001) apuntaban a mi fila nueva «measured runs» con conteos Ahlfors mal
+  transcriptos (escribí 30/30/30/30 — real 30/**26**/**14**/**10**) — corregida; tabla intro del doc con
+  rangos viejos 1.47–1.98/1.72–2.53/1.68–2.50 → 1.48–1.94/1.72–2.65/1.67–2.50 (JD4672-A-001/002).
+  **Atribución corregida con evidencia dura:** PH₀ NO rechaza en (2.5,4096) por b≥1 — rechaza por
+  «fewer than 4 distinct m values»: tunable_cc en N=4096 colapsa a ~110–200 primarias distintas
+  (n_placed 108–204 para 4096 pedidas, Df 2.5); las columnas nuevas ph0_error/ahlfors_error del CSV
+  capturan el mensaje real del engine por corrida (fin del swallow del script, A-006) — mi atribución
+  ronda-1 «b≥1» era inferida y ERA WRONG; doc+spec reescritas con la razón real. Script: figura con
+  nanmean + anotaciones n= (grupos con refusal ya no desaparecen del plot, A-005); loop de anotación
+  dentro del bucle por-N (lens: xs/ys unbound + zip strict). Engine ronda 2: testigo del rechazo
+  b≥1 REAL (rayo geométrico 2^j, slope 1.30 ≥ 1, A-003), **guard de span > 1e153 en ambos estimadores**
+  (descubierto diseñando el testigo: coordenadas ≥2^500 hacían PANIC en Prim por overflow de powi(2) —
+  usize::MAX index; ahora Err «rescale the cloud» legible), testigo del panic → Err (huge coordinates),
+  testigos de los parámetros de ahlfors (N<30, min_count=0, r_max_factor=0), tautología vieja del
+  tiny-cluster reemplazada por assert real del «no scale range». Spec R1: tercer warning (m_values
+  explícitos > 0.3N) + rechazos non-finite-slope y span (A-004). CSV re-regenerado (17 columnas,
+  valores de las 14 originales idénticos verificados) + PNG con nanmean/anotaciones. Suites: ph0 13 +
+  ahlfors 10 GREEN; validate --strict verde.

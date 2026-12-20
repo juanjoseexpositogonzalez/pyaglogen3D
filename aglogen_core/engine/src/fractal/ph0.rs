@@ -170,6 +170,30 @@ fn dedupe(points: &[[f64; 3]]) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// Squared-distance arithmetic (dx² + dy² + dz² in f64) overflows when the
+/// coordinate span exceeds ~1e153; the estimator is scale-free, so the
+/// caller can always rescale. This guard turns what used to be a Prim
+/// panic (unreachable node -> usize::MAX index) into a readable refusal.
+fn reject_oversized_span(prefix: &str, points: &[[f64; 3]]) -> Result<(), String> {
+    const MAX_SPAN: f64 = 1.0e153;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in points {
+        for a in 0..3 {
+            min[a] = min[a].min(p[a]);
+            max[a] = max[a].max(p[a]);
+        }
+    }
+    for a in 0..3 {
+        if max[a] - min[a] > MAX_SPAN {
+            return Err(format!(
+                "{prefix}: the point set spans more than 1e153 on one axis — squared distances                  would overflow f64; rescale the cloud (the estimator is scale-free)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// PH₀ dimension estimator (see the module docs).
 ///
 /// `seed: Some(s)` makes the sampling reproducible; `None` draws from entropy.
@@ -199,6 +223,7 @@ pub fn ph0_dimension(
     {
         return Err("ph0: all coordinates must be finite".to_string());
     }
+    reject_oversized_span("ph0", points)?;
     if !(max_fraction > 0.0 && max_fraction <= 1.0) {
         return Err("ph0: max_fraction must be in (0, 1]".to_string());
     }
@@ -531,6 +556,33 @@ mod tests {
             .err()
             .expect("overflowed alpha must not be returned as NaN");
         assert!(msg.contains("non-finite slope"), "was: {msg}");
+    }
+
+    /// JD4672-A-003: the `slope >= 1.0` ("no scaling", b >= 1) refusal is
+    /// the rule the §7 evidence depends on — it needs a witness. A ray of
+    /// geometric gaps (x_j = 2^j) makes the MST dominated by the largest
+    /// bridged gap: log E grows ~linearly in m, OLS slope ~1.3 >= 1, and
+    /// the call must refuse with the "no scaling" message.
+    #[test]
+    fn ph0_refuses_superlinear_energy_growth() {
+        let pts: Vec<[f64; 3]> = (0..481).map(|j| [2.0f64.powi(j), 0.0, 0.0]).collect();
+        let e = super::ph0_dimension(&pts, 1.0, None, 7, 30, 0.2, 10, Some(42));
+        let msg = e.err().expect("superlinear E growth must refuse");
+        assert!(msg.contains("no scaling"), "was: {msg}");
+    }
+
+    /// Coordinates whose SQUARED distances overflow f64 (|x| > ~1e154)
+    /// must refuse with a readable error. Before the guard this panicked
+    /// inside Prim (unreachable nodes -> usize::MAX index) instead of
+    /// returning an Err.
+    #[test]
+    fn ph0_refuses_huge_coordinates() {
+        let pts: Vec<[f64; 3]> = (0..600).map(|j| [2.0f64.powi(j), 0.0, 0.0]).collect();
+        let e = super::ph0_dimension(&pts, 1.0, None, 7, 30, 0.2, 10, Some(42));
+        let msg = e
+            .err()
+            .expect("huge coordinates must be refused, not panic");
+        assert!(msg.contains("rescale"), "was: {msg}");
     }
 
     #[test]
