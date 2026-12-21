@@ -6,6 +6,15 @@
 > Context: see `../proposal.md` and `../explore.md` for motivation, scope, and
 > architectural findings. This spec describes OBSERVABLE behaviour only.
 
+## Purpose
+
+Side-by-side comparison of 2–9 simulated or imported aggregates in one Compare
+view: synchronised 3D viewers (grid or overlay), a metrics table whose headers
+carry each simulation's colour, and a multi-series Rg-evolution chart. This
+capability states only the observable behaviour of that view — selection and
+entry point, grid and overlay rendering, camera synchronisation, metrics,
+chart, missing-simulation handling and the 9-aggregate cap.
+
 ---
 
 ## Requirements
@@ -24,14 +33,41 @@ Observable rules:
 - When the user attempts to select a 10th row, the selection is rejected and a user-visible warning is shown: "Maximum 9 simulations at once" (or equivalent wording).
 - Clicking/activating the enabled Compare action navigates to `/projects/{projectId}/compare?sims=ID1,ID2,...` where the IDs are the selected simulations in selection order.
 
-#### Scenarios
+#### Scenario: S1.1 — N=0
 
-- **S1.1 (N=0)**: No rows selected → Compare action is hidden or disabled with a hint. Activating it does nothing.
-- **S1.2 (N=1)**: One row selected → Compare action is disabled with a hint "Select ≥ 2 simulations".
-- **S1.3 (N=2)**: Two rows selected → Compare action is enabled. Activating it navigates to `/projects/{id}/compare?sims=ID1,ID2`.
-- **S1.4 (N=9)**: Nine rows selected → Compare action is enabled. Activating it navigates with all 9 IDs.
-- **S1.5 (N=10 attempted)**: User attempts to tick a 10th checkbox → selection does not grow past 9; a warning "Maximum 9 simulations at once" is shown; the Compare action still operates on the 9 currently selected.
-- **S1.6 (checkbox click does not navigate)**: Clicking the checkbox on a row does not trigger navigation to the simulation detail page.
+- GIVEN No rows selected
+- WHEN the described interaction happens
+- THEN Compare action is hidden or disabled with a hint. Activating it does nothing.
+
+#### Scenario: S1.2 — N=1
+
+- GIVEN One row selected
+- WHEN the described interaction happens
+- THEN Compare action is disabled with a hint "Select ≥ 2 simulations".
+
+#### Scenario: S1.3 — N=2
+
+- GIVEN Two rows selected
+- WHEN the described interaction happens
+- THEN Compare action is enabled. Activating it navigates to `/projects/{id}/compare?sims=ID1,ID2`.
+
+#### Scenario: S1.4 — N=9
+
+- GIVEN Nine rows selected
+- WHEN the described interaction happens
+- THEN Compare action is enabled. Activating it navigates with all 9 IDs.
+
+#### Scenario: S1.5 — N=10 attempted
+
+- GIVEN User attempts to tick a 10th checkbox
+- WHEN the described interaction happens
+- THEN selection does not grow past 9; a warning "Maximum 9 simulations at once" is shown; the Compare action still operates on the 9 currently selected.
+
+#### Scenario: S1.6 — checkbox click does not navigate
+
+- GIVEN the conditions of S1.6
+- WHEN the described interaction happens
+- THEN Clicking the checkbox on a row does not trigger navigation to the simulation detail page.
 
 ---
 
@@ -51,11 +87,23 @@ Observable rules:
 - Each grid cell contains exactly one `AgglomerateViewer` instance bound to the coordinates and radii of one simulation.
 - Coordinates passed to each viewer have ALREADY been scaled to nanometres using that simulation's own `getScaleFactorNm(parameters)` (i.e. unit normalisation happens BEFORE the viewer receives data, so heterogeneous `dpo` values render at correct relative sizes).
 
-#### Scenarios
+#### Scenario: S2.1 — grid N=2
 
-- **S2.1 (grid N=2)**: Two simulations → one row of two cells, each a viewer.
-- **S2.2 (grid N=9)**: Nine simulations → 3×3 grid, each cell a viewer.
-- **S2.3 (mixed dpo)**: Two simulations with different `primary_particle_diameter_nm` (e.g. 25 nm and 30 nm) → the viewer of the larger-dpo sim shows visibly larger particles relative to a reference axis than the smaller-dpo sim. Rendered extents reflect the true nm scale, not dimensionless engine units.
+- GIVEN Two simulations
+- WHEN the described interaction happens
+- THEN one row of two cells, each a viewer.
+
+#### Scenario: S2.2 — grid N=9
+
+- GIVEN Nine simulations
+- WHEN the described interaction happens
+- THEN 3×3 grid, each cell a viewer.
+
+#### Scenario: S2.3 — mixed dpo
+
+- GIVEN Two simulations with different `primary_particle_diameter_nm` (e.g. 25 nm and 30 nm)
+- WHEN the described interaction happens
+- THEN the viewer of the larger-dpo sim shows visibly larger particles relative to a reference axis than the smaller-dpo sim. Rendered extents reflect the true nm scale, not dimensionless engine units.
 
 ---
 
@@ -71,11 +119,23 @@ Observable rules:
 - When cameras are linked: rotating/zooming any single viewer causes every other viewer to adopt the same camera orientation and zoom within the same visible interaction.
 - When cameras are unlinked: rotating/zooming a viewer changes only that viewer; other viewers' cameras remain as they were.
 
-#### Scenarios
+#### Scenario: S3.1 — default sync, 3 sims
 
-- **S3.1 (default sync, 3 sims)**: Open Compare with 3 sims → rotate viewer 1 → viewers 2 and 3 visibly rotate to match.
-- **S3.2 (toggle off, then rotate)**: With 3 viewers synced, toggle "Independent cameras" ON → rotate viewer 1 → viewers 2 and 3 remain at their previous orientation.
-- **S3.3 (toggle on, then rotate)**: Starting unlinked with viewers at different angles, toggle "Independent cameras" OFF → subsequent rotation of any viewer re-syncs the others to its orientation.
+- GIVEN Open Compare with 3 sims
+- WHEN the described interaction happens
+- THEN rotate viewer 1 → viewers 2 and 3 visibly rotate to match.
+
+#### Scenario: S3.2 — toggle off, then rotate
+
+- GIVEN With 3 viewers synced, toggle "Independent cameras" ON
+- WHEN the described interaction happens
+- THEN rotate viewer 1 → viewers 2 and 3 remain at their previous orientation.
+
+#### Scenario: S3.3 — toggle on, then rotate
+
+- GIVEN Starting unlinked with viewers at different angles, toggle "Independent cameras" OFF
+- WHEN the described interaction happens
+- THEN subsequent rotation of any viewer re-syncs the others to its orientation.
 
 ---
 
@@ -95,12 +155,29 @@ Observable rules:
   - Each aggregate is rendered with a colour picked from a deterministic palette indexed by the simulation's position in the `?sims=` URL parameter (i.e. the same simulation always gets the same colour for the same selection order across reloads).
   - Different simulations in the same overlay have visually distinguishable colours.
 
-#### Scenarios
+#### Scenario: S4.1 — toggle grid→overlay
 
-- **S4.1 (toggle grid→overlay)**: Grid view with 3 viewers → activate Overlay → the 3 separate canvases disappear and a single canvas shows all 3 aggregates in 3 different colours.
-- **S4.2 (toggle overlay→grid)**: Overlay view → deactivate Overlay → the grid of N viewers returns.
-- **S4.3 (colour stability on reload)**: Overlay view with sims `[A, B, C]` → note the colour assigned to B → reload the page (same `?sims=A,B,C`) → B has the same colour as before.
-- **S4.4 (CoM alignment)**: Two aggregates with different native origins → in Overlay, both appear centred around the scene origin (not offset).
+- GIVEN Grid view with 3 viewers
+- WHEN the described interaction happens
+- THEN activate Overlay → the 3 separate canvases disappear and a single canvas shows all 3 aggregates in 3 different colours.
+
+#### Scenario: S4.2 — toggle overlay→grid
+
+- GIVEN Overlay view
+- WHEN the described interaction happens
+- THEN deactivate Overlay → the grid of N viewers returns.
+
+#### Scenario: S4.3 — colour stability on reload
+
+- GIVEN Overlay view with sims `[A, B, C]`
+- WHEN the described interaction happens
+- THEN note the colour assigned to B → reload the page (same `?sims=A,B,C`) → B has the same colour as before.
+
+#### Scenario: S4.4 — CoM alignment
+
+- GIVEN Two aggregates with different native origins
+- WHEN the described interaction happens
+- THEN in Overlay, both appear centred around the scene origin (not offset).
 
 ---
 
@@ -117,11 +194,23 @@ Observable rules:
 - The Radius of Gyration row value is expressed in nanometres (i.e. `metrics.radius_of_gyration × getScaleFactorNm(parameters)` per simulation).
 - Each column header displays a colour indicator (dot, swatch, or coloured text) that matches the colour used for that simulation in the 3D rendering (grid per-viewer colour OR overlay colour — same colour in both modes for a given sim).
 
-#### Scenarios
+#### Scenario: S5.1 — 3 sims with distinct values
 
-- **S5.1 (3 sims with distinct values)**: Three simulations with differing Df (e.g. 1.78, 1.81, 1.85), kf, Rg, and N → table shows three columns, each with its own values, correctly filled.
-- **S5.2 (imported sim)**: One imported simulation mixed with simulated ones → table renders the imported simulation's column with whatever algorithm label it carries (e.g. "imported"), distinct from the simulated sims' algorithm labels.
-- **S5.3 (colour match)**: The colour swatch on the metrics column header for sim X is the same colour as the viewer border/tint of sim X in grid mode AND the particle colour for sim X in overlay mode.
+- GIVEN Three simulations with differing Df (e.g. 1.78, 1.81, 1.85), kf, Rg, and N
+- WHEN the described interaction happens
+- THEN table shows three columns, each with its own values, correctly filled.
+
+#### Scenario: S5.2 — imported sim
+
+- GIVEN One imported simulation mixed with simulated ones
+- WHEN the described interaction happens
+- THEN table renders the imported simulation's column with whatever algorithm label it carries (e.g. "imported"), distinct from the simulated sims' algorithm labels.
+
+#### Scenario: S5.3 — colour match
+
+- GIVEN the conditions of S5.3
+- WHEN the described interaction happens
+- THEN The colour swatch on the metrics column header for sim X is the same colour as the viewer border/tint of sim X in grid mode AND the particle colour for sim X in overlay mode.
 
 ---
 
@@ -140,12 +229,29 @@ Observable rules:
 - When an imported/missing-evolution simulation exists, the chart or legend surfaces a tooltip/note indicating which sim has no evolution data.
 - When ZERO of the selected simulations have `rg_evolution` data, the chart area shows an empty state with a message such as "No evolution data" (or equivalent wording).
 
-#### Scenarios
+#### Scenario: S6.1 — 3 with data
 
-- **S6.1 (3 with data)**: 3 simulations, all with `rg_evolution` → chart shows 3 series in 3 distinct colours; legend lists all 3.
-- **S6.2 (mixed 2 with, 1 without)**: 3 simulations, one of them imported with no `rg_evolution` → chart shows 2 series, legend lists 2, and a tooltip/note indicates the third sim has no evolution data.
-- **S6.3 (all missing)**: 3 simulations, none with `rg_evolution` → chart shows an empty state "No evolution data".
-- **S6.4 (log-log axes)**: The chart's Y axis label contains `log10(Rg/nm)` (or equivalent rendering) and the axes are log-scaled.
+- GIVEN 3 simulations, all with `rg_evolution`
+- WHEN the described interaction happens
+- THEN chart shows 3 series in 3 distinct colours; legend lists all 3.
+
+#### Scenario: S6.2 — mixed 2 with, 1 without
+
+- GIVEN 3 simulations, one of them imported with no `rg_evolution`
+- WHEN the described interaction happens
+- THEN chart shows 2 series, legend lists 2, and a tooltip/note indicates the third sim has no evolution data.
+
+#### Scenario: S6.3 — all missing
+
+- GIVEN 3 simulations, none with `rg_evolution`
+- WHEN the described interaction happens
+- THEN chart shows an empty state "No evolution data".
+
+#### Scenario: S6.4 — log-log axes
+
+- GIVEN the conditions of S6.4
+- WHEN the described interaction happens
+- THEN The chart's Y axis label contains `log10(Rg/nm)` (or equivalent rendering) and the axes are log-scaled.
 
 ---
 
@@ -161,11 +267,23 @@ Observable rules:
 - Toggling any of these controls updates every rendered viewer in the same interaction.
 - In overlay mode, changing a setting updates the single overlay canvas analogously.
 
-#### Scenarios
+#### Scenario: S7.1 — axes toggle, N=5
 
-- **S7.1 (axes toggle, N=5)**: Five viewers all showing axes → uncheck "Show axes" → all 5 viewers hide axes.
-- **S7.2 (sphere resolution)**: Multiple viewers at default resolution → change "Sphere resolution" to low → all viewers re-render with the lower-resolution spheres.
-- **S7.3 (background)**: Change background colour → every viewer's background updates.
+- GIVEN Five viewers all showing axes
+- WHEN the described interaction happens
+- THEN uncheck "Show axes" → all 5 viewers hide axes.
+
+#### Scenario: S7.2 — sphere resolution
+
+- GIVEN Multiple viewers at default resolution
+- WHEN the described interaction happens
+- THEN change "Sphere resolution" to low → all viewers re-render with the lower-resolution spheres.
+
+#### Scenario: S7.3 — background
+
+- GIVEN Change background colour
+- WHEN the described interaction happens
+- THEN every viewer's background updates.
 
 ---
 
@@ -182,12 +300,29 @@ Observable rules:
 - When ALL selected simulations are missing, the Compare page shows an empty state with the same warning listing the missing IDs.
 - Missing simulations never appear in the metrics table or the Rg chart.
 
-#### Scenarios
+#### Scenario: S8.1 — all valid
 
-- **S8.1 (all valid)**: `?sims=A,B,C` with all three existing and accessible → no banner; grid shows 3 viewers.
-- **S8.2 (1 missing of 5)**: `?sims=A,B,C,D,E` where C returns 404 → warning banner "1 of 5 simulations could not be loaded: [C]"; grid shows 4 viewers (A, B, D, E).
-- **S8.3 (all missing)**: `?sims=X,Y` where both return 404 → warning banner listing both IDs; no grid / no metrics / no chart; empty state rendered.
-- **S8.4 (403 access denied)**: `?sims=A,B` where A returns 403 → warning banner lists A; grid renders B only.
+- GIVEN `?sims=A,B,C` with all three existing and accessible
+- WHEN the described interaction happens
+- THEN no banner; grid shows 3 viewers.
+
+#### Scenario: S8.2 — 1 missing of 5
+
+- GIVEN `?sims=A,B,C,D,E` where C returns 404
+- WHEN the described interaction happens
+- THEN warning banner "1 of 5 simulations could not be loaded: [C]"; grid shows 4 viewers (A, B, D, E).
+
+#### Scenario: S8.3 — all missing
+
+- GIVEN `?sims=X,Y` where both return 404
+- WHEN the described interaction happens
+- THEN warning banner listing both IDs; no grid / no metrics / no chart; empty state rendered.
+
+#### Scenario: S8.4 — 403 access denied
+
+- GIVEN `?sims=A,B` where A returns 403
+- WHEN the described interaction happens
+- THEN warning banner lists A; grid renders B only.
 
 ---
 
@@ -202,11 +337,23 @@ Observable rules:
 - Camera state (azimuth/elevation/zoom) saved by the single-sim page is NOT overwritten by interactions on the Compare page, and vice versa (see also `viewer3d-state-delta.md`).
 - Opening the Compare page with N sims never changes how the single-sim page renders for any of those sims.
 
-#### Scenarios
+#### Scenario: S9.1 — no regression
 
-- **S9.1 (no regression)**: Navigate to single-sim detail → viewer loads, rotates, controls respond as before this change.
-- **S9.2 (isolated camera state)**: Open single-sim page → rotate the camera to some angle → open the Compare page in another tab/route with other sims and rotate → return to the single-sim page → the single-sim camera is still at the angle the user left it (not overwritten by the compare interaction).
-- **S9.3 (fresh compare cameras)**: Open the Compare page → cameras start from the page's computed default framing, not from whatever angle the single-sim page last used.
+- GIVEN Navigate to single-sim detail
+- WHEN the described interaction happens
+- THEN viewer loads, rotates, controls respond as before this change.
+
+#### Scenario: S9.2 — isolated camera state
+
+- GIVEN Open single-sim page
+- WHEN the described interaction happens
+- THEN rotate the camera to some angle → open the Compare page in another tab/route with other sims and rotate → return to the single-sim page → the single-sim camera is still at the angle the user left it (not overwritten by the compare interaction).
+
+#### Scenario: S9.3 — fresh compare cameras
+
+- GIVEN Open the Compare page
+- WHEN the described interaction happens
+- THEN cameras start from the page's computed default framing, not from whatever angle the single-sim page last used.
 
 ---
 
@@ -221,8 +368,20 @@ Observable rules:
 - IDs in positions 10+ are ignored (not fetched, not rendered).
 - A user-visible warning is shown indicating that N > 9 IDs were provided and only 9 are displayed.
 
-#### Scenarios
+#### Scenario: S10.1 — exactly 9
 
-- **S10.1 (exactly 9)**: `?sims=1,2,3,4,5,6,7,8,9` → all 9 render, no truncation warning.
-- **S10.2 (15 IDs)**: `?sims=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15` → first 9 render (1..9); warning shown that 6 simulations were truncated; the metrics table and chart only include the 9.
-- **S10.3 (truncation + missing combined)**: 12 IDs in URL, first 9 processed, of which 1 returns 404 → warning about truncation AND warning from R8 both surface; 8 viewers render.
+- GIVEN `?sims=1,2,3,4,5,6,7,8,9`
+- WHEN the described interaction happens
+- THEN all 9 render, no truncation warning.
+
+#### Scenario: S10.2 — 15 IDs
+
+- GIVEN `?sims=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15`
+- WHEN the described interaction happens
+- THEN first 9 render (1..9); warning shown that 6 simulations were truncated; the metrics table and chart only include the 9.
+
+#### Scenario: S10.3 — truncation + missing combined
+
+- GIVEN 12 IDs in URL, first 9 processed, of which 1 returns 404
+- WHEN the described interaction happens
+- THEN warning about truncation AND warning from R8 both surface; 8 viewers render.
