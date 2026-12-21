@@ -18,7 +18,7 @@ FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
 
 ## Tasks
 
-- [ ] **T1** — S5, S4: backend endpoint + guards (pytest RED→GREEN, test-first). Route: inline.
+- [x] **T1** — S5, S4: backend endpoint + guards (pytest RED→GREEN, test-first). Commit `d9f1a4b`.
 - [ ] **T2** — S2, S3, S7: Celery task for ONE simulation reusing `_analyze_one_simulation` (pytest; polydisperse dpo). Route: inline.
 - [ ] **T3** — S1, S6, S3: frontend panel + submit + progress (vitest; ZIP flow untouched). Route: inline.
 - [ ] **T4** — S8: OpenSpec delta + docs. Route: inline.
@@ -26,4 +26,14 @@ FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
 
 ## Log
 
+- **L2 (2026-12-20, T1 GREEN + gates):** RED 13/13 (NoReverseMatch) antes de implementar → view
+  `views_analyze_projection_single.py` (reusa `_parse_config`/`_view_count`/`MAX_*` de #456) + task
+  `analyze_projection_single_task` (re-scope por proyecto + guards + `_analyze_one_simulation`,
+  shape #456) + ruta `project-fraktal-analyze-projections`. 2 fallos intermedios eran MI diseño de
+  tests (auth posteaba URL inexistente; unknown-project usaba proyecto del mismo usuario) →
+  corregidos → 13/13. Gates: suite app 424/424; suite backend completa 2314 passed / 0 failed
+  (tras rebuild del wheel — el venv principal tenía uno del 18-nov, stale, que hacía fallar
+  `test_pyo3_batch_binding` por artefacto, no por el diff); ruff limpio en tocados (47 errores
+  pre-existentes en el resto, sin cambios); `mypy .` **1647 < base 1649** con **0 errores en los
+  archivos nuevos** (cienv449 py3.11). Commit work-unit `d9f1a4b`.
 - **L1 — aprobación (2026-12-19/20):** issue #472 creada con el contrato D1–D4/R1–R4 (título: «FRAKTAL: análisis directo desde la página de la simulación — sin exportar ni subir ZIP»), etiquetas `type:feat` + `status:approved`. La persona diagnosticó el problema real: «el botón navega al flujo de subida de ZIP (diseño antiguo); el flujo directo existe pero solo para estudios». No hay issue AGLO asignada todavía — confirmar con la hermana (dueña de Jira) al PR.
