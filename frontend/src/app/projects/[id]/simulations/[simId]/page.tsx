@@ -40,6 +40,7 @@ import { FractalPlot } from '@/components/charts'
 import { BoxCountingAnalysis, LimitingCasesCard, LIMITING_CASES, OpticalPropertiesSection } from '@/components/analysis'
 import type { LimitingCaseLine } from '@/components/charts/FractalPlot'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
+import { AnalyzeSimulationProjectionsPanel } from '@/components/fraktal/AnalyzeSimulationProjectionsPanel'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ArrowLeft, BarChart3, Download, StopCircle, Trash2 } from 'lucide-react'
@@ -270,6 +271,8 @@ export default function SimulationDetailPage({
   const [isCancelling, setIsCancelling] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  // #472: direct FRAKTAL analysis panel for this simulation.
+  const [showAnalyzePanel, setShowAnalyzePanel] = useState(false)
 
   // Projection state
   const [projectionUrl, setProjectionUrl] = useState<string | null>(null)
@@ -897,12 +900,9 @@ export default function SimulationDetailPage({
             {simulation.status === 'completed' && (
               <Button
                 variant="outline"
-                onClick={() =>
-                  router.push(
-                    `/projects/${id}/fraktal/batch?origin=simulation&sim_id=${simId}`,
-                  )
-                }
+                onClick={() => setShowAnalyzePanel((v) => !v)}
                 aria-label="Analyze projections with FRAKTAL"
+                aria-expanded={showAnalyzePanel}
               >
                 <BarChart3 className="h-4 w-4 mr-2" />
                 Analyze projections
@@ -940,6 +940,12 @@ export default function SimulationDetailPage({
           </>
         }
       />
+
+      {showAnalyzePanel && (
+        <Panel className="mb-6" title="Analyze projections" hint="Render the projections server-side and run FRAKTAL in one action.">
+          <AnalyzeSimulationProjectionsPanel projectId={id} simulationId={simId} />
+        </Panel>
+      )}
 
       {/* Running State */}
       {(simulation.status === 'queued' || simulation.status === 'running') && (
