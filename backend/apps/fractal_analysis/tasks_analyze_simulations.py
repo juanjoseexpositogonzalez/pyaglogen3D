@@ -91,6 +91,62 @@ def _analyze_one_simulation(
 
 
 @shared_task(  # type: ignore[untyped-decorator]
+    bind=True, name="apps.fractal_analysis.tasks.analyze_projection_single"
+)
+def analyze_projection_single_task(
+    self: Any,
+    sim_id: str,
+    mode: str,
+    config: dict[str, Any],
+    algorithm: str = "granulated_2012",
+    project_id: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Render + analyze ONE simulation (#472, S2 — no study required).
+
+    The same pipeline as the study flow, for a single simulation taken
+    straight from its own page: ``_analyze_one_simulation`` renders the
+    projections server-side, runs the FRAKTAL batch with
+    ``origin="simulation"`` and the simulation's own dpo (polydisperse
+    #460-safe: ``simulation_dpo_nm`` reads the distribution center), and
+    persists one ``FraktalBatch``.
+    """
+    import time
+
+    from apps.accounts.models import User
+    from apps.projects.models import Project
+    from apps.simulations.models import Simulation, SimulationStatus
+
+    start = time.monotonic()
+    project = Project.objects.filter(id=project_id).first() if project_id else None
+    user = User.objects.filter(id=user_id).first() if user_id else None
+
+    # Defence in depth: the view already validated membership + status;
+    # the task re-scopes to the project it was enqueued for (#456 pattern).
+    sim = Simulation.objects.filter(id=sim_id, project=project).first()
+    if sim is None or sim.status != SimulationStatus.COMPLETED or sim.geometry is None:
+        raise ValueError(
+            f"Simulation {sim_id} is not completed or has no geometry"
+        )
+
+    result = _analyze_one_simulation(
+        sim,
+        mode=mode,
+        config=config,
+        algorithm=algorithm,
+        project=project,
+        user=user,
+    )
+    return {
+        "batches": [result],
+        "failed_sims": [],
+        "total_sims": 1,
+        "successful_sims": 1,
+        "duration_sec": round(time.monotonic() - start, 2),
+    }
+
+
+@shared_task(  # type: ignore[untyped-decorator]
     bind=True, name="apps.fractal_analysis.tasks.analyze_simulations"
 )
 def analyze_simulations_task(

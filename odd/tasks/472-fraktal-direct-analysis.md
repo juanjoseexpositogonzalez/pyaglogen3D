@@ -1,0 +1,29 @@
+# #472 — FRAKTAL analysis directly from the simulation page (no ZIP)
+
+Deliver the approved issue #472: the "Analyze projections" button on a completed
+simulation's page opens a projection-config panel and launches a server-side
+FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
+
+## Specs
+
+- **S1 (D1, entry point):** «el botón \"Analyze projections\" de la página de una simulación completada abre un panel/diálogo con la configuración de proyecciones: `grid` (paso az/el, default 30°/30°) o `fibonacci` (N, default 50), `img_size` (default 512) y `algorithm` (default `granulated_2012`) — las mismas opciones que ya ofrece el export de esa pantalla.»
+- **S2 (D2, one action):** «al lanzar, el servidor renderiza las proyecciones de esa simulación con el mismo pipeline del export (`render_projection_dual_png`, misma escala por imagen) y crea **un `FraktalBatch`** con `origin=\"simulation\"`, `sim_id`, `sim_dpo_nm = get_primary_particle_diameter_nm(params)` (reutilizando `_analyze_one_simulation` de #456, que ya es study-agnostic). **Sin exportar, sin subir.** El resultado lleva a la vista de batches existente (drill-down, PNG, CSV, distribuciones).»
+- **S3 (D3, async):** «patrón 202 + polling de #456 (`job_id`, progreso por vistas, error legible), mismo tope de vistas totales.»
+- **S4 (D4, guards):** «400 si la simulación no existe en el proyecto, no está completada o no tiene geometría; tope de vistas totales (mismo límite que R5 de #456, adaptado a una sola simulación).»
+- **S5 (R1, endpoint):** «`POST /api/v1/projects/{project_pk}/simulations/{sim_pk}/fraktal/analyze-projections/` con `{mode, config, algorithm}` → 202 `{job_id, status: \"queued\", total_views}`; task Celery reutilizando el pipeline de #456 para UNA simulación (sin estudio).»
+- **S6 (R2, frontend):** «el botón \"Analyze projections\" abre el panel (D1) y lanza el job (D2–D3); el flujo de subida de ZIP sigue existiendo intacto en su página (para imágenes externas y fotografías).»
+- **S7 (R3, polydispersity):** «el `sim_dpo_nm` del batch es el `primary_particle_diameter_nm` que #460 escribe como centro de la distribución — el flujo funciona directo para simulaciones polidispersas.»
+- **S8 (R4, spec+tests+docs):** «delta de la capability correspondiente + tests backend (endpoint, task, guardas) y frontend (panel, submit, progreso), docs.»
+- **S9 (out of scope):** «Cambiar el motor FRAKTAL / el modelo de estimación», «Tocar el flujo de exportar ZIP ni el de subir ZIP», «Análisis de imágenes externas desde esta ruta».
+
+## Tasks
+
+- [ ] **T1** — S5, S4: backend endpoint + guards (pytest RED→GREEN, test-first). Route: inline.
+- [ ] **T2** — S2, S3, S7: Celery task for ONE simulation reusing `_analyze_one_simulation` (pytest; polydisperse dpo). Route: inline.
+- [ ] **T3** — S1, S6, S3: frontend panel + submit + progress (vitest; ZIP flow untouched). Route: inline.
+- [ ] **T4** — S8: OpenSpec delta + docs. Route: inline.
+- [ ] **T5** — JD dual (hermana lanza jueces) → PR → CI → merge → close #472 → Jira → cleanup.
+
+## Log
+
+- **L1 — aprobación (2026-12-19/20):** issue #472 creada con el contrato D1–D4/R1–R4 (título: «FRAKTAL: análisis directo desde la página de la simulación — sin exportar ni subir ZIP»), etiquetas `type:feat` + `status:approved`. La persona diagnosticó el problema real: «el botón navega al flujo de subida de ZIP (diseño antiguo); el flujo directo existe pero solo para estudios». No hay issue AGLO asignada todavía — confirmar con la hermana (dueña de Jira) al PR.
