@@ -1881,3 +1881,43 @@ export async function pollAnalyzeSimulationsStatus(
   }
   throw new ApiError('Analyze simulations timed out (> 60 minutes)', 408)
 }
+
+// ---------------------------------------------------------------------------
+// #472 — direct FRAKTAL analysis from a single simulation page
+// ---------------------------------------------------------------------------
+
+export interface AnalyzeSimulationProjectionsRequest {
+  mode: AnalyzeSimulationsMode
+  config?: AnalyzeSimulationsConfig
+  algorithm?: FraktalBatchAlgorithm
+}
+
+export interface AnalyzeSimulationProjectionsJob {
+  job_id?: string
+  status: string
+  total_views?: number
+}
+
+export async function triggerAnalyzeSimulationProjections(
+  projectId: string,
+  simulationId: string,
+  body: AnalyzeSimulationProjectionsRequest
+): Promise<AnalyzeSimulationProjectionsJob> {
+  const res = await authFetch(
+    `${API_BASE}/projects/${projectId}/simulations/${simulationId}/fraktal/analyze-projections/`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  )
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw new ApiError(
+      error.detail || error.message || 'Analyze projections failed',
+      res.status,
+      error.details
+    )
+  }
+  return res.json()
+}
