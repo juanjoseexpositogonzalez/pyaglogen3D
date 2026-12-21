@@ -35,6 +35,7 @@ def _analyze_one_simulation(
     algorithm: str,
     project: Any = None,
     user: Any = None,
+    progress_callback: Any = None,
 ) -> dict[str, Any]:
     """Render + analyze + persist ONE simulation. Returns its batch summary."""
     from apps.fractal_analysis.services.simulation_projections import (
@@ -43,7 +44,9 @@ def _analyze_one_simulation(
     )
     from apps.fractal_analysis.views import _run_batch_sync
 
-    projections = render_simulation_projections(simulation, mode, config)
+    projections = render_simulation_projections(
+        simulation, mode, config, progress_callback=progress_callback
+    )
 
     # Mirror the ZIP-upload behaviour: the scientific PNG (pre-thresholded
     # binary) is the engine input when present; presentation is the fallback.
@@ -129,6 +132,21 @@ def analyze_projection_single_task(
             f"Simulation {sim_id} is not completed or has no geometry"
         )
 
+    # S3: per-view progress (#456 shape). The render callback drives the
+    # task's PROGRESS states; rendering dominates the runtime.
+    def _progress(done: int, total: int) -> None:
+        if not self.request.id:
+            return
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "stage": "analyzing",
+                "current": done,
+                "total": total,
+                "progress": (done / total) if total else 1.0,
+            },
+        )
+
     result = _analyze_one_simulation(
         sim,
         mode=mode,
@@ -136,6 +154,7 @@ def analyze_projection_single_task(
         algorithm=algorithm,
         project=project,
         user=user,
+        progress_callback=_progress,
     )
     return {
         "batches": [result],
