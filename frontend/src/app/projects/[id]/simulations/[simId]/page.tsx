@@ -40,6 +40,7 @@ import { FractalPlot } from '@/components/charts'
 import { BoxCountingAnalysis, LimitingCasesCard, LIMITING_CASES, OpticalPropertiesSection } from '@/components/analysis'
 import type { LimitingCaseLine } from '@/components/charts/FractalPlot'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
+import { AnalyzeSimulationProjectionsPanel } from '@/components/fraktal/AnalyzeSimulationProjectionsPanel'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ArrowLeft, BarChart3, Download, StopCircle, Trash2 } from 'lucide-react'
@@ -270,6 +271,8 @@ export default function SimulationDetailPage({
   const [isCancelling, setIsCancelling] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  // #472: direct FRAKTAL analysis panel for this simulation.
+  const [showAnalyzePanel, setShowAnalyzePanel] = useState(false)
 
   // Projection state
   const [projectionUrl, setProjectionUrl] = useState<string | null>(null)
@@ -891,18 +894,15 @@ export default function SimulationDetailPage({
                 {isExporting ? 'Exporting...' : 'Export CSV'}
               </Button>
             )}
-            {/* Frente 9 P5: sim → batch FRAKTAL entry point. Pre-fills the
-                upload form via query params so autocalibrate defaults to
-                OFF with the known dpo from this simulation. */}
-            {simulation.status === 'completed' && (
+            {/* #472: the FRAKTAL entry point opens the direct-analysis panel
+                (server-side projections, no ZIP export/upload). */}
+            {simulation.status === 'completed' && geometry && (
               <Button
                 variant="outline"
-                onClick={() =>
-                  router.push(
-                    `/projects/${id}/fraktal/batch?origin=simulation&sim_id=${simId}`,
-                  )
-                }
+                onClick={() => setShowAnalyzePanel((v) => !v)}
                 aria-label="Analyze projections with FRAKTAL"
+                aria-expanded={showAnalyzePanel}
+                aria-controls={showAnalyzePanel ? 'analyze-projections-panel' : undefined}
               >
                 <BarChart3 className="h-4 w-4 mr-2" />
                 Analyze projections
@@ -940,6 +940,12 @@ export default function SimulationDetailPage({
           </>
         }
       />
+
+      {showAnalyzePanel && (
+        <Panel className="mb-6" title="Analyze projections" hint="Render the projections server-side and run FRAKTAL in one action.">
+          <AnalyzeSimulationProjectionsPanel projectId={id} simulationId={simId} />
+        </Panel>
+      )}
 
       {/* Running State */}
       {(simulation.status === 'queued' || simulation.status === 'running') && (
