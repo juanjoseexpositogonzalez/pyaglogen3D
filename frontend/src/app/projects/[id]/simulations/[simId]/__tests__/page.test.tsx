@@ -589,6 +589,7 @@ describe('the states a run passes through', () => {
 
 describe('the actions on the run', () => {
   it('keeps export, analyse and delete for a completed run', () => {
+    withGeometry()
     renderPage()
 
     expect(screen.getByRole('button', { name: /export csv/i })).toBeTruthy()
@@ -609,6 +610,7 @@ describe('the actions on the run', () => {
   })
 
   it('opens the direct FRAKTAL panel from the run without navigating to the ZIP form (#472)', () => {
+    withGeometry()
     renderPage()
 
     const toggle = screen.getByRole('button', { name: /analyze projections/i })

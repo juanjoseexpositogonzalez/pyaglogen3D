@@ -896,13 +896,13 @@ export default function SimulationDetailPage({
             )}
             {/* #472: the FRAKTAL entry point opens the direct-analysis panel
                 (server-side projections, no ZIP export/upload). */}
-            {simulation.status === 'completed' && (
+            {simulation.status === 'completed' && geometry && (
               <Button
                 variant="outline"
                 onClick={() => setShowAnalyzePanel((v) => !v)}
                 aria-label="Analyze projections with FRAKTAL"
                 aria-expanded={showAnalyzePanel}
-                aria-controls="analyze-projections-panel"
+                aria-controls={showAnalyzePanel ? 'analyze-projections-panel' : undefined}
               >
                 <BarChart3 className="h-4 w-4 mr-2" />
                 Analyze projections

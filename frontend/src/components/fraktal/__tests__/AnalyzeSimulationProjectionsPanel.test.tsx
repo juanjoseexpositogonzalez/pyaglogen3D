@@ -53,6 +53,25 @@ describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
     })
   })
 
+  it('passes an AbortSignal and aborts it on unmount (JD472-A-004)', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-3', status: 'queued', total_views: 4 })
+    let capturedSignal: AbortSignal | undefined
+    mockPoll.mockImplementation(
+      (_id: string, _cb: unknown, _i: number, _m: number, signal?: AbortSignal) => {
+        capturedSignal = signal
+        return new Promise(() => {})
+      }
+    )
+    const { unmount } = render(
+      <AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Run analysis/i }))
+    await waitFor(() => expect(mockPoll).toHaveBeenCalled())
+    expect(capturedSignal?.aborted).toBe(false)
+    unmount()
+    expect(capturedSignal?.aborted).toBe(true)
+  })
+
   it('shows the callout when the request fails', async () => {
     mockTrigger.mockRejectedValue(new Error('Simulation has no geometry data'))
     render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
