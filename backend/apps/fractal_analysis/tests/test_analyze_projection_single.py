@@ -19,6 +19,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.fractal_analysis.models import FraktalBatch
 from apps.projects.models import Project
 from apps.simulations.models import Simulation, SimulationStatus
 
@@ -271,6 +272,35 @@ def test_default_grid_config_is_filled_in(
     assert delay.call_args.kwargs["algorithm"] == "granulated_2012"
     # 30°/30° grid: az 0..330 (12) × el -90..90 step 30 (7) = 84 views.
     assert resp.data["total_views"] == 84
+
+
+def test_broker_outage_within_inline_limit_runs_synchronously(
+    user: User, project: Project, sim: Simulation
+) -> None:
+    """K.6 second branch: broker down + <=30 views -> the task runs inline
+    and the 200 carries the #456 outcome shape (JD472-A-003/B-003)."""
+    from kombu.exceptions import OperationalError
+
+    with patch(
+        "apps.fractal_analysis.tasks_analyze_simulations."
+        "analyze_projection_single_task.delay",
+        side_effect=OperationalError("broker down"),
+    ):
+        resp = _authed(user).post(
+            _url(project, sim),
+            {"mode": "fibonacci", "config": {"n": 2, "img_size": 64}},
+            format="json",
+        )
+    assert resp.status_code == 200
+    assert resp.data["status"] == "done"
+    assert resp.data["total_sims"] == 1
+    assert resp.data["successful_sims"] == 1
+    assert len(resp.data["batches"]) == 1
+    assert resp.data["batches"][0]["sim_id"] == str(sim.id)
+    assert resp.data["batches"][0]["batch_id"]
+    assert FraktalBatch.objects.filter(
+        project=project, sim_id=sim.id, origin="simulation"
+    ).exists()
 
 
 def test_broker_outage_over_inline_limit_returns_503(
