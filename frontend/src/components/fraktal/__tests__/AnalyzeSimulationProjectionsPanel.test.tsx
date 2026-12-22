@@ -12,7 +12,9 @@ vi.mock('@/lib/api', () => ({
 }))
 
 describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('posts the grid config and links the created batch', async () => {
     mockTrigger.mockResolvedValue({ job_id: 'job-1', status: 'queued', total_views: 84 })
