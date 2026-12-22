@@ -79,6 +79,9 @@ export function AnalyzeSimulationProjectionsPanel({
         )
         setOutcome(out)
       } else {
+        // SAFETY: the endpoint's 200 synchronous fallback returns the same
+        // outcome fields (batches/failed_sims) the polled 202 path returns;
+        // the job type only narrows the 202 shape.
         setOutcome({ ...(res as unknown as AnalyzeSimulationsOutcome), status: 'done' })
       }
     } catch (err) {
