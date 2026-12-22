@@ -110,9 +110,17 @@ def analyze_projection_single_task(
     The same pipeline as the study flow, for a single simulation taken
     straight from its own page: ``_analyze_one_simulation`` renders the
     projections server-side, runs the FRAKTAL batch with
-    ``origin="simulation"`` and the simulation's own dpo (polydisperse
-    #460-safe: ``simulation_dpo_nm`` reads the distribution center), and
-    persists one ``FraktalBatch``.
+    ``origin="simulation"`` and the simulation's dpo hint, and persists
+    one ``FraktalBatch``.
+
+    The dpo hint resolves via ``simulation_dpo_nm`` ->
+    ``get_primary_particle_diameter_nm``: the scalar
+    ``primary_particle_diameter_nm`` key (where the application mirrors
+    the #460 distribution center for polydisperse runs), falling back to
+    the legacy radius × 2 and then to a 50 nm default. Parameters that
+    carry only ``primary_size`` (an API-authored simulation, say) get
+    the fallback — the center equivalence relies on the application
+    mirroring the center into the scalar key (JD472-B-004).
     """
     import time
 
@@ -133,9 +141,19 @@ def analyze_projection_single_task(
         )
 
     # S3: per-view progress (#456 shape). The render callback drives the
-    # task's PROGRESS states; rendering dominates the runtime.
+    # task's PROGRESS states; rendering dominates the runtime. The state
+    # with progress=1.0 is NOT emitted by the callback: the render loop
+    # finishes before the analysis phase, so a 1.0 at render completion
+    # would claim success while the FRAKTAL engine still runs (JD472-A-002).
+    last_total: list[int] = []
+
     def _progress(done: int, total: int) -> None:
+        if total > 0:
+            last_total[:] = [total]
         if not self.request.id:
+            return
+        if done >= total:
+            # Final state: emitted only after the batch is created below.
             return
         self.update_state(
             state="PROGRESS",
@@ -143,7 +161,7 @@ def analyze_projection_single_task(
                 "stage": "analyzing",
                 "current": done,
                 "total": total,
-                "progress": (done / total) if total else 1.0,
+                "progress": done / total,
             },
         )
 
@@ -156,6 +174,17 @@ def analyze_projection_single_task(
         user=user,
         progress_callback=_progress,
     )
+    if self.request.id and last_total:
+        total_views = last_total[0]
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "stage": "analyzing",
+                "current": total_views,
+                "total": total_views,
+                "progress": 1.0,
+            },
+        )
     return {
         "batches": [result],
         "failed_sims": [],

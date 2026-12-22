@@ -4,7 +4,7 @@
 
 The API MUST provide `POST /api/v1/projects/{project_pk}/simulations/{sim_pk}/fraktal/analyze-projections/` accepting `{mode, config, algorithm}` with the same options the export panel offers (`grid` with `az_step`/`el_step`, `fibonacci` with `n`, plus `img_size`; defaults 30°/30°/50/512, `granulated_2012`), validated and counted by the same helpers as the #456 study flow, and returning `202 {job_id, status: "queued", total_views}`.
 
-The enqueued task MUST render the projections of that ONE simulation server-side with the export pipeline (`render_projection_dual_png`, same per-image scale rule), and create exactly one `FraktalBatch` through the study-agnostic single-simulation path with `origin="simulation"`, `sim_id` = the simulation's UUID and `sim_dpo_nm = get_primary_particle_diameter_nm(params)` — the #460 distribution center, so polydisperse simulations work directly — with autocalibrate OFF (R-DELTA-E3 semantics).
+The enqueued task MUST render the projections of that ONE simulation server-side with the export pipeline (`render_projection_dual_png`, same per-image scale rule), and create exactly one `FraktalBatch` through the study-agnostic single-simulation path with `origin="simulation"`, `sim_id` = the simulation's UUID and `sim_dpo_nm = get_primary_particle_diameter_nm(params)` — the scalar `primary_particle_diameter_nm` key, where the application mirrors the #460 distribution center for polydisperse runs (falling back to legacy radius × 2, then a 50 nm default) — with autocalibrate OFF (R-DELTA-E3 semantics).
 
 The task MUST report per-view PROGRESS states in the #456 shape (`{stage: "analyzing", current, total, progress}`) driven by an optional additive progress callback on the render service (the #456 study flow is unchanged), reaching `progress = 1.0` on success.
 
@@ -33,7 +33,7 @@ The endpoint MUST refuse before enqueueing: `404` when the project is unknown to
 - GIVEN the single-simulation task running with a job id
 - WHEN the render loop completes views
 - THEN each PROGRESS state carries `{stage: "analyzing", current, total, progress}` with `current` advancing per view
-- AND the final state has `progress: 1.0`
+- AND the final `progress: 1.0` state is emitted only once the `FraktalBatch` has been created — never at render completion, which precedes the analysis phase
 
 #### Scenario: K.5 — The batch carries the simulation origin and polydisperse dpo
 
@@ -56,6 +56,8 @@ The endpoint MUST refuse before enqueueing: `404` when the project is unknown to
 **GIVEN** a simulation detail page at `/projects/{projectId}/simulations/{simId}/`,
 **WHEN** the simulation has completed,
 **THEN** the page MUST render an "Analyze projections" button,
+**AND** `{simId}` MUST be the UUID of the current simulation,
+**AND** the panel's analysis action is only offered when the simulation has stored geometry (the projections render from it; the endpoint refuses otherwise — R-DELTA-K),
 **AND** clicking the button MUST open the direct-analysis panel on the same page (a client-side toggle with `aria-expanded`, no route transition),
 **AND** the panel MUST offer the same options the projection export offers — `grid` (az/el step, defaults 30°/30°) or `fibonacci` (n, default 50), `img_size` (default 512) and `algorithm` (default `granulated_2012`) —
 **AND** launching from the panel MUST submit to the single-simulation endpoint (R-DELTA-K), poll the job's per-view progress and link each created batch at `/projects/{projectId}/fraktal/batch/{batchId}`,
@@ -65,8 +67,8 @@ The endpoint MUST refuse before enqueueing: `404` when the project is unknown to
 
 - GIVEN a completed simulation with `sim_id = "abc-123"`
 - WHEN the user clicks "Analyze projections"
-- THEN the panel opens on the simulation page with the panel scoped to that simulation (projectId and `abc-123`)
-- AND no route transition occurs
+- THEN the panel opens on the simulation page scoped to exactly that simulation: `projectId` and `abc-123` (the UUID of the current simulation — the "correct params" of the title)
+- AND no route transition occurs (the historical title is kept verbatim per the archive rule; the "navigation" it names is the panel opening, not a route change)
 
 #### Scenario I.2 — Button absent when simulation not yet complete
 

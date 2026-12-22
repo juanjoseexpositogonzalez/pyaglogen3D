@@ -100,7 +100,16 @@ def test_task_progress_reaches_one(user: User, project: Project, sim: Simulation
     seen: list[dict[str, Any]] = []
 
     def _record(**kwargs: Any) -> None:
-        seen.append(kwargs.get("meta", {}))
+        meta = kwargs.get("meta", {})
+        seen.append(meta)
+        # JD472-A-002: progress=1.0 claims SUCCESS — the batch must already
+        # exist when that state is emitted. The render loop finishes before
+        # the analysis phase, so emitting 1.0 at render completion would
+        # show 100% in the UI while the FRAKTAL engine still runs.
+        if meta.get("progress") == 1.0:
+            assert FraktalBatch.objects.filter(sim_id=sim.id).exists(), (
+                "progress=1.0 emitted before the batch was created"
+            )
 
     orig_update = analyze_projection_single_task.update_state  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
     analyze_projection_single_task.update_state = _record  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
@@ -123,7 +132,8 @@ def test_task_progress_reaches_one(user: User, project: Project, sim: Simulation
     assert result["successful_sims"] == 1
     assert seen, "no progress states emitted"
     assert all(m.get("stage") == "analyzing" for m in seen)
-    assert seen[-1]["progress"] == 1.0
+    # exactly one 1.0 state, and only at the end (after the batch exists)
+    assert [m["progress"] for m in seen] == [0.5, 1.0]
     assert seen[-1]["total"] == 2
 
 

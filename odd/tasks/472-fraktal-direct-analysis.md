@@ -26,6 +26,26 @@ FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
 
 ## Log
 
+- **L5 (2026-12-22, JD ronda 1 — mis hallazgos corregidos):** A:8/B:5 hallazgos; los 3 HIGH eran
+  del frontend (hermana los corrige). MÍOS, todos verificados contra código antes de tocar:
+  **A-002** (el estado progress=1.0 se emitía al terminar el render, ANTES de la fase de análisis
+  → UI al 100% mientras el engine corría): testigo RED (el batch debe existir cuando se registra
+  1.0 — falló contra el código viejo) → fix: el closure suprime la emisión done==total y el task
+  emite el 1.0 final tras crear el FraktalBatch; secuencia pineada [0.5, 1.0]. **B-004** (docstring
+  decía «reads the distribution center» — impreciso): docstring y prosa R-DELTA-K ahora dicen la
+  resolución real (key escalar primary_particle_diameter_nm donde la app espeja el centro #460 →
+  legacy radius×2 → default 50nm; params con solo primary_size reciben el fallback). **A-003/B-003**
+  (fallback sync 200 sin test — rama 2 de K.6): test con broker caído + n=2 vistas → tarea real
+  inline → 200 con shape #456 + FraktalBatch origin=simulation. **A-005** (regla 8 sobre MI delta):
+  cayeron 2 cláusulas NO-ZIP — restaurada «{simId} MUST be the UUID of the current simulation» y
+  la precondición de disponibilidad adaptada al flujo directo (geometría almacenada); body de I.1
+  coherente con su título verbatim; K.4 pinea CUÁNDO llega el 1.0. Regla-8 re-check: ausente =
+  solo prosa ZIP. Gates: suite app 432 passed, ruff limpio, `mypy .` 1647 < 1649 con 0 errores
+  propios, `validate --strict` verde. **INCIDENTE ENV:** cienv449 (mypy py3.11 de #449) perdió
+  paquetes (mypy borrado, django vacío — degradación de /tmp del host, 3ª manifestación del
+  problema de FS) → reconstruido como cienv472 con uv + pins exactos del workflow (mypy 1.19.1,
+  django-stubs 6.1.2, openai 3.68.0, -e backend[dev]) + wheel cp311 rebuild.
+
 - **L4 (2026-12-22, T4 CERRADO + INCIDENTE FS en el worktree):** delta `472-fraktal-direct-analysis`:
   R-DELTA-K ADDED (endpoint 202 + task + progreso por vistas + guardas + dpo polidisperso, 6 escenarios)
   y R-DELTA-I MODIFIED (botón abre panel, no navega a ZIP; títulos I.1-I.3 verbatim, I.4-I.5 nuevos)
