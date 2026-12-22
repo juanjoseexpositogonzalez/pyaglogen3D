@@ -22,7 +22,7 @@ describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
       failed_sims: [],
     })
     render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
-    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Run analysis/i }))
 
     await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
     expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'sim-1', {
@@ -42,7 +42,7 @@ describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
     fireEvent.change(screen.getByLabelText('Projection sampling'), {
       target: { value: 'fibonacci' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Run analysis/i }))
     await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
     expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'sim-1', {
       mode: 'fibonacci',
@@ -54,7 +54,7 @@ describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
   it('shows the callout when the request fails', async () => {
     mockTrigger.mockRejectedValue(new Error('Simulation has no geometry data'))
     render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
-    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Run analysis/i }))
     expect(await screen.findByText('Simulation has no geometry data')).toBeTruthy()
   })
 })

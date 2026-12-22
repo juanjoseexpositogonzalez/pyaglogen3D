@@ -75,6 +75,8 @@ vi.mock('@/hooks/useSimulations', () => ({
 // temporal dead zone.
 vi.mock('@/lib/api', () => ({
   ApiError: class ApiError extends Error {},
+  triggerAnalyzeSimulationProjections: vi.fn(),
+  pollAnalyzeSimulationsStatus: vi.fn(),
   simulationsApi: {
     exportCsv: (...args: unknown[]) => mockExportCsv(...args),
     cancel: (...args: unknown[]) => mockCancel(...args),
@@ -606,12 +608,18 @@ describe('the actions on the run', () => {
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('p1', 's1'))
   })
 
-  it('keeps the FRAKTAL entry point going to the batch form with this run in hand', () => {
+  it('opens the direct FRAKTAL panel from the run without navigating to the ZIP form (#472)', () => {
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: /analyze projections/i }))
+    const toggle = screen.getByRole('button', { name: /analyze projections/i })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
 
-    expect(mockPush).toHaveBeenCalledWith('/projects/p1/fraktal/batch?origin=simulation&sim_id=s1')
+    expect(screen.getByTestId('analyze-simulation-projections-panel')).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(mockPush).not.toHaveBeenCalledWith(
+      '/projects/p1/fraktal/batch?origin=simulation&sim_id=s1',
+    )
   })
 
   it('resets the cached list before going back, so the remount cannot replay stale pages (#427)', async () => {

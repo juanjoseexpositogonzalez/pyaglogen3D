@@ -1896,6 +1896,11 @@ export interface AnalyzeSimulationProjectionsJob {
   job_id?: string
   status: string
   total_views?: number
+  // 200 synchronous fallback fields (same shape as the polled outcome)
+  batches?: AnalyzeSimulationsBatchRef[]
+  failed_sims?: Array<{ sim_id: string; error: string }>
+  total_sims?: number
+  successful_sims?: number
 }
 
 export async function triggerAnalyzeSimulationProjections(

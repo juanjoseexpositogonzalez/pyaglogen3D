@@ -894,15 +894,15 @@ export default function SimulationDetailPage({
                 {isExporting ? 'Exporting...' : 'Export CSV'}
               </Button>
             )}
-            {/* Frente 9 P5: sim → batch FRAKTAL entry point. Pre-fills the
-                upload form via query params so autocalibrate defaults to
-                OFF with the known dpo from this simulation. */}
+            {/* #472: the FRAKTAL entry point opens the direct-analysis panel
+                (server-side projections, no ZIP export/upload). */}
             {simulation.status === 'completed' && (
               <Button
                 variant="outline"
                 onClick={() => setShowAnalyzePanel((v) => !v)}
                 aria-label="Analyze projections with FRAKTAL"
                 aria-expanded={showAnalyzePanel}
+                aria-controls="analyze-projections-panel"
               >
                 <BarChart3 className="h-4 w-4 mr-2" />
                 Analyze projections

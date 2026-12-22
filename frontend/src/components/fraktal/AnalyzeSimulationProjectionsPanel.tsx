@@ -8,7 +8,7 @@
  * launch, and the server renders the projections and creates the FraktalBatch
  * in one action (endpoint -> 202 job -> fraktal-status polling).
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, Play } from 'lucide-react'
 
@@ -49,6 +49,15 @@ export function AnalyzeSimulationProjectionsPanel({
   const [progress, setProgress] = useState({ current: 0, total: 0 })
   const [outcome, setOutcome] = useState<AnalyzeSimulationsOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  // JD472-A-004: abort the poll when the panel unmounts (closing the toggle or
+  // navigating away must not leave a 60-minute poll loop running).
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
 
   const safeInt = (v: number, fb: number, lo: number, hi: number) =>
     Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fb
@@ -59,6 +68,8 @@ export function AnalyzeSimulationProjectionsPanel({
     setError(null)
     setOutcome(null)
     setProgress({ current: 0, total: 0 })
+    const controller = new AbortController()
+    abortRef.current = controller
     try {
       const config =
         mode === 'fibonacci'
@@ -74,25 +85,34 @@ export function AnalyzeSimulationProjectionsPanel({
         algorithm,
       })
       if (res.job_id) {
-        const out = await pollAnalyzeSimulationsStatus(res.job_id, (_p, current, total) =>
-          setProgress({ current, total: total > 0 ? total : (res.total_views ?? 0) })
+        const out = await pollAnalyzeSimulationsStatus(
+          res.job_id,
+          (_p, current, total) =>
+            setProgress({ current, total: total > 0 ? total : (res.total_views ?? 0) }),
+          2000,
+          60 * 60 * 1000,
+          controller.signal
         )
         setOutcome(out)
       } else {
-        // SAFETY: the endpoint's 200 synchronous fallback returns the same
-        // outcome fields (batches/failed_sims) the polled 202 path returns;
-        // the job type only narrows the 202 shape.
-        setOutcome({ ...(res as unknown as AnalyzeSimulationsOutcome), status: 'done' })
+        setOutcome({
+          status: 'done',
+          batches: res.batches,
+          failed_sims: res.failed_sims,
+          total_sims: res.total_sims,
+          successful_sims: res.successful_sims,
+        })
       }
     } catch (err) {
+      if (controller.signal.aborted) return
       setError(err instanceof Error ? err.message : 'Analyze projections failed')
     } finally {
-      setRunning(false)
+      if (!controller.signal.aborted) setRunning(false)
     }
   }, [algorithm, azStep, elStep, fibN, imgSize, mode, projectId, running, simulationId])
 
   return (
-    <div className="space-y-4" data-testid="analyze-simulation-projections-panel">
+    <div id="analyze-projections-panel" className="space-y-4" data-testid="analyze-simulation-projections-panel">
       <div className="space-y-1">
         <Label htmlFor="sp-mode" className="text-xs">Projection sampling</Label>
         <Select
@@ -116,7 +136,7 @@ export function AnalyzeSimulationProjectionsPanel({
           </div>
           <div className="space-y-1">
             <Label htmlFor="sp-el" className="text-xs">El step (°)</Label>
-            <Input id="sp-el" type="number" min={1} max={180} value={elStep}
+            <Input id="sp-el" type="number" min={1} max={360} value={elStep}
               onChange={(e) => setElStep(Number(e.target.value))} className="h-8" />
           </div>
         </div>
@@ -176,7 +196,7 @@ export function AnalyzeSimulationProjectionsPanel({
 
       <Button onClick={run} disabled={running} className="w-full">
         {running ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Play className="h-4 w-4 mr-2" />}
-        Analyze projections
+        Run analysis
       </Button>
     </div>
   )
