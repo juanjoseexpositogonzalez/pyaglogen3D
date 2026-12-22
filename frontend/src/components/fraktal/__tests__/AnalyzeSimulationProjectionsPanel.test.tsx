@@ -1,0 +1,60 @@
+/** #472 — direct projection analysis panel on the simulation page. */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { AnalyzeSimulationProjectionsPanel } from '../AnalyzeSimulationProjectionsPanel'
+
+const mockTrigger = vi.fn()
+const mockPoll = vi.fn()
+
+vi.mock('@/lib/api', () => ({
+  triggerAnalyzeSimulationProjections: (...a: unknown[]) => mockTrigger(...a),
+  pollAnalyzeSimulationsStatus: (...a: unknown[]) => mockPoll(...a),
+}))
+
+describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('posts the grid config and links the created batch', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-1', status: 'queued', total_views: 84 })
+    mockPoll.mockResolvedValue({
+      status: 'done',
+      batches: [{ sim_id: 'sim-1', batch_id: 'batch-9', n_images: 84 }],
+      failed_sims: [],
+    })
+    render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'sim-1', {
+      mode: 'grid',
+      config: { img_size: 512, az_step: 30, el_step: 30 },
+      algorithm: 'granulated_2012',
+    })
+    await waitFor(() => expect(mockPoll).toHaveBeenCalled())
+    const link = await screen.findByRole('link', { name: /Batch batch-9/ })
+    expect(link.getAttribute('href')).toBe('/projects/proj-1/fraktal/batch/batch-9')
+  })
+
+  it('uses the fibonacci config when selected', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-2', status: 'queued', total_views: 50 })
+    mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })
+    render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
+    fireEvent.change(screen.getByLabelText('Projection sampling'), {
+      target: { value: 'fibonacci' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'sim-1', {
+      mode: 'fibonacci',
+      config: { img_size: 512, n: 50 },
+      algorithm: 'granulated_2012',
+    })
+  })
+
+  it('shows the callout when the request fails', async () => {
+    mockTrigger.mockRejectedValue(new Error('Simulation has no geometry data'))
+    render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /Analyze projections/i }))
+    expect(await screen.findByText('Simulation has no geometry data')).toBeTruthy()
+  })
+})
