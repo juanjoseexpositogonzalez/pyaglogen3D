@@ -21,10 +21,26 @@ FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
 - [x] **T1** — S5, S4: backend endpoint + guards (pytest RED→GREEN, test-first). Commit `d9f1a4b`.
 - [x] **T2** — S2, S3, S7: per-view progress + task behaviour (pytest RED→GREEN). Commits `d9f1a4b` (task core, T1) + `f1f7454` (progress + behaviour tests).
 - [ ] **T3** — S1, S6, S3: frontend panel + submit + progress (vitest; ZIP flow untouched). Route: inline.
-- [ ] **T4** — S8: OpenSpec delta + docs. Route: inline.
+- [x] **T4** — S8: OpenSpec delta + docs. Commits `e52c3af` + `8a95009`.
 - [ ] **T5** — JD dual (hermana lanza jueces) → PR → CI → merge → close #472 → Jira → cleanup.
 
 ## Log
+
+- **L4 (2026-12-22, T4 CERRADO + INCIDENTE FS en el worktree):** delta `472-fraktal-direct-analysis`:
+  R-DELTA-K ADDED (endpoint 202 + task + progreso por vistas + guardas + dpo polidisperso, 6 escenarios)
+  y R-DELTA-I MODIFIED (botón abre panel, no navega a ZIP; títulos I.1-I.3 verbatim, I.4-I.5 nuevos)
+  — regla 8 verificada MECÁNICAMENTE: diff texto-a-texto vs canónico, lo único ausente es la prosa
+  del flujo ZIP (reemplazo intencional); `validate --strict` verde; `show --json` lee 2 deltas
+  (ADDED+MODIFIED); el delta describe la implementación REAL de la hermana (leí su PR #477: toggle
+  aria-expanded, opciones grid/fibonacci/img_size/algoritmo, defaults 30/30/50/512, «Analyzing view
+  X of Y», link al batch). Docs: sección «Direct analysis from the simulation page» en
+  `docs/fraktal-batch.md`. **INCIDENTE FS:** durante la escritura del delta, el archivo
+  `spec.md` FLICKEREABA en el worktree (ventanas de ENOENT de segundos, `ls` lo veía y `os.stat`
+  no, en la MISMA invocación) — algo borraba/restauraba la copia del worktree; el contenido nunca
+  se corrompió y git siempre lo tuvo (blob 9e1f7f00 = copia /tmp byte-idéntica). Mitigación:
+  copia de seguridad en /tmp + retry-loop para stage + commit inmediato + PUSH. Causa bajo
+  investigación (candidata: otro proceso del clon compartido tocando el worktree — coordinar
+  con la hermana).
 
 - **L3 (2026-12-21, T2 GREEN + gates + PARALELIZACIÓN):** la persona pidió coordinar con la hermana → split de superficies disjuntas: yo T2 backend (`backend/apps/fractal_analysis/**`), ella T3 frontend (`frontend/**`) en worktree propio `472-fraktal-frontend` (rama `feat/472-fraktal-frontend`), PR frontend **stacked** sobre mi PR backend. RED 2/7 (callback inexistente; sin estados de progreso) → callback aditivo `progress_callback(done, total)` en `render_simulation_projections` (tras cada vista, nunca antes de la primera, exactamente una por vista) + kwarg aditivo en `_analyze_one_simulation` (primera tentativa con monkey-patch de módulos DESCARTADA — enrevesada y con función muerta; el grep final no encuentra restos) → GREEN 7/7 + suite #456 intacta 27/27. Tests S2/S7: FraktalBatch origin=simulation + sim_id + project, calibration_source manual, dpo_used = centro #460 (42 nm en sim polidispersa), guards del task (not-completed, proyecto ajeno). Gates: app 431 passed, ruff limpio, mypy 1647 < 1649 con 0 errores propios. Commit `f1f7454`.
 - **L2 (2026-12-20, T1 GREEN + gates):** RED 13/13 (NoReverseMatch) antes de implementar → view
