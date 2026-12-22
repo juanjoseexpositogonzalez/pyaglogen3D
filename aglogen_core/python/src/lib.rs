@@ -7,6 +7,7 @@ use ndarray::Array2;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 // Re-export engine types
 use aglogen_engine::fractal::box_counting::box_counting_internal;
@@ -2043,6 +2044,99 @@ fn version() -> &'static str {
 // Module registration
 // ============================================================================
 
+#[pyfunction]
+#[pyo3(signature = (points, alpha=1.0, m_values=None, n_m=7, m_min=30, max_fraction=0.2, n_reps=10, seed=None))]
+fn ph0_dimension<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    alpha: f64,
+    m_values: Option<Vec<usize>>,
+    n_m: usize,
+    m_min: usize,
+    max_fraction: f64,
+    n_reps: usize,
+    seed: Option<u64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::ph0::ph0_dimension(
+                &pts,
+                alpha,
+                m_values.as_deref(),
+                n_m,
+                m_min,
+                max_fraction,
+                n_reps,
+                seed,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let d = PyDict::new(py);
+    d.set_item("dimension", r.dimension)?;
+    d.set_item("dimension_stderr", r.dimension_stderr)?;
+    d.set_item("slope", r.slope)?;
+    d.set_item("intercept", r.intercept)?;
+    d.set_item("r2", r.r2)?;
+    d.set_item("alpha", r.alpha)?;
+    d.set_item("m_values", r.m_values)?;
+    d.set_item("log_e_mean", r.log_e_mean)?;
+    d.set_item("log_e_std", r.log_e_std)?;
+    d.set_item("n_points", r.n_points)?;
+    d.set_item("n_reps", r.n_reps)?;
+    d.set_item("warnings", r.warnings)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (points, radii=None, n_radii=8, min_count=10, r_max_factor=0.5, interior_only=true, n_centers=Some(500), d=None, seed=None))]
+#[allow(clippy::too_many_arguments)]
+fn ahlfors_regularity<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    radii: Option<Vec<f64>>,
+    n_radii: usize,
+    min_count: usize,
+    r_max_factor: f64,
+    interior_only: bool,
+    n_centers: Option<usize>,
+    d: Option<f64>,
+    seed: Option<u64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::ahlfors::ahlfors_regularity(
+                &pts,
+                radii.as_deref(),
+                n_radii,
+                min_count,
+                r_max_factor,
+                interior_only,
+                n_centers,
+                d,
+                seed,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let out = PyDict::new(py);
+    out.set_item("Q", r.q)?;
+    out.set_item("local_slopes", r.local_slopes)?;
+    out.set_item("slope_mean", r.slope_mean)?;
+    out.set_item("slope_std", r.slope_std)?;
+    out.set_item("slope_p05", r.slope_p05)?;
+    out.set_item("slope_p95", r.slope_p95)?;
+    out.set_item("c", r.c)?;
+    out.set_item("C", r.big_c)?;
+    out.set_item("regularity_ratio", r.regularity_ratio)?;
+    out.set_item("regularity_ratio_minmax", r.regularity_ratio_minmax)?;
+    out.set_item("radii", r.radii)?;
+    out.set_item("n_centers", r.n_centers)?;
+    out.set_item("n_centers_dropped", r.n_centers_dropped)?;
+    out.set_item("warnings", r.warnings)?;
+    Ok(out)
+}
+
 #[pymodule]
 fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Simulation functions
@@ -2062,6 +2156,8 @@ fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_counting_3d, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_3d_windowed, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_agglomerate, m)?)?;
+    m.add_function(wrap_pyfunction!(ph0_dimension, m)?)?;
+    m.add_function(wrap_pyfunction!(ahlfors_regularity, m)?)?;
     m.add_function(wrap_pyfunction!(fraktal_granulated_2012, m)?)?;
     m.add_function(wrap_pyfunction!(fraktal_voxel_2018, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_fraktal_batch, m)?)?;

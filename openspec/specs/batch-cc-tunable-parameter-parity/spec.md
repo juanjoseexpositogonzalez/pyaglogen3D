@@ -117,6 +117,8 @@ on the same terms as R1.
 
 The refusal scenarios in this requirement are read under the convention R13 states.
 
+**#460 annotation (no semantic change).** `primary_size` (the per-primary distribution in nm, `cc-tunable-aggregation` R-PRIMARY-SIZE) is a direct-flow simulation parameter key: it is NOT a new grid key. The batch study surface for primary size stays exactly as this requirement states (`particle_radius_config` → `dpo_distribution`, per run), including the `std/mean <= 0.3` cap on both spellings.
+
 #### Scenario R2.1 — Normal polydispersity within ratio limit
 
 - GIVEN `parameter_grid = {particle_radius_config: [{mode:"normal", mean:1.0, std:0.2}]}`
