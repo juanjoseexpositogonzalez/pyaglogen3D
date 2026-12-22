@@ -80,6 +80,26 @@ provide a sim_id manually:
 > the 3D aggregate Df (Sorensen 1992). Typical gap: 0.1–0.3. This is
 > expected and does NOT indicate simulation error.
 
+## Direct analysis from the simulation page
+
+The simulation detail page has its own direct route into the batch
+analysis: the "Analyze projections" button opens a panel with the same
+options the projection export offers (grid az/el step, fibonacci n,
+image size, algorithm) and launches the whole flow in one action — the
+server renders the projections and creates the batch (origin
+`simulation`), with no ZIP export and no upload. Progress is reported
+per view ("Analyzing view X of Y"); the result links to the regular
+batch view (drill-down, PNG, CSV, distributions).
+
+A simulation does not need to belong to a parametric study to use this
+path, and polydisperse simulations work directly: the batch dpo hint is
+the `primary_particle_diameter_nm` distribution center (#460). The
+guardrails match the study flow: the simulation must be completed with
+geometry, and the same total-view cap and broker-fallback rules apply.
+
+The ZIP upload page remains available unchanged for external images and
+photographs.
+
 ## Legacy single-image mode
 
 The original single-image FRAKTAL workflow is unchanged. Access it
