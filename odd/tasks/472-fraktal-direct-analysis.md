@@ -19,13 +19,14 @@ FraktalBatch in one action — no ZIP export, no upload. 5 tasks (T1–T5).
 ## Tasks
 
 - [x] **T1** — S5, S4: backend endpoint + guards (pytest RED→GREEN, test-first). Commit `d9f1a4b`.
-- [ ] **T2** — S2, S3, S7: Celery task for ONE simulation reusing `_analyze_one_simulation` (pytest; polydisperse dpo). Route: inline.
+- [x] **T2** — S2, S3, S7: per-view progress + task behaviour (pytest RED→GREEN). Commits `d9f1a4b` (task core, T1) + `f1f7454` (progress + behaviour tests).
 - [ ] **T3** — S1, S6, S3: frontend panel + submit + progress (vitest; ZIP flow untouched). Route: inline.
 - [ ] **T4** — S8: OpenSpec delta + docs. Route: inline.
 - [ ] **T5** — JD dual (hermana lanza jueces) → PR → CI → merge → close #472 → Jira → cleanup.
 
 ## Log
 
+- **L3 (2026-12-21, T2 GREEN + gates + PARALELIZACIÓN):** la persona pidió coordinar con la hermana → split de superficies disjuntas: yo T2 backend (`backend/apps/fractal_analysis/**`), ella T3 frontend (`frontend/**`) en worktree propio `472-fraktal-frontend` (rama `feat/472-fraktal-frontend`), PR frontend **stacked** sobre mi PR backend. RED 2/7 (callback inexistente; sin estados de progreso) → callback aditivo `progress_callback(done, total)` en `render_simulation_projections` (tras cada vista, nunca antes de la primera, exactamente una por vista) + kwarg aditivo en `_analyze_one_simulation` (primera tentativa con monkey-patch de módulos DESCARTADA — enrevesada y con función muerta; el grep final no encuentra restos) → GREEN 7/7 + suite #456 intacta 27/27. Tests S2/S7: FraktalBatch origin=simulation + sim_id + project, calibration_source manual, dpo_used = centro #460 (42 nm en sim polidispersa), guards del task (not-completed, proyecto ajeno). Gates: app 431 passed, ruff limpio, mypy 1647 < 1649 con 0 errores propios. Commit `f1f7454`.
 - **L2 (2026-12-20, T1 GREEN + gates):** RED 13/13 (NoReverseMatch) antes de implementar → view
   `views_analyze_projection_single.py` (reusa `_parse_config`/`_view_count`/`MAX_*` de #456) + task
   `analyze_projection_single_task` (re-scope por proyecto + guards + `_analyze_one_simulation`,
