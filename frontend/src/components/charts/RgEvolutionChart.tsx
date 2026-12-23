@@ -37,12 +37,13 @@
  * what the plot receives rather than on the frame around it.
  */
 import dynamic from 'next/dynamic'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PlotParams } from 'react-plotly.js'
 
 import { layout as chartLayout, markEvery, traceStyle } from '@/lib/chart-theme'
 import { getScaleFactorNm } from '@/lib/units'
 import { useThemeStore } from '@/stores/useThemeStore'
+import { ResetViewButton } from '@/components/kit/ResetViewButton'
 
 const Plot = dynamic(() => import('react-plotly.js'), { ssr: false })
 
@@ -260,6 +261,7 @@ function SingleSeriesChart({
   className,
 }: RgEvolutionChartSingleProps) {
   useChartTheme()
+  const plotContainer = useRef<HTMLDivElement>(null)
 
   const { xData, yData, countsRecorded } = useMemo(() => {
     if (rgEvolution.length === 0) {
@@ -284,12 +286,19 @@ function SingleSeriesChart({
 
   return (
     <div className={className}>
-      <Plot
-        data={plotData}
-        layout={buildLayout(false)}
-        config={{ responsive: true, displayModeBar: false }}
-        style={{ width: '100%', height: PLOT_HEIGHT }}
-      />
+      {/* #485: this chart hides Plotly's modebar, so the button is the only
+          way back to the original framing after a zoom or a drag. */}
+      <div className="mb-1 flex justify-end">
+        <ResetViewButton containerRef={plotContainer} />
+      </div>
+      <div ref={plotContainer}>
+        <Plot
+          data={plotData}
+          layout={buildLayout(false)}
+          config={{ responsive: true, displayModeBar: false }}
+          style={{ width: '100%', height: PLOT_HEIGHT }}
+        />
+      </div>
       {!countsRecorded && (
         <p
           data-testid="rg-chart-rebuilt-axis"
@@ -308,6 +317,7 @@ function SingleSeriesChart({
 // ---------------------------------------------------------------------------
 function MultiSeriesChart({ series, className }: RgEvolutionChartMultiProps) {
   useChartTheme()
+  const plotContainer = useRef<HTMLDivElement>(null)
 
   const { traces, missingLabels, rebuiltLabels } = useMemo(() => {
     const out: PlotParams['data'] = []
@@ -349,12 +359,17 @@ function MultiSeriesChart({ series, className }: RgEvolutionChartMultiProps) {
 
   return (
     <div className={className} data-testid="rg-chart-multi">
-      <Plot
-        data={traces}
-        layout={buildLayout(true)}
-        config={{ responsive: true, displayModeBar: false }}
-        style={{ width: '100%', height: PLOT_HEIGHT }}
-      />
+      <div className="mb-1 flex justify-end">
+        <ResetViewButton containerRef={plotContainer} />
+      </div>
+      <div ref={plotContainer}>
+        <Plot
+          data={traces}
+          layout={buildLayout(true)}
+          config={{ responsive: true, displayModeBar: false }}
+          style={{ width: '100%', height: PLOT_HEIGHT }}
+        />
+      </div>
       {rebuiltLabels.length > 0 && (
         <p
           data-testid="rg-chart-rebuilt-axis"

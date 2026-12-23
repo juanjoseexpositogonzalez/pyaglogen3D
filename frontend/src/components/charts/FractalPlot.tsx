@@ -11,6 +11,7 @@ import { formatNumber, exportData, type DataExportFormat } from '@/lib/utils'
 import { backgroundColors, type BackgroundOption } from '@/stores/viewerStore'
 import { Download, FileSpreadsheet, RotateCcw } from 'lucide-react'
 import type { PlotParams } from 'react-plotly.js'
+import { ResetViewButton } from '@/components/kit/ResetViewButton'
 
 // Dynamic import for Plotly (client-side only)
 const Plot = dynamic(() => import('react-plotly.js'), { ssr: false })
@@ -521,6 +522,9 @@ export function FractalPlot({
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-4">
+              {/* #485: restore the framing — the modebar's unlabelled
+                  "Reset axes" glyph is not findable. */}
+              <ResetViewButton containerRef={plotRef} />
               <div className="flex items-center gap-1">
                 <span className="text-xs text-muted-foreground font-normal">Background:</span>
                 <Select
