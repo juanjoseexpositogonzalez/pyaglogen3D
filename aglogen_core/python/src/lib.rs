@@ -2181,10 +2181,7 @@ fn known_figures_progressive<'py>(
 
 #[pyfunction]
 #[pyo3(signature = (level=3))]
-fn known_figure_points<'py>(
-    py: Python<'py>,
-    level: usize,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
+fn known_figure_points<'py>(py: Python<'py>, level: usize) -> PyResult<Bound<'py, PyArray2<f64>>> {
     use aglogen_engine::fractal::known_figures as kf;
     if !(1..=4).contains(&level) {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -2305,11 +2302,7 @@ fn lacunarity<'py>(
     let pts = coords_to_points(&points)?;
     let r = py
         .allow_threads(|| {
-            aglogen_engine::fractal::estimators::lacunarity(
-                &pts,
-                box_sizes.as_deref(),
-                n_sizes,
-            )
+            aglogen_engine::fractal::estimators::lacunarity(&pts, box_sizes.as_deref(), n_sizes)
         })
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
     let d = PyDict::new(py);

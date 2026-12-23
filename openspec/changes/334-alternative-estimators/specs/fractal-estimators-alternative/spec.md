@@ -59,3 +59,11 @@ lacunarity) on the same agglomerates (target Df × N × 10) producing a CSV and 
 
 The change SHALL record which estimator is shown on the simulation sheet and which
 stays a diagnostic-only view.
+
+#### Scenario: The decision names an independent arbiter or says there is none
+
+- GIVEN the §7 table of the five estimators
+- WHEN the decision is written
+- THEN the sheet keeps Rg-scaling, the three new estimators stay diagnostic, and a
+  mass-radius estimator (sandbox) is NOT claimed to independently arbitrate the
+  Rg-scaling-vs-box-counting dispute (same mass-radius family).

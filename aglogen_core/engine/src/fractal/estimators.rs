@@ -116,27 +116,31 @@ fn loglog_fit(x: &[f64], y: &[f64]) -> Result<(f64, f64, f64), String> {
 fn default_radii(points: &[[f64; 3]], n_radii: usize) -> Result<Vec<f64>, String> {
     let n = points.len();
     let c = centroid(points);
-    let mut nn: Vec<f64> = Vec::with_capacity(n);
+    // Nearest-neighbour estimate on a capped subsample: the full scan was
+    // O(N²) on every call that omits explicit radii (JD334-A-006).
+    let step = (n / 400).max(1);
+    let sampled: Vec<usize> = (0..n).step_by(step).collect();
+    let mut nn: Vec<f64> = Vec::with_capacity(sampled.len());
     let mut max_d = 0.0f64;
-    for i in 0..n {
+    for i in &sampled {
         let mut best = f64::INFINITY;
         for (j, p) in points.iter().enumerate() {
-            if i == j {
+            if *i == j {
                 continue;
             }
-            let d = dist2(&points[i], p).sqrt();
+            let d = dist2(&points[*i], p).sqrt();
             if d < best {
                 best = d;
             }
         }
         nn.push(best);
-        let dc = dist2(&points[i], &c).sqrt();
+        let dc = dist2(&points[*i], &c).sqrt();
         if dc > max_d {
             max_d = dc;
         }
     }
     nn.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let r_min = nn[n / 2];
+    let r_min = nn[nn.len() / 2];
     let r_max = 0.5 * max_d;
     if !(r_min.is_finite() && r_min > 0.0 && r_max > r_min * 2.0) {
         return Err(format!(
@@ -246,6 +250,22 @@ pub fn correlation_dimension(
             valid_r.push(r);
         }
     }
+    // Scaling window: C(r) in [0.01, 0.5]. Outside it the curve is either
+    // saturated (every pair counted) or edge-dominated, which can push the
+    // slope above the R^3 ceiling (JD334-A-005).
+    let mut fit_r: Vec<f64> = Vec::new();
+    let mut fit_c: Vec<f64> = Vec::new();
+    for (r, c) in valid_r.iter().zip(&cs) {
+        if (0.01..=0.5).contains(c) {
+            fit_r.push(*r);
+            fit_c.push(*c);
+        }
+    }
+    let (valid_r, cs) = if fit_r.len() >= 3 {
+        (fit_r, fit_c)
+    } else {
+        (valid_r, cs)
+    };
     if cs.len() < 3 {
         return Err("correlation: fewer than 3 radii with pairs".to_string());
     }
@@ -280,6 +300,9 @@ pub fn sandbox_dimension(
         return Err("sandbox: all coordinates must be finite".to_string());
     }
     let c = center.unwrap_or_else(|| centroid(points));
+    if !c[0].is_finite() || !c[1].is_finite() || !c[2].is_finite() {
+        return Err("sandbox: center must be finite".to_string());
+    }
     let mut d: Vec<f64> = points
         .iter()
         .map(|p| dist2(p, &c).sqrt())
@@ -378,7 +401,9 @@ pub fn lacunarity(
         None => {
             let k = n_sizes.max(3);
             let lo = extent / 32.0;
-            let hi = extent;
+            // half the extent: at s == extent the extreme point lands alone in
+            // its own box (Λ = 2((N−1)²+1)/N² ≈ 2 for any structure) — JD334-A-003
+            let hi = extent / 2.0;
             (0..k)
                 .map(|i| {
                     let t = i as f64 / (k - 1) as f64;
@@ -551,6 +576,25 @@ mod tests {
         };
         let r2 = lacunarity(&lumpy, Some(&[0.5]), 1).unwrap();
         assert!(r2.lacunarity[0] > 1.5, "lumpy Λ={}", r2.lacunarity[0]);
+    }
+
+    #[test]
+    fn sandbox_rejects_non_finite_center() {
+        let pts = uniform_cube(1, 100);
+        assert!(sandbox_dimension(&pts, None, 6, Some([f64::NAN, 0.0, 0.0])).is_err());
+        assert!(sandbox_dimension(&pts, None, 6, Some([0.0, f64::INFINITY, 0.0])).is_err());
+    }
+
+    #[test]
+    fn lacunarity_default_grid_stays_off_the_extent_artifact() {
+        // At box size == extent one point sits alone in its own box and Λ ≈ 2
+        // for any structure; the default grid must cap below that (JD334-A-003).
+        let pts = uniform_cube(3, 500);
+        let r = lacunarity(&pts, None, 6).unwrap();
+        for (s, lam) in r.box_sizes.iter().zip(&r.lacunarity) {
+            assert!(*s < 0.5 * 1.0001 + 1e-9, "box {s} beyond the cap");
+            assert!(*lam < 1.75, "Λ({s}) = {lam} looks like the extent artifact");
+        }
     }
 
     #[test]
