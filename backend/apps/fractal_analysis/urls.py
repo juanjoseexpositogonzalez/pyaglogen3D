@@ -20,6 +20,7 @@ from .views import (
 )
 from .views_analyze_projection_single import analyze_projection_single_view
 from .views_analyze_simulations import analyze_simulations_view
+from .views_known_figures import known_figures_progressive_view
 
 # Main router for direct access
 router = DefaultRouter()
@@ -182,5 +183,11 @@ urlpatterns = [
         "analyze-projections/",
         analyze_projection_single_view,
         name="project-fraktal-analyze-projections",
+    ),
+    # #333 - known-Df figures: progressive-by-layers box counting
+    path(
+        "projects/<uuid:project_pk>/fraktal/known-figures/progressive/",
+        known_figures_progressive_view,
+        name="project-fraktal-known-figures-progressive",
     ),
 ]
