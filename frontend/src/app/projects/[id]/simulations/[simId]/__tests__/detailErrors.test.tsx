@@ -111,6 +111,7 @@ vi.mock('@/components/charts', () => ({
 
 vi.mock('@/components/analysis', () => ({
   BoxCountingAnalysis: () => React.createElement('div', {}, 'box counting widget'),
+  FractalEstimatorsPanel: () => React.createElement('div', {}, 'ph0 and ahlfors widget'),
   LimitingCasesCard: () => React.createElement('div', {}, 'limiting cases widget'),
   OpticalPropertiesSection: () => React.createElement('div', {}, 'optical properties form'),
   LIMITING_CASES: [],

@@ -37,7 +37,7 @@ import { ShowValues } from '@/components/kit/ShowValues'
 import { StatusChip } from '@/components/kit/StatusChip'
 import { VisualPanel, type Readout } from '@/components/kit/VisualPanel'
 import { FractalPlot } from '@/components/charts'
-import { BoxCountingAnalysis, LimitingCasesCard, LIMITING_CASES, OpticalPropertiesSection } from '@/components/analysis'
+import { BoxCountingAnalysis, FractalEstimatorsPanel, LimitingCasesCard, LIMITING_CASES, OpticalPropertiesSection } from '@/components/analysis'
 import type { LimitingCaseLine } from '@/components/charts/FractalPlot'
 import { LoadingScreen } from '@/components/common/LoadingSpinner'
 import { AnalyzeSimulationProjectionsPanel } from '@/components/fraktal/AnalyzeSimulationProjectionsPanel'
@@ -1120,6 +1120,10 @@ export default function SimulationDetailPage({
                   apart. The page only frames them. */}
               <Panel>
                 <BoxCountingAnalysis projectId={id} simulationId={simId} />
+
+                {/* #486: PH₀ + Ahlfors, on demand, beside the other
+                    dimension estimate the page already offers. */}
+                <FractalEstimatorsPanel projectId={id} simulationId={simId} />
               </Panel>
 
               {'n_particles' in simulation.parameters && (
