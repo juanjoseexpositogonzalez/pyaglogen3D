@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from django.urls import reverse
@@ -17,7 +18,7 @@ def _user() -> User:
     )
 
 
-def _project(user: User):
+def _project(user: User) -> Any:
     from apps.projects.models import Project
 
     return Project.objects.create(name=f"p-{uuid.uuid4()}", owner=user)
@@ -29,7 +30,7 @@ def _client(user: User) -> APIClient:
     return c
 
 
-def _url(project) -> str:
+def _url(project: Any) -> str:
     return reverse(
         "project-fraktal-known-figures-progressive",
         kwargs={"project_pk": str(project.id)},
@@ -37,17 +38,17 @@ def _url(project) -> str:
 
 
 @pytest.fixture
-def user(db) -> User:
+def user(db: Any) -> User:
     return _user()
 
 
-def test_requires_authentication(user) -> None:
+def test_requires_authentication(user: User) -> None:
     project = _project(user)
     resp = APIClient().get(_url(project))
     assert resp.status_code in (401, 403)
 
 
-def test_returns_the_issue_convergence_table(user) -> None:
+def test_returns_the_issue_convergence_table(user: User) -> None:
     project = _project(user)
     resp = _client(user).get(_url(project) + "?max_level=5")
     assert resp.status_code == 200, resp.data
@@ -66,7 +67,7 @@ def test_returns_the_issue_convergence_table(user) -> None:
         assert p["r_squared"] > 0.0
 
 
-def test_rejects_invalid_max_level(user) -> None:
+def test_rejects_invalid_max_level(user: User) -> None:
     project = _project(user)
     c = _client(user)
     for bad in ("0", "8", "abc"):
@@ -74,7 +75,7 @@ def test_rejects_invalid_max_level(user) -> None:
         assert resp.status_code == 400, (bad, resp.data)
 
 
-def test_unknown_or_foreign_project_404(user) -> None:
+def test_unknown_or_foreign_project_404(user: User) -> None:
     other = _user()
     project = _project(other)
     resp = _client(user).get(_url(project))
