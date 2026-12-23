@@ -169,8 +169,8 @@ pub fn figure_convergence(figure: &str, max_level: usize) -> Result<Vec<Progress
 /// Progressive-by-layers measurement of the 2D Sierpiński carpet
 /// (`figure_convergence("sierpinski_carpet", max_level)`), kept as the named
 /// helper of the issue's reference table.
-pub fn carpet_convergence(max_level: usize) -> Vec<ProgressivePoint> {
-    figure_convergence("sierpinski_carpet", max_level).unwrap_or_default()
+pub fn carpet_convergence(max_level: usize) -> Result<Vec<ProgressivePoint>, String> {
+    figure_convergence("sierpinski_carpet", max_level)
 }
 
 #[cfg(test)]
@@ -182,7 +182,7 @@ mod tests {
         // Issue #333 reference (box_counting(img, 1, side, 12)) + the L=6/7
         // extension the endpoint advertises (MAX_LEVEL=7, JD333-A-001/B-002).
         let table = [1.7967, 1.6955, 1.7758, 1.7984, 1.8523, 1.8562, 1.8429];
-        let pts = carpet_convergence(7);
+        let pts = carpet_convergence(7).expect("carpet curve");
         for (p, want) in pts.iter().zip(table) {
             assert!(
                 (p.measured_df - want).abs() < 0.01,
@@ -201,7 +201,7 @@ mod tests {
         // (L=1..7): the best three layers stay inside the converged band, the
         // fit quality never drops below 0.99 there, and every layer from L=3
         // on is closer than the coarse L=2 worst point (JD333-A-002/B-002).
-        let pts = carpet_convergence(7);
+        let pts = carpet_convergence(7).expect("carpet curve");
         for p in &pts {
             assert!(
                 p.error < 0.0,

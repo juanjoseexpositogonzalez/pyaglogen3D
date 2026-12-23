@@ -24,10 +24,13 @@ analytically, each served with that theoretical Df.
 
 ### Requirement: R2. Progressive-by-layers curve
 
-The system SHALL measure the known-Df carpet by 2D box counting layer by layer and
+The system SHALL measure a known-Df 2D figure by box counting layer by layer and
 report, per layer, the measured Df next to the theoretical Df, the difference as an
 explicit error, and the fit's R², exposed at
-`GET /api/v1/projects/{project_pk}/fraktal/known-figures/progressive/?max_level=N`.
+`GET /api/v1/projects/{project_pk}/fraktal/known-figures/progressive/?figure=<name>&max_level=N`.
+
+Known figures: `sierpinski_carpet` (levels 1..=7, default) and `sierpinski_triangle`
+(levels 1..=6).
 
 #### Scenario: The issue table is reproduced
 
@@ -38,7 +41,8 @@ explicit error, and the fit's R², exposed at
 
 #### Scenario: Guards
 
-- WHEN `max_level` is not an integer or outside 1..7
+- WHEN `max_level` is not an integer, is negative, or is outside the figure's range
+  (1..7 carpet, 1..6 triangle), or `figure` is unknown
 - THEN 400
 - AND a project not owned by the caller answers 404; unauthenticated 401/403
 

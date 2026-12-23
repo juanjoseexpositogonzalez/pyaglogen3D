@@ -66,7 +66,7 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
       </Link>
       <h1 className="mb-2 text-2xl font-bold text-ink">Progressive Df by layers</h1>
       <p className="mb-6 text-sm text-ink-muted">
-        Box counting on a known-Df figure (Sierpiński carpet, Df = ln 8 / ln 3 ≈ 1.8928):
+        Box counting on a known-Df figure ({FIGURES.find((f) => f.value === figure)?.label}):
         the measured Df next to the theoretical one, with its error, at each layer.
       </p>
 

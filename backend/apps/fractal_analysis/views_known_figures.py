@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 DEFAULT_FIGURE = "sierpinski_carpet"
 DEFAULT_LEVEL = 5
+MAX_LEVEL = 7
 
 
 @api_view(["GET"])  # type: ignore[untyped-decorator]
@@ -41,6 +42,11 @@ def known_figures_progressive_view(request: Request, project_pk: uuid.UUID) -> R
     except (TypeError, ValueError):
         return Response(
             {"detail": "max_level must be an integer"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not (1 <= max_level <= MAX_LEVEL):
+        return Response(
+            {"detail": f"max_level must be between 1 and {MAX_LEVEL}"},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
