@@ -1926,3 +1926,30 @@ export async function triggerAnalyzeSimulationProjections(
   }
   return res.json()
 }
+
+// ---------------------------------------------------------------------------
+// #333 — known-Df figures: progressive-by-layers box counting
+// ---------------------------------------------------------------------------
+
+export interface KnownFigureProgressivePoint {
+  level: number
+  measured_df: number
+  theoretical_df: number
+  error: number
+  r_squared: number
+}
+
+export interface KnownFigureProgressive {
+  figure: string
+  theoretical_df: number
+  points: KnownFigureProgressivePoint[]
+}
+
+export async function getKnownFiguresProgressive(
+  projectId: string,
+  maxLevel: number
+): Promise<KnownFigureProgressive> {
+  return request<KnownFigureProgressive>(
+    `/projects/${projectId}/fraktal/known-figures/progressive/?max_level=${maxLevel}`
+  )
+}
