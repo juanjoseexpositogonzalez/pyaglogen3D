@@ -331,6 +331,53 @@ export const projectsApi = {
 }
 
 // Simulations API
+/**
+ * #486 — PH₀ and Ahlfors estimators computed on demand for one simulation.
+ *
+ * Each estimator answers for itself: `measured: false` carries the engine's
+ * own sentence in `error`, because with the §7 defaults PH₀ needs around 200
+ * primaries and Ahlfors around 300 — below that, "no measurement, and here
+ * is why" IS the result.
+ */
+export interface Ph0EstimatorResult {
+  measured: boolean
+  dimension: number | null
+  dimension_stderr: number | null
+  r2: number | null
+  warnings: string[]
+  error: string | null
+}
+
+export interface AhlforsEstimatorResult {
+  measured: boolean
+  Q: number | null
+  slope_mean: number | null
+  slope_std: number | null
+  c: number | null
+  C: number | null
+  /** The number that decides whether to trust the PH₀ estimate. */
+  regularity_ratio: number | null
+  n_centers_dropped: number | null
+  warnings: string[]
+  error: string | null
+}
+
+export interface FractalEstimatorParameters {
+  m_min: number
+  max_fraction: number
+  min_count: number
+  r_max_factor: number
+}
+
+export interface FractalEstimatorsResult {
+  ph0: Ph0EstimatorResult
+  ahlfors: AhlforsEstimatorResult
+  parameters: FractalEstimatorParameters
+  /** False once any parameter leaves the §7 values — the UI must say so. */
+  defaults: boolean
+  n_centers: number
+}
+
 export const simulationsApi = {
   list: (projectId: string, params?: Record<string, string>) => {
     const query = params ? `?${new URLSearchParams(params).toString()}` : ''
@@ -601,6 +648,22 @@ export const simulationsApi = {
   getNeighborGraph: (projectId: string, simId: string) =>
     request<NeighborGraphData>(
       `/projects/${projectId}/simulations/${simId}/neighbor-graph/`
+    ),
+
+  /**
+   * #486: PH₀ + Ahlfors over the stored geometry, on demand.
+   *
+   * Synchronous by measurement: Phase 0 timed both at ≤0.01 s on this
+   * project's sizes, so there is no job to poll.
+   */
+  getFractalEstimators: (
+    projectId: string,
+    simId: string,
+    parameters?: Partial<FractalEstimatorParameters>
+  ) =>
+    request<FractalEstimatorsResult>(
+      `/projects/${projectId}/simulations/${simId}/fractal-estimators/`,
+      { method: 'POST', body: JSON.stringify(parameters ?? {}) }
     ),
 
   /**

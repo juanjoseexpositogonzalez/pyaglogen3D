@@ -1,0 +1,159 @@
+"""#486 — on-demand PH₀ and Ahlfors estimators for one simulation.
+
+Phase 0 measured both at ≤0.01 s on the sizes this repository produces, so
+the endpoint answers synchronously (D5). Each estimator is computed on its
+own: one refusing says nothing about the other (D4).
+
+The four parameters the caller may move (D6) are exactly the ones Phase 0
+showed govern the refusals — with the §7 defaults PH₀ needs ≳200 primaries
+and Ahlfors ≳300. Moving them is allowed and reported, because a measure
+taken off those defaults approaches the monomer scale and is no longer
+comparable with the §7 validation (D7); saying so is the caller's job, and
+``defaults`` is how this layer tells them.
+"""
+
+from __future__ import annotations
+
+import io
+from typing import Any
+
+import numpy as np
+
+#: The values #467's §7 validation was run with.
+DEFAULTS = {
+    "m_min": 30,
+    "max_fraction": 0.2,
+    "min_count": 10,
+    "r_max_factor": 0.5,
+}
+
+#: Bounds the engine itself would refuse, checked here so the caller gets a
+#: 400 naming the field instead of an opaque engine error.
+BOUNDS: dict[str, tuple[float, float]] = {
+    "m_min": (4, 5000),
+    "max_fraction": (0.01, 1.0),
+    "min_count": (1, 1000),
+    "r_max_factor": (0.01, 10.0),
+}
+
+
+class ParameterError(ValueError):
+    """A parameter outside its documented bounds."""
+
+
+def parse_parameters(raw: Any) -> dict[str, Any]:
+    """Validate the caller's overrides and fill in the §7 defaults."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ParameterError("parameters must be an object")
+
+    out: dict[str, Any] = dict(DEFAULTS)
+    for key, (lo, hi) in BOUNDS.items():
+        if key not in raw or raw[key] is None:
+            continue
+        value = raw[key]
+        if isinstance(value, bool):
+            raise ParameterError(f"{key} must be a number")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ParameterError(f"{key} must be a number") from None
+        if not np.isfinite(number) or number < lo or number > hi:
+            raise ParameterError(f"{key} must be between {lo} and {hi}")
+        out[key] = int(number) if isinstance(DEFAULTS[key], int) else number
+    return out
+
+
+def geometry_centers(geometry: bytes) -> np.ndarray:
+    """The monomer centres stored with the simulation."""
+    array = np.load(io.BytesIO(geometry))
+    return np.ascontiguousarray(np.asarray(array, dtype=float)[:, :3])
+
+
+def compute_estimators(
+    centers: np.ndarray, parameters: dict[str, Any], seed: int | None = None
+) -> dict[str, Any]:
+    """Run both estimators, each reporting its own refusal (D4)."""
+    import aglogen_core
+
+    ph0: dict[str, Any]
+    try:
+        r = aglogen_core.ph0_dimension(
+            centers,
+            1.0,
+            None,
+            7,
+            int(parameters["m_min"]),
+            float(parameters["max_fraction"]),
+            10,
+            seed,
+        )
+        ph0 = {
+            "measured": True,
+            "dimension": r["dimension"],
+            "dimension_stderr": r["dimension_stderr"],
+            "r2": r["r2"],
+            "warnings": list(r.get("warnings", [])),
+            "error": None,
+        }
+    except ValueError as exc:
+        # The engine's sentence reaches the reader verbatim: "no measurement"
+        # with its reason is the answer, not a failure to answer.
+        ph0 = {
+            "measured": False,
+            "dimension": None,
+            "dimension_stderr": None,
+            "r2": None,
+            "warnings": [],
+            "error": str(exc),
+        }
+
+    ahlfors: dict[str, Any]
+    try:
+        a = aglogen_core.ahlfors_regularity(
+            centers,
+            None,
+            8,
+            int(parameters["min_count"]),
+            float(parameters["r_max_factor"]),
+            True,
+            500,
+            ph0["dimension"] if ph0["measured"] else None,
+            seed,
+        )
+        ahlfors = {
+            "measured": True,
+            "Q": a["Q"],
+            "slope_mean": a["slope_mean"],
+            "slope_std": a["slope_std"],
+            "c": a["c"],
+            "C": a["C"],
+            # The number that decides whether to trust PH₀ — it travels with
+            # the rest instead of being recomputed in the client.
+            "regularity_ratio": a["regularity_ratio"],
+            "n_centers_dropped": a.get("n_centers_dropped"),
+            "warnings": list(a.get("warnings", [])),
+            "error": None,
+        }
+    except ValueError as exc:
+        ahlfors = {
+            "measured": False,
+            "Q": None,
+            "slope_mean": None,
+            "slope_std": None,
+            "c": None,
+            "C": None,
+            "regularity_ratio": None,
+            "n_centers_dropped": None,
+            "warnings": [],
+            "error": str(exc),
+        }
+
+    return {
+        "ph0": ph0,
+        "ahlfors": ahlfors,
+        "parameters": parameters,
+        "defaults": parameters == DEFAULTS,
+        "n_centers": int(centers.shape[0]),
+    }

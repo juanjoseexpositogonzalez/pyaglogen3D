@@ -84,6 +84,33 @@ The means are recomputed per target Df over the non-NaN rows of `validation.csv`
 
 Reading: box-counting compresses the high-Df end — at (Df=2.5, N=4096) two independent seeds (3502/3509) yield `bc3d_df` agreeing to 5e-15 on *different* agglomerates, which is the pre-existing high-Df clamp of the box-counting estimator, not a seed collision; PH₀ and Ahlfors carry a positive bias (~+0.1–0.35) but stay much closer to the target, and PH₀ ↔ Ahlfors agree with each other — the Ahlfors `regularity_ratio` (C/c ≈ 2.8–3.0, stable) is the number that decides whether to trust a given PH₀ estimate. The PH₀ mean at Df=2.5 is a survivor mean (21/30 runs): 9 runs refused with `fewer than 4 distinct m values` (tunable_cc at N=4096 collapses to ~110–200 distinct primaries — the `n_placed` column of `validation.csv` records it), and survivors-only averaging is itself a caution the honest-negatives table above spells out.
 
+## In the application (#486)
+
+The simulation page carries a **PH₀ and Ahlfors estimators** panel beside the 3D
+box-counting analysis. It computes on request —
+`POST /api/v1/projects/{project_pk}/simulations/{pk}/fractal-estimators/` — and
+answers synchronously: both estimators were measured at ≤0.01 s on this
+repository's sizes, so there is no job to poll. Nothing is persisted; the
+numbers are a measurement taken when asked for.
+
+What the panel shows, and why it is shaped this way:
+
+- The Ahlfors `regularity_ratio` leads the Ahlfors reading. It is the number
+  that decides whether to trust the PH₀ estimate, so it does not hide behind
+  the exponent.
+- A refusal is shown as a refusal: **"No measurement"** followed by the
+  engine's own sentence. Never a dash standing in for a number, never a zero.
+- With the defaults above — the ones §7 was validated with — PH₀ needs
+  roughly **200 primaries** and Ahlfors roughly **300**. Below that both
+  refuse, which on a 100–150 particle run is the whole answer. The arithmetic
+  for PH₀ is plain: the grid runs from `m_min = 30` to `max_fraction × N`, so
+  under ~200 there are not four distinct sizes to regress on.
+- Four parameters sit behind an advanced control — `m_min`, `max_fraction`,
+  `min_count`, `r_max_factor` — so a smaller aggregate can be measured
+  deliberately. The moment any of them leaves its default, the result carries
+  a warning: the estimate approaches the monomer scale, which the saturation
+  rule exists to avoid, and stops being comparable with the §7 table above.
+
 ## Usage
 
 ```python
