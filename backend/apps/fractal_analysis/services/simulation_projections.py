@@ -52,8 +52,12 @@ def render_simulation_projections(
     simulation: Any,
     mode: str,
     config: dict[str, Any],
+    progress_callback: Any = None,
 ) -> SimulationProjections:
     """Render the dual projections for one simulation.
+
+    ``progress_callback(done, total)`` (optional, #472 S3) is invoked after
+    each view renders — never before the first, exactly once per view.
 
     Raises:
         ValueError: when the simulation has no stored geometry.
@@ -79,6 +83,8 @@ def render_simulation_projections(
         )
         presentation.append(pres)
         scientific.append(sci)
+        if progress_callback is not None:
+            progress_callback(len(presentation), len(directions))
 
     scale_factor_nm = get_scale_factor_nm(simulation.parameters)
     per_image_scales = compute_per_direction_scales(

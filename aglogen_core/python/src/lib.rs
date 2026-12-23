@@ -2045,6 +2045,194 @@ fn version() -> &'static str {
 // ============================================================================
 
 #[pyfunction]
+#[pyo3(signature = (points, alpha=1.0, m_values=None, n_m=7, m_min=30, max_fraction=0.2, n_reps=10, seed=None))]
+fn ph0_dimension<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    alpha: f64,
+    m_values: Option<Vec<usize>>,
+    n_m: usize,
+    m_min: usize,
+    max_fraction: f64,
+    n_reps: usize,
+    seed: Option<u64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::ph0::ph0_dimension(
+                &pts,
+                alpha,
+                m_values.as_deref(),
+                n_m,
+                m_min,
+                max_fraction,
+                n_reps,
+                seed,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let d = PyDict::new(py);
+    d.set_item("dimension", r.dimension)?;
+    d.set_item("dimension_stderr", r.dimension_stderr)?;
+    d.set_item("slope", r.slope)?;
+    d.set_item("intercept", r.intercept)?;
+    d.set_item("r2", r.r2)?;
+    d.set_item("alpha", r.alpha)?;
+    d.set_item("m_values", r.m_values)?;
+    d.set_item("log_e_mean", r.log_e_mean)?;
+    d.set_item("log_e_std", r.log_e_std)?;
+    d.set_item("n_points", r.n_points)?;
+    d.set_item("n_reps", r.n_reps)?;
+    d.set_item("warnings", r.warnings)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (points, radii=None, n_radii=8, min_count=10, r_max_factor=0.5, interior_only=true, n_centers=Some(500), d=None, seed=None))]
+#[allow(clippy::too_many_arguments)]
+fn ahlfors_regularity<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    radii: Option<Vec<f64>>,
+    n_radii: usize,
+    min_count: usize,
+    r_max_factor: f64,
+    interior_only: bool,
+    n_centers: Option<usize>,
+    d: Option<f64>,
+    seed: Option<u64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::ahlfors::ahlfors_regularity(
+                &pts,
+                radii.as_deref(),
+                n_radii,
+                min_count,
+                r_max_factor,
+                interior_only,
+                n_centers,
+                d,
+                seed,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let out = PyDict::new(py);
+    out.set_item("Q", r.q)?;
+    out.set_item("local_slopes", r.local_slopes)?;
+    out.set_item("slope_mean", r.slope_mean)?;
+    out.set_item("slope_std", r.slope_std)?;
+    out.set_item("slope_p05", r.slope_p05)?;
+    out.set_item("slope_p95", r.slope_p95)?;
+    out.set_item("c", r.c)?;
+    out.set_item("C", r.big_c)?;
+    out.set_item("regularity_ratio", r.regularity_ratio)?;
+    out.set_item("regularity_ratio_minmax", r.regularity_ratio_minmax)?;
+    out.set_item("radii", r.radii)?;
+    out.set_item("n_centers", r.n_centers)?;
+    out.set_item("n_centers_dropped", r.n_centers_dropped)?;
+    out.set_item("warnings", r.warnings)?;
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (figure="sierpinski_carpet", max_level=5))]
+fn known_figure_progressive<'py>(
+    py: Python<'py>,
+    figure: &str,
+    max_level: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::known_figures::figure_convergence(figure, max_level)
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let theory = match figure {
+        "sierpinski_triangle" => aglogen_engine::fractal::known_figures::DF_SIERPINSKI_TRIANGLE,
+        _ => aglogen_engine::fractal::known_figures::DF_SIERPINSKI_CARPET,
+    };
+    let out = PyDict::new(py);
+    out.set_item("figure", figure)?;
+    out.set_item("theoretical_df", theory)?;
+    let list = pyo3::types::PyList::empty(py);
+    for p in pts {
+        let d = PyDict::new(py);
+        d.set_item("level", p.level)?;
+        d.set_item("measured_df", p.measured_df)?;
+        d.set_item("theoretical_df", p.theoretical_df)?;
+        d.set_item("error", p.error)?;
+        d.set_item("r_squared", p.r_squared)?;
+        list.append(d)?;
+    }
+    out.set_item("points", list)?;
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (max_level=5))]
+fn known_figures_progressive<'py>(
+    py: Python<'py>,
+    max_level: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    known_figure_progressive(py, "sierpinski_carpet", max_level)
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_points<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    if !(1..=4).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 4 for the Menger sponge (got {level})"
+        )));
+    }
+    let pts = py.allow_threads(|| kf::menger_sponge(level));
+    let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
+    PyArray2::from_vec2(py, &rows)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_cantor_points<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    if !(1..=4).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 4 for the 3D Cantor dust (got {level})"
+        )));
+    }
+    let pts = py.allow_threads(|| kf::cantor_dust_3d(level));
+    let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
+    PyArray2::from_vec2(py, &rows)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_carpet_image<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<bool>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    if !(1..=6).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 6 for the carpet image (got {level})"
+        )));
+    }
+    let img = py.allow_threads(|| kf::sierpinski_carpet(level));
+    PyArray2::from_vec2(py, &img)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
 #[pyo3(signature = (points, radii=None, n_radii=10, use_cells=true))]
 fn correlation_dimension<'py>(
     py: Python<'py>,
@@ -2153,6 +2341,13 @@ fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(correlation_dimension, m)?)?;
     m.add_function(wrap_pyfunction!(sandbox_dimension, m)?)?;
     m.add_function(wrap_pyfunction!(lacunarity, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figures_progressive, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_progressive, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_points, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_cantor_points, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_carpet_image, m)?)?;
+    m.add_function(wrap_pyfunction!(ph0_dimension, m)?)?;
+    m.add_function(wrap_pyfunction!(ahlfors_regularity, m)?)?;
     m.add_function(wrap_pyfunction!(fraktal_granulated_2012, m)?)?;
     m.add_function(wrap_pyfunction!(fraktal_voxel_2018, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_fraktal_batch, m)?)?;

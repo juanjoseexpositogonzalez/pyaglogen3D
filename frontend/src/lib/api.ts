@@ -1881,3 +1881,77 @@ export async function pollAnalyzeSimulationsStatus(
   }
   throw new ApiError('Analyze simulations timed out (> 60 minutes)', 408)
 }
+
+// ---------------------------------------------------------------------------
+// #472 — direct FRAKTAL analysis from a single simulation page
+// ---------------------------------------------------------------------------
+
+export interface AnalyzeSimulationProjectionsRequest {
+  mode: AnalyzeSimulationsMode
+  config?: AnalyzeSimulationsConfig
+  algorithm?: FraktalBatchAlgorithm
+}
+
+export interface AnalyzeSimulationProjectionsJob {
+  job_id?: string
+  status: string
+  total_views?: number
+  // 200 synchronous fallback fields (same shape as the polled outcome)
+  batches?: AnalyzeSimulationsBatchRef[]
+  failed_sims?: Array<{ sim_id: string; error: string }>
+  total_sims?: number
+  successful_sims?: number
+}
+
+export async function triggerAnalyzeSimulationProjections(
+  projectId: string,
+  simulationId: string,
+  body: AnalyzeSimulationProjectionsRequest
+): Promise<AnalyzeSimulationProjectionsJob> {
+  const res = await authFetch(
+    `${API_BASE}/projects/${projectId}/simulations/${simulationId}/fraktal/analyze-projections/`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  )
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw new ApiError(
+      error.detail || error.message || 'Analyze projections failed',
+      res.status,
+      error.details
+    )
+  }
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// #333 — known-Df figures: progressive-by-layers box counting
+// ---------------------------------------------------------------------------
+
+export interface KnownFigureProgressivePoint {
+  level: number
+  measured_df: number
+  theoretical_df: number
+  error: number
+  r_squared: number
+}
+
+export interface KnownFigureProgressive {
+  figure: string
+  theoretical_df: number
+  points: KnownFigureProgressivePoint[]
+}
+
+export async function getKnownFiguresProgressive(
+  projectId: string,
+  maxLevel: number,
+  figure: string = 'sierpinski_carpet'
+): Promise<KnownFigureProgressive> {
+  const q = `figure=${encodeURIComponent(figure)}&max_level=${maxLevel}`
+  return request<KnownFigureProgressive>(
+    `/projects/${projectId}/fraktal/known-figures/progressive/?${q}`
+  )
+}

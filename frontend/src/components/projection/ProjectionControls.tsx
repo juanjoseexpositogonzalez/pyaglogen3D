@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -126,16 +126,43 @@ export function ProjectionControls({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Notify parent of mode + config so it can compute grid directions
+  /*
+    #480: the notification is keyed to the mode and its config — NEVER to the
+    callback's identity.
+
+    Depending on `onModeChange` meant that a parent which builds the handler
+    inline (the simulation page did, and any component does unless it
+    remembers to memoize) re-ran this effect on every render; the effect
+    called back, the parent stored the report as fresh objects, the parent
+    re-rendered, and the effect ran again. An unbounded render loop with no
+    error: React only warns about it in a development build.
+
+    What it cost in production: the loop handed Plotly a new layout/config on
+    every pass, so the chart redrew forever (~33k DOM mutations/s, 48% CPU).
+    Those redraws chain on promises, and a microtask chain that never yields
+    starves the macrotask queue — where React 18 schedules transitions. Every
+    App Router navigation on that page silently stopped committing: clicks did
+    nothing, and the page read as frozen.
+
+    The ref keeps the latest callback without making it a trigger, so a
+    non-memoized parent is no longer a trap.
+  */
+  const onModeChangeRef = useRef(onModeChange)
   useEffect(() => {
-    if (!onModeChange) return
+    onModeChangeRef.current = onModeChange
+  })
+
+  useEffect(() => {
+    const notify = onModeChangeRef.current
+    if (!notify) return
     if (mode === 'grid') {
-      onModeChange(mode, { n_az: nAz, n_el: nEl })
+      notify(mode, { n_az: nAz, n_el: nEl })
     } else if (mode === 'fibonacci') {
-      onModeChange(mode, { n: nFib })
+      notify(mode, { n: nFib })
     } else {
-      onModeChange(mode, { az_step: azStep, el_step: elStep })
+      notify(mode, { az_step: azStep, el_step: elStep })
     }
-  }, [onModeChange, mode, nAz, nEl, nFib, azStep, elStep])
+  }, [mode, nAz, nEl, nFib, azStep, elStep])
 
   const handleProjectCurrentView = () => {
     setAzimuth(cameraAzimuth)
