@@ -75,6 +75,22 @@ def test_rejects_invalid_max_level(user: User) -> None:
         assert resp.status_code == 400, (bad, resp.data)
 
 
+def test_triangle_figure_and_unknown_figure(user: User) -> None:
+    project = _project(user)
+    c = _client(user)
+    tri = c.get(_url(project) + "?figure=sierpinski_triangle&max_level=6")
+    assert tri.status_code == 200, tri.data
+    assert tri.data["figure"] == "sierpinski_triangle"
+    assert tri.data["theoretical_df"] == pytest.approx(1.584962500721156, abs=1e-9)
+    assert [p["level"] for p in tri.data["points"]] == [1, 2, 3, 4, 5, 6]
+    assert tri.data["points"][0]["measured_df"] == pytest.approx(1.5850, abs=0.01)
+    # triangle is capped at 6 layers
+    capped = c.get(_url(project) + "?figure=sierpinski_triangle&max_level=7")
+    assert capped.status_code == 400
+    unknown = c.get(_url(project) + "?figure=nope&max_level=3")
+    assert unknown.status_code == 400
+
+
 def test_unknown_or_foreign_project_404(user: User) -> None:
     other = _user()
     project = _project(other)

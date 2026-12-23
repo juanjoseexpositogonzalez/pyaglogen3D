@@ -2138,21 +2138,24 @@ fn ahlfors_regularity<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (max_level=5))]
-fn known_figures_progressive<'py>(
+#[pyo3(signature = (figure="sierpinski_carpet", max_level=5))]
+fn known_figure_progressive<'py>(
     py: Python<'py>,
+    figure: &str,
     max_level: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let lvl = max_level.clamp(1, 7);
-    let pts = py.allow_threads(|| {
-        aglogen_engine::fractal::known_figures::carpet_convergence(lvl)
-    });
+    let pts = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::known_figures::figure_convergence(figure, max_level)
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let theory = match figure {
+        "sierpinski_triangle" => aglogen_engine::fractal::known_figures::DF_SIERPINSKI_TRIANGLE,
+        _ => aglogen_engine::fractal::known_figures::DF_SIERPINSKI_CARPET,
+    };
     let out = PyDict::new(py);
-    out.set_item("figure", "sierpinski_carpet")?;
-    out.set_item(
-        "theoretical_df",
-        aglogen_engine::fractal::known_figures::DF_SIERPINSKI_CARPET,
-    )?;
+    out.set_item("figure", figure)?;
+    out.set_item("theoretical_df", theory)?;
     let list = pyo3::types::PyList::empty(py);
     for p in pts {
         let d = PyDict::new(py);
@@ -2168,13 +2171,27 @@ fn known_figures_progressive<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (max_level=5))]
+fn known_figures_progressive<'py>(
+    py: Python<'py>,
+    max_level: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    known_figure_progressive(py, "sierpinski_carpet", max_level)
+}
+
+#[pyfunction]
 #[pyo3(signature = (level=3))]
 fn known_figure_points<'py>(
     py: Python<'py>,
     level: usize,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     use aglogen_engine::fractal::known_figures as kf;
-    let pts = py.allow_threads(|| kf::menger_sponge(level.clamp(1, 4)));
+    if !(1..=4).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 4 for the Menger sponge (got {level})"
+        )));
+    }
+    let pts = py.allow_threads(|| kf::menger_sponge(level));
     let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
     PyArray2::from_vec2(py, &rows)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
@@ -2187,7 +2204,12 @@ fn known_figure_cantor_points<'py>(
     level: usize,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     use aglogen_engine::fractal::known_figures as kf;
-    let pts = py.allow_threads(|| kf::cantor_dust_3d(level.clamp(1, 4)));
+    if !(1..=4).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 4 for the 3D Cantor dust (got {level})"
+        )));
+    }
+    let pts = py.allow_threads(|| kf::cantor_dust_3d(level));
     let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
     PyArray2::from_vec2(py, &rows)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
@@ -2200,7 +2222,12 @@ fn known_figure_carpet_image<'py>(
     level: usize,
 ) -> PyResult<Bound<'py, PyArray2<bool>>> {
     use aglogen_engine::fractal::known_figures as kf;
-    let img = py.allow_threads(|| kf::sierpinski_carpet(level.clamp(1, 6)));
+    if !(1..=6).contains(&level) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "known figures: level must be between 1 and 6 for the carpet image (got {level})"
+        )));
+    }
+    let img = py.allow_threads(|| kf::sierpinski_carpet(level));
     PyArray2::from_vec2(py, &img)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
@@ -2225,6 +2252,7 @@ fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_counting_3d_windowed, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_agglomerate, m)?)?;
     m.add_function(wrap_pyfunction!(known_figures_progressive, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_progressive, m)?)?;
     m.add_function(wrap_pyfunction!(known_figure_points, m)?)?;
     m.add_function(wrap_pyfunction!(known_figure_cantor_points, m)?)?;
     m.add_function(wrap_pyfunction!(known_figure_carpet_image, m)?)?;

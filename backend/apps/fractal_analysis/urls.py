@@ -183,7 +183,8 @@ urlpatterns = [
         "analyze-projections/",
         analyze_projection_single_view,
         name="project-fraktal-analyze-projections",
-    ),    # #333 - known-Df figures: progressive-by-layers box counting
+    ),
+    # #333 - known-Df figures: progressive-by-layers box counting
     path(
         "projects/<uuid:project_pk>/fraktal/known-figures/progressive/",
         known_figures_progressive_view,

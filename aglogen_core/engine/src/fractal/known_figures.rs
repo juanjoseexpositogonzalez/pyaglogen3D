@@ -67,63 +67,16 @@ pub fn sierpinski_triangle(level: usize) -> Vec<Vec<bool>> {
     img
 }
 
-/// Menger sponge at `level`: centres of the `20^level` occupied voxels in a
-/// `3^level` cube (voxel side 1, coordinates in [0, 3^level]).
+/// Menger sponge at `level` (unit cube [0,1]^3): delegates to the existing
+/// generator in `fractal::fractals` (JD333-A-006: no duplicate rule).
 pub fn menger_sponge(level: usize) -> Vec<[f64; 3]> {
-    let side = 3usize.pow(level as u32);
-    let mut pts = Vec::new();
-    for x in 0..side {
-        for y in 0..side {
-            for z in 0..side {
-                let (mut xx, mut yy, mut zz) = (x, y, z);
-                let mut keep = true;
-                for _ in 0..level {
-                    let holes = ((xx % 3 == 1) as u8)
-                        + ((yy % 3 == 1) as u8)
-                        + ((zz % 3 == 1) as u8);
-                    if holes >= 2 {
-                        keep = false;
-                        break;
-                    }
-                    xx /= 3;
-                    yy /= 3;
-                    zz /= 3;
-                }
-                if keep {
-                    pts.push([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
-                }
-            }
-        }
-    }
-    pts
+    super::fractals::menger_sponge(level as u32)
 }
 
-/// 3D Cantor dust at `level`: centres of the `8^level` occupied voxels, where
-/// each cube keeps the 8 corners `{0, 2}^3` of its 27 sub-cubes.
+/// 3D Cantor dust at `level` (unit cube [0,1]^3): delegates to the existing
+/// generator in `fractal::fractals`.
 pub fn cantor_dust_3d(level: usize) -> Vec<[f64; 3]> {
-    let side = 3usize.pow(level as u32);
-    let mut pts = Vec::new();
-    for x in 0..side {
-        for y in 0..side {
-            for z in 0..side {
-                let (mut xx, mut yy, mut zz) = (x, y, z);
-                let mut keep = true;
-                for _ in 0..level {
-                    if xx % 3 == 1 || yy % 3 == 1 || zz % 3 == 1 {
-                        keep = false;
-                        break;
-                    }
-                    xx /= 3;
-                    yy /= 3;
-                    zz /= 3;
-                }
-                if keep {
-                    pts.push([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
-                }
-            }
-        }
-    }
-    pts
+    super::fractals::cantor_dust_3d(level as u32)
 }
 
 /// `n^3` centres of a solid cube of side `n` (Df 3).
@@ -172,25 +125,52 @@ pub struct ProgressivePoint {
     pub r_squared: f64,
 }
 
-/// Progressive-by-layers measurement of the 2D Sierpiński carpet: for levels
-/// `1..=max_level`, box-count the `3^L` image with the reference parameters
-/// (issue #333: min box 1, max box = side, 12 scales) and report measured vs
-/// theoretical Df.
-pub fn carpet_convergence(max_level: usize) -> Vec<ProgressivePoint> {
-    (1..=max_level)
+/// Progressive-by-layers measurement of a known 2D figure.
+///
+/// `figure` is one of `sierpinski_carpet` (levels 1..=7) or
+/// `sierpinski_triangle` (levels 1..=6). Each layer is box-counted with the
+/// reference parameters (`min box 1`, `max box = side`, `12` scales) and
+/// reported next to the analytic Df, the explicit error and the fit's R².
+pub fn figure_convergence(figure: &str, max_level: usize) -> Result<Vec<ProgressivePoint>, String> {
+    let (theory, max_supported) = match figure {
+        "sierpinski_carpet" => (DF_SIERPINSKI_CARPET, 7usize),
+        "sierpinski_triangle" => (DF_SIERPINSKI_TRIANGLE, 6usize),
+        other => {
+            return Err(format!(
+                "known figures: unknown figure {other:?} (expected sierpinski_carpet or sierpinski_triangle)"
+            ))
+        }
+    };
+    if max_level < 1 || max_level > max_supported {
+        return Err(format!(
+            "known figures: max_level must be between 1 and {max_supported} for {figure} (got {max_level})"
+        ));
+    }
+    Ok((1..=max_level)
         .map(|level| {
-            let img = sierpinski_carpet(level);
+            let img = if figure == "sierpinski_carpet" {
+                sierpinski_carpet(level)
+            } else {
+                sierpinski_triangle(level)
+            };
             let side = img.len();
             let r = box_counting_internal(&img, 1, side, 12);
             ProgressivePoint {
                 level,
                 measured_df: r.dimension,
-                theoretical_df: DF_SIERPINSKI_CARPET,
-                error: r.dimension - DF_SIERPINSKI_CARPET,
+                theoretical_df: theory,
+                error: r.dimension - theory,
                 r_squared: r.r_squared,
             }
         })
-        .collect()
+        .collect())
+}
+
+/// Progressive-by-layers measurement of the 2D Sierpiński carpet
+/// (`figure_convergence("sierpinski_carpet", max_level)`), kept as the named
+/// helper of the issue's reference table.
+pub fn carpet_convergence(max_level: usize) -> Vec<ProgressivePoint> {
+    figure_convergence("sierpinski_carpet", max_level).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -199,9 +179,10 @@ mod tests {
 
     #[test]
     fn carpet_convergence_reproduces_the_issue_table() {
-        // Issue #333 reference (box_counting(img, 1, side, 12)).
-        let table = [1.7967, 1.6955, 1.7758, 1.7984, 1.8523];
-        let pts = carpet_convergence(5);
+        // Issue #333 reference (box_counting(img, 1, side, 12)) + the L=6/7
+        // extension the endpoint advertises (MAX_LEVEL=7, JD333-A-001/B-002).
+        let table = [1.7967, 1.6955, 1.7758, 1.7984, 1.8523, 1.8562, 1.8429];
+        let pts = carpet_convergence(7);
         for (p, want) in pts.iter().zip(table) {
             assert!(
                 (p.measured_df - want).abs() < 0.01,
@@ -215,20 +196,54 @@ mod tests {
     }
 
     #[test]
-    fn carpet_curve_converges_downward_from_below() {
-        // The witness the issue asks for: the curve must converge. The error at
-        // the finest layer is smaller than at the coarse one, and R² grows.
-        let pts = carpet_convergence(5);
-        let first = &pts[1]; // L=2
-        let last = &pts[4]; // L=5
-        assert!(
-            last.error.abs() < first.error.abs(),
-            "curve stopped converging: L=2 err {:.4} vs L=5 err {:.4}",
-            first.error,
-            last.error
-        );
-        assert!(last.r_squared > first.r_squared);
-        assert!(last.error < 0.0, "converges from below at L=5");
+    fn carpet_curve_converges_across_every_advertised_layer() {
+        // The witness the issue asks for, across the whole advertised range
+        // (L=1..7): the best three layers stay inside the converged band, the
+        // fit quality never drops below 0.99 there, and every layer from L=3
+        // on is closer than the coarse L=2 worst point (JD333-A-002/B-002).
+        let pts = carpet_convergence(7);
+        for p in &pts {
+            assert!(
+                p.error < 0.0,
+                "L={} measured {:.4} overshoots the theory",
+                p.level,
+                p.measured_df
+            );
+            assert!(p.error > -0.25, "L={} error {:.4} out of band", p.level, p.error);
+        }
+        for p in &pts[4..] {
+            assert!(
+                p.error.abs() <= 0.06,
+                "L={} left the converged band: err {:.4}",
+                p.level,
+                p.error
+            );
+            assert!(p.r_squared >= 0.99, "L={} R2 {:.3}", p.level, p.r_squared);
+        }
+        let worst = &pts[1]; // L=2
+        for p in &pts[2..] {
+            assert!(p.error.abs() < worst.error.abs());
+        }
+    }
+
+    #[test]
+    fn triangle_curve_reproduces_its_reference_and_validations() {
+        let table = [1.5850, 1.4047, 1.3687, 1.4901, 1.5233, 1.5125];
+        let pts = figure_convergence("sierpinski_triangle", 6).unwrap();
+        for (p, want) in pts.iter().zip(table) {
+            assert!(
+                (p.measured_df - want).abs() < 0.01,
+                "L={} {:.4} vs {:.4}",
+                p.level,
+                p.measured_df,
+                want
+            );
+            assert!((p.theoretical_df - DF_SIERPINSKI_TRIANGLE).abs() < 1e-12);
+        }
+        assert!(figure_convergence("nope", 3).is_err());
+        assert!(figure_convergence("sierpinski_carpet", 8).is_err());
+        assert!(figure_convergence("sierpinski_triangle", 7).is_err());
+        assert!(figure_convergence("sierpinski_carpet", 0).is_err());
     }
 
     #[test]
@@ -239,6 +254,7 @@ mod tests {
         assert_eq!(tri.len(), 16);
         // Menger sponge: 20^L points; L=2 -> 400.
         assert_eq!(menger_sponge(2).len(), 400);
+        assert_eq!(menger_sponge(1).len(), 20);
         // Cantor dust: 8^L points; L=2 -> 64.
         assert_eq!(cantor_dust_3d(2).len(), 64);
         assert_eq!(cube_grid(4).len(), 64);

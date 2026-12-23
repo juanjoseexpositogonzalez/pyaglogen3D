@@ -1947,9 +1947,11 @@ export interface KnownFigureProgressive {
 
 export async function getKnownFiguresProgressive(
   projectId: string,
-  maxLevel: number
+  maxLevel: number,
+  figure: string = 'sierpinski_carpet'
 ): Promise<KnownFigureProgressive> {
+  const q = `figure=${encodeURIComponent(figure)}&max_level=${maxLevel}`
   return request<KnownFigureProgressive>(
-    `/projects/${projectId}/fraktal/known-figures/progressive/?max_level=${maxLevel}`
+    `/projects/${projectId}/fraktal/known-figures/progressive/?${q}`
   )
 }

@@ -39,7 +39,9 @@ describe('known-figures progressive page (#333)', () => {
 
   it('shows the measured Df next to the theoretical one with the error per layer', async () => {
     render(<KnownFiguresPage params={{ id: 'p1' }} />)
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith('p1', 5))
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith('p1', 5, 'sierpinski_carpet')
+    )
     const row5 = await screen.findByTestId('row-L5')
     expect(row5.textContent).toContain('1.8523')
     expect(row5.textContent).toContain('1.8928')

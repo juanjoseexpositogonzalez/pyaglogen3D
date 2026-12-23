@@ -126,6 +126,12 @@ export default function FraktalBatchPage({
         Back to single-image FRAKTAL
       </Link>
 
+      <p className="mb-5 -mt-3 text-[12px]">
+        <Link href={`/projects/${id}/fraktal/known-figures`} className="text-brand underline">
+          Known-Df figures — progressive Df by layers
+        </Link>
+      </p>
+
       <PageHeader
         eyebrow="FRAKTAL"
         title="Batch FRAKTAL Analysis"

@@ -19,8 +19,14 @@ import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { getKnownFiguresProgressive, type KnownFigureProgressive } from '@/lib/api'
 
+const FIGURES: { value: string; label: string; maxLevel: number }[] = [
+  { value: 'sierpinski_carpet', label: 'Sierpiński carpet (Df = ln 8 / ln 3)', maxLevel: 7 },
+  { value: 'sierpinski_triangle', label: 'Sierpiński triangle (Df = ln 3 / ln 2)', maxLevel: 6 },
+]
+
 export default function KnownFiguresPage({ params }: { params: { id: string } }) {
   const { id } = params
+  const [figure, setFigure] = useState('sierpinski_carpet')
   const [maxLevel, setMaxLevel] = useState(5)
   const [data, setData] = useState<KnownFigureProgressive | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -29,7 +35,7 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    getKnownFiguresProgressive(id, maxLevel)
+    getKnownFiguresProgressive(id, maxLevel, figure)
       .then((d) => {
         if (!cancelled) {
           setData(d)
@@ -45,7 +51,7 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
     return () => {
       cancelled = true
     }
-  }, [id, maxLevel])
+  }, [id, maxLevel, figure])
 
   if (loading && !data) return <LoadingScreen message="Loading progressive curve..." />
 
@@ -64,7 +70,25 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
         the measured Df next to the theoretical one, with its error, at each layer.
       </p>
 
-      <div className="mb-4 max-w-xs space-y-1">
+      <div className="mb-4 grid max-w-xl grid-cols-2 gap-3">
+      <div className="space-y-1">
+        <Label htmlFor="kf-figure" className="text-xs">
+          Figure
+        </Label>
+        <Select
+          id="kf-figure"
+          aria-label="Figure"
+          value={figure}
+          onChange={(e) => {
+            const f = e.target.value
+            setFigure(f)
+            const cap = FIGURES.find((x) => x.value === f)?.maxLevel ?? 7
+            setMaxLevel((l) => Math.min(l, cap))
+          }}
+          options={FIGURES.map((f) => ({ value: f.value, label: f.label }))}
+        />
+      </div>
+      <div className="space-y-1">
         <Label htmlFor="kf-max-level" className="text-xs">
           Layers (max level)
         </Label>
@@ -73,8 +97,12 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
           aria-label="Layers"
           value={String(maxLevel)}
           onChange={(e) => setMaxLevel(Number(e.target.value))}
-          options={[1, 2, 3, 4, 5, 6, 7].map((n) => ({ value: String(n), label: `L = 1..${n}` }))}
+          options={Array.from(
+            { length: FIGURES.find((f) => f.value === figure)?.maxLevel ?? 7 },
+            (_, i) => i + 1,
+          ).map((n) => ({ value: String(n), label: `L = 1..${n}` }))}
         />
+      </div>
       </div>
 
       {error && <Callout tone="danger" title={error} />}
@@ -107,8 +135,9 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
           <svg viewBox="0 0 400 160" className="w-full" role="img" aria-label="Measured vs theoretical Df by layer">
             {(() => {
               const pts = data.points
-              const minD = Math.min(...pts.map((p) => p.measured_df)) - 0.05
-              const maxD = Math.max(...pts.map((p) => p.theoretical_df)) + 0.05
+              const all = pts.flatMap((p) => [p.measured_df, p.theoretical_df])
+              const minD = Math.min(...all) - 0.05
+              const maxD = Math.max(...all) + 0.05
               const x = (i: number) => 30 + (i * 340) / Math.max(1, pts.length - 1)
               const y = (v: number) => 140 - ((v - minD) / (maxD - minD)) * 120
               const measured = pts.map((p, i) => `${x(i)},${y(p.measured_df)}`).join(' ')
@@ -117,6 +146,8 @@ export default function KnownFiguresPage({ params }: { params: { id: string } })
                 <>
                   <polyline points={theory} fill="none" stroke="#888" strokeDasharray="4 3" strokeWidth="1.5" />
                   <polyline points={measured} fill="none" stroke="#0a7" strokeWidth="2" />
+                  <text x="34" y="14" fontSize="10" fill="#888">– – theoretical Df</text>
+                  <text x="150" y="14" fontSize="10" fill="#0a7">— measured Df</text>
                   {pts.map((p, i) => (
                     <circle key={p.level} cx={x(i)} cy={y(p.measured_df)} r="3" fill="#0a7" />
                   ))}
