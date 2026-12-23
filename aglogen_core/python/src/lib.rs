@@ -2137,6 +2137,74 @@ fn ahlfors_regularity<'py>(
     Ok(out)
 }
 
+#[pyfunction]
+#[pyo3(signature = (max_level=5))]
+fn known_figures_progressive<'py>(
+    py: Python<'py>,
+    max_level: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let lvl = max_level.clamp(1, 7);
+    let pts = py.allow_threads(|| {
+        aglogen_engine::fractal::known_figures::carpet_convergence(lvl)
+    });
+    let out = PyDict::new(py);
+    out.set_item("figure", "sierpinski_carpet")?;
+    out.set_item(
+        "theoretical_df",
+        aglogen_engine::fractal::known_figures::DF_SIERPINSKI_CARPET,
+    )?;
+    let list = pyo3::types::PyList::empty(py);
+    for p in pts {
+        let d = PyDict::new(py);
+        d.set_item("level", p.level)?;
+        d.set_item("measured_df", p.measured_df)?;
+        d.set_item("theoretical_df", p.theoretical_df)?;
+        d.set_item("error", p.error)?;
+        d.set_item("r_squared", p.r_squared)?;
+        list.append(d)?;
+    }
+    out.set_item("points", list)?;
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_points<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    let pts = py.allow_threads(|| kf::menger_sponge(level.clamp(1, 4)));
+    let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
+    PyArray2::from_vec2(py, &rows)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_cantor_points<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    let pts = py.allow_threads(|| kf::cantor_dust_3d(level.clamp(1, 4)));
+    let rows: Vec<Vec<f64>> = pts.into_iter().map(|p| p.to_vec()).collect();
+    PyArray2::from_vec2(py, &rows)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (level=3))]
+fn known_figure_carpet_image<'py>(
+    py: Python<'py>,
+    level: usize,
+) -> PyResult<Bound<'py, PyArray2<bool>>> {
+    use aglogen_engine::fractal::known_figures as kf;
+    let img = py.allow_threads(|| kf::sierpinski_carpet(level.clamp(1, 6)));
+    PyArray2::from_vec2(py, &img)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
 #[pymodule]
 fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Simulation functions
@@ -2156,6 +2224,10 @@ fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_counting_3d, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_3d_windowed, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_agglomerate, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figures_progressive, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_points, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_cantor_points, m)?)?;
+    m.add_function(wrap_pyfunction!(known_figure_carpet_image, m)?)?;
     m.add_function(wrap_pyfunction!(ph0_dimension, m)?)?;
     m.add_function(wrap_pyfunction!(ahlfors_regularity, m)?)?;
     m.add_function(wrap_pyfunction!(fraktal_granulated_2012, m)?)?;
