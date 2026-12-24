@@ -1,0 +1,35 @@
+# #473 — Admin panel: verify an account's email by hand
+
+Issue: juanjoseexpositogonzalez/pyaglogen3D#473 (`status:approved`, `type:feat`).
+
+## Specs
+
+- **S1** (persona, verbatim): «Vale y anota el tema de verificación de usuarios y añadir en el panel de admin un botón para verificar.»
+- **S2** (verbatim): «**Backend**: incluir `email_verified` en los campos que `AdminUserDetailView` (PATCH `/api/v1/auth/admin/users/<uuid:user_id>/`) permite editar por staff (con el mismo patrón de guardas que el resto: no afecta a la propia cuenta, audit en log).»
+- **S3** (verbatim): «**Frontend (`/admin`)**: control para verificar/desverificar una cuenta — un botón «Verify email» junto a la pill «Unverified» (o un toggle con el resto de flags del usuario expandido), que haga PATCH de `email_verified` y refresque la lista; mensajes/estado coherentes con el kit existente.»
+- **S4** (verbatim): «**Tests**: backend (PATCH de `email_verified` por staff OK; por no-staff 403/404; no permitido en la propia cuenta si aplica la regla) y frontend (el botón envía el PATCH y actualiza la UI).»
+- **S5** (verbatim): «Fuera de alcance: cambiar el flujo de verificación por correo (#464 lo dejó honesto) ni el de OAuth.»
+
+## Tasks
+
+- T1 (S2, S4) Backend: `email_verified` en `allowed_fields` de `AdminUserDetailView.patch` + `logger.info` de auditoría al cambiar; tests en `backend/tests/test_admin_user_verification.py` — commit `feat(admin): ...`
+- T2 (S3, S4) Frontend: botón «Verify email» junto a la pill «Unverified» + switch «Email verified» en el formulario de edición; `adminApi.updateUser` acepta `email_verified`; tests en `app/admin/__tests__/page.test.tsx` — commit `feat(admin): ...`
+- T3 (S1–S5) ODD + PR + JD dual + merge.
+
+## Log
+
+- **L1 — pedido (issue #473, verbatim):** «Vale y anota el tema de verificación de usuarios y añadir en el panel de admin un botón para verificar.» Contexto: tras el incidente de correo de #464 hubo que «aprobar a mano» cuentas desde `/admin`; hoy el panel muestra `email_verified` como pill («Unverified») pero `AdminUserDetailView` solo acepta `["first_name", "last_name", "is_staff", "is_active"]` y `AdminUserSerializer` declara `email_verified` de solo lectura → verificar una cuenta exige `manage.py shell`.
+- **L2 — exploración:** `backend/apps/accounts/views.py` `AdminUserDetailView` (en el árbol base su `patch` empieza en ~580; el `allowed_fields` histórico era `["first_name", "last_name", "is_staff", "is_active"]`, con guarda de auto-degradación solo para `is_staff`), `AdminUserSerializer` (`backend/apps/accounts/serializers.py:102-129`: `email_verified` está en `fields` y el serializer NO declara `read_only_fields`; lo que mantiene el campo cerrado es el allowlist manual del view, no el serializer), `frontend/src/app/admin/page.tsx` (UserCard con formulario de edición de switches; pill «Unverified» en la cabecera), `frontend/src/lib/api.ts` `adminApi.updateUser`. `IsEmailVerified` (`apps/accounts/permissions.py:75`) no está usada por ninguna vista; `email_verified` solo se consulta en modelos/adapters y en la UI. No hay spec canónica de admin/auth en `openspec/specs/` → no hay delta que escribir.
+- **L3 — DECISIÓN QUE DESVÍA DEL ENUNCIADO LITERAL DE S2:** S2 pide «el mismo patrón de guardas que el resto: no afecta a la propia cuenta», y S4 matiza «no permitido en la propia cuenta **si aplica la regla**». Aquí la regla NO se aplica, a propósito: `is_staff`/`is_active` tienen guarda de cuenta propia porque pueden dejarte fuera del panel; `email_verified` no puede bloquear a nadie — `IsEmailVerified` no la usa ninguna vista y verificar tu propia cuenta solo amplía acceso — y es justo la salida manual que necesita un admin cuyo correo no llega. Por eso `email_verified` se permite también en la propia cuenta (`test_staff_verifies_own_account`), la guarda de auto-degradación de `is_staff` se conserva (`test_self_demotion_guard_still_refuses`), y esta desviación queda explícita aquí y en el PR en vez de presentarse como «mismo patrón».
+- **L4 — decisión de UX (S3):** doble acceso: (a) botón «Verify email» (con `aria-label="Verify email for <nombre>"`) junto a la pill «Unverified», visible solo si `!email_verified` y fuera del modo edición, con `stopPropagation` para no abrir la lista de proyectos al pulsarlo; (b) switch «Email verified» en el formulario de edición para poder desverificar. Error de verificación rechazada en su propio `Callout` junto a la tarjeta (patrón de #265).
+- **L5 — gates (tras correcciones ronda 1):** backend `makemigrations --check` sin cambios; `pytest -q` verde (11 tests nuevos en `test_admin_user_verification.py`); `ruff check` 275 (= baseline); `mypy .` 1645 local (≤ baseline 1649 en CI; archivo nuevo limpio). Frontend `vitest run` verde (30 tests en `page.test.tsx`); `eslint` 0 errores (8 warnings = baseline); `tsc --noEmit` limpio.
+- **L6 — correcciones del JD ronda 1 (A: 1 HIGH, 3 W, 3 S · B: 1 HIGH, 1 W, 2 S; ambos `request_changes`):**
+  · **A-001/B-001 (HIGH)**: tras el verify de un clic, `emailVerified` (estado del formulario, inicializado al montar) quedaba obsoleto — la tarjeta no se remonta porque está keyed por id — y un Save posterior enviaba `email_verified: false`. Arreglado con `startEditing()` que resiembra TODO el formulario desde el prop actual al abrir la edición, y `handleVerifyEmail` sincroniza `setEmailVerified(updated.email_verified)`; test de regresión (verify → edit muestra el switch ON → Save envía true).
+  · **A-003/B-002 (WARNING)**: los flags booleanos se escribían sin validar — `{"email_verified": "false"}` se coercía a `True` en `BooleanField` al guardar, `null` daba 500, y el log de auditoría interpolaba el valor crudo. Arreglado: validación `isinstance(value, bool)` para `is_staff`, `is_active`, `email_verified`, `has_ai_access` → 400 con `{"error": "<field> must be a boolean."}` y nada escrito; 4 payloads cubiertos.
+  · **A-004 (WARNING)**: el allowlist (la defensa anti-mass-assignment) no estaba fijado y un test estaba mal nombrado. Añadido `test_fields_outside_the_allowlist_are_ignored` (`is_superuser`/`email`/`password` ignorados) y renombrado `test_verifying_does_not_touch_the_other_flags`.
+  · **A-002 (WARNING)**: L3 reformulada como desviación deliberada del enunciado literal de S2 (ver arriba).
+  · **A-005 (SUGGESTION)**: `verifyError` quedaba pegado tras un Save exitoso o Cancel → se limpia en ambos; test del caso.
+  · **A-006 (SUGGESTION)**: `aria-label` estático durante «Verifying...» → ahora cambia a «Verifying email for <nombre>» con `aria-busy`; test del estado en vuelo y de que el botón desaparece con el formulario abierto.
+  · **A-007 (SUGGESTION)**: citas falsas en L2 (línea del `patch`, y «serializer declara email_verified read-only» — no declara `read_only_fields`) → L2 corregida.
+  · **B-003 (SUGGESTION)**: docstring del `patch` desactualizado → reescrito con los campos reales.
+  · **B-004 (SUGGESTION)**: `test_anonymous_cannot_verify` aceptaba `(401, 403)` → fijado a 403 (lo que producen los settings de test) con el comentario del porqué.
