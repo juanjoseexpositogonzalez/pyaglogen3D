@@ -1,3 +1,37 @@
+### ckf-prefactor-parity (unreleased)
+
+Corrects `Ckf`, the third prefactor coefficient of the Fraktal 2012 (granulated) model
+(issue #493). `buscafractal2012.m` reads `Ckf = npo / (dg2)^(3/2)` — the numerator's
+parenthesis closes before the division — while the port applied `.powf(1.5)` to the whole
+quotient. Since that numerator *is* npo, every analysis since 2026-02-18 used a prefactor
+multiplied by exactly sqrt(npo). Same family as #450, which corrected the mirror-image
+mistake in `Akf`.
+
+### Fixed
+
+- **`Ckf` grew as sqrt(npo) instead of tending to a constant** — the correct value tends to
+  `(10/3)*(25/42)^(3/2) = 1.5308`; the port reached 1530 at npo = 1e6. Verified against
+  closed-form geometry that owes nothing to MATLAB: a one-layer cuboctahedron is 13 spheres,
+  so `Ckf = 13 / (3/5 + 4*(12/13))^(3/2) = 1.4618643739859412`.
+- **The kf parabola sagged below zero** — measured over npo 6..2000 at delta = 1, the defect
+  put 944 of 998 npo values below zero somewhere in Df, starting at npo ~113. Corrected:
+  0 of 998, minimum +1.459. The "negative notch" the #433 solver documented as a property of
+  the model was this defect; the 677 historical corpus failures converge now even without
+  the full-range sweep #433 added as a safeguard.
+- **A unit test pinned the defect** — `test_prefactor_coefficients_match_matlab` asserted
+  Akf and Bkf of the `.m` with `Ckf` multiplied by sqrt(6), and its comment claimed MATLAB
+  provenance. Replaced with corrected values and an honest note about where they come from.
+  Three new tests depend on no external reference at all: the cuboctahedron geometry, the
+  large-npo limit, and `kf(Df) > 1.4` across npo 6..5000 — the last would have caught this.
+- **A fixture's calibration contradicted its own image** —
+  `test_scientific_variant_skips_otsu_binary_image` passed `dpo_hint = 25 nm` for monomers
+  12 nm across, and only converged because the inflated prefactor manufactured a root. Its
+  doc also claimed the Scientific path matches Otsu, which it cannot: Presentation clips at
+  10..240 and a binary image is made of 0 and 255.
+
+Evidence, including the port audit of all 11 division-with-exponent sites in the Fraktal
+2012/2018 ports, is in `docs/validation/493/`.
+
 ### sintering-reaches-engine (unreleased)
 
 Makes batch sintering actually reach the engine (SDD `sintering-reaches-engine`, issue #97,

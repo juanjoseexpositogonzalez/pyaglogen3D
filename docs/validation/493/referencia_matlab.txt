@@ -1,0 +1,95 @@
+VALORES DE REFERENCIA — Akf, Bkf, Ckf y los coeficientes del polinomio
+Incidencia #493 (Ckf mal portado desde MATLAB)
+Generado: 2026-12-24
+
+=======================================================================
+PROCEDENCIA — LÉASE ANTES DE USAR ESTOS NÚMEROS
+=======================================================================
+
+El pliego pide la salida de ejecutar matlab_reference/fraktal/
+buscafractal2012.m en MATLAB u Octave. NO HA SIDO POSIBLE: en esta
+máquina no hay ninguno de los dos instalados (comprobado: `which octave
+octave-cli matlab` no devuelve nada, y no aparecen en /Applications ni
+en Homebrew). Se dijo en la issue #493 antes de implementar.
+
+Lo que SÍ son estos números: el resultado de evaluar el TEXTO de
+buscafractal2012.m (líneas 11-34) con sus mismas reglas de precedencia,
+en Python de 64 bits (CPython 3.14, aritmética IEEE 754 binary64).
+Coinciden dígito a dígito con los que el autor del informe calculó por
+su cuenta para los casos que aportó, lo cual es una comprobación
+cruzada, no una fuente independiente: ambos evalúan el mismo texto.
+
+Por eso las pruebas del motor NO se apoyan solo en esta tabla. Tres de
+ellas no dependen de ninguna referencia externa:
+
+  - ckf_matches_cuboctahedron_geometry: un cuboctaedro de una capa son
+    13 esferas, una central y 12 a distancia dpo, luego
+    (dg/dpo)^2 = 3/5 + 4*(12/13) y Ckf = 13 / eso^(3/2). Es geometría
+    cerrada: no pasa por el .m ni por este fichero.
+  - ckf_tends_to_its_closed_form_limit: para npo grande Ckf tiende a
+    (10/3)*(25/42)^(3/2) = 1.530787202004882.
+  - kf_stays_positive_over_the_range: kf(Df) > 1.4 en npo 6..5000 y
+    Df 1..3.
+
+Si alguien ejecuta el .m en MATLAB u Octave y obtiene algo que difiera
+de esta tabla en más de 1e-10 relativo, la tabla está mal y hay que
+decirlo: la geometría cerrada de arriba es el árbitro.
+
+=======================================================================
+TABLA (16 cifras significativas)
+=======================================================================
+
+  npo delta |                    Akf                    Bkf                    Ckf
+    6   1.0 |      1.713120722160483      1.728922091782284      1.464145076086524
+   13   1.0 |       1.72796577639189      1.764091858037579      1.461864373985941
+  125   1.0 |      1.732006468770806       1.79599994891378      1.506808025694437
+  253   1.1 |      1.905146931265252      2.169106393062667      1.988551590522832
+  300   1.0 |      1.732043109616608      1.798325559090536      1.516718914641261
+  300   1.2 |      2.078159300510392      2.567566851474059      2.516639474309357
+
+  npo delta |                    akf                    bkf                    ckf
+    6   1.0 |    -0.1402891926587807     0.4366689475981436       1.41674096722112
+   13   1.0 |    -0.1691767828486634     0.5436564301916791      1.353486129048874
+  125   1.0 |    -0.1765927016811579     0.5937715851864471      1.314827585265516
+  253   1.1 |    -0.2222571321686247     0.9307308583032898      1.196673205130586
+  300   1.0 |    -0.1739445469616017     0.5881160903587332      1.317871566219476
+  300   1.2 |    -0.2701674640641845      1.299909943156221      1.048416821418356
+
+donde kf(Df) = akf*Df^2 + bkf*Df + ckf, y
+  akf = Akf/2 - Bkf + Ckf/2
+  bkf = -5/2*Akf + 4*Bkf - 3/2*Ckf
+  ckf = 3*Akf - 3*Bkf + Ckf
+
+=======================================================================
+CONTRASTE CON LA TABLA DEL INFORME
+=======================================================================
+
+Los seis valores de Ckf y los tres coeficientes de los casos que el
+informe aportaba coinciden hasta la última cifra mostrada. Diferencia
+máxima observada: 0 (idénticos en binary64).
+
+=======================================================================
+LO QUE EL MOTOR CALCULABA ANTES DE LA CORRECCIÓN
+=======================================================================
+
+Ckf quedaba multiplicado por exactamente sqrt(npo), porque el port
+aplicaba ^(3/2) al cociente completo y el numerador de esa expresión
+es npo (verificado: igual a npo con error relativo <= 3.4e-16 para
+npo = 6, 13, 125, 300, 1000).
+
+  npo delta |        Ckf correcto |      Ckf del motor |   cociente |   sqrt(npo)
+    6   1.0 |   1.464145076086524 |  3.586408345820435 |   2.449490 |   2.449490
+   13   1.0 |   1.461864373985941 |  5.270826958180376 |   3.605551 |   3.605551
+  125   1.0 |   1.506808025694437 | 16.846625872475060 |  11.180340 |  11.180340
+  253   1.1 |   1.988551590522832 | 31.629849340887380 |  15.905974 |  15.905974
+  300   1.0 |   1.516718914641261 | 26.270342209593874 |  17.320508 |  17.320508
+  300   1.2 |   2.516639474309357 | 43.589474338372370 |  17.320508 |  17.320508
+
+Comprobación geométrica independiente (cuboctaedro, 13 esferas,
+delta = 1): (dg/dpo)^2 = 4.292307692307692, Ckf = 13/4.292307692307692
+^1.5 = 1.461864373985941. Coincide con la tabla y no con el valor que
+el motor calculaba (5.270826958180376).
+
+Límite para npo grande (delta = 1): el valor correcto tiende a
+1.530787202004882; medido 1.530720123196768 en npo = 1e6. El del motor
+crecía sin límite: 1530.7 en ese mismo punto.
