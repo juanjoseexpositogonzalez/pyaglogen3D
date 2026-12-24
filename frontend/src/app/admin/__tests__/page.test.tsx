@@ -425,6 +425,7 @@ describe('Admin users', () => {
         last_name: 'Lovelace',
         is_staff: false,
         is_active: true,
+        email_verified: true,
         has_ai_access: false,
       }),
     )
@@ -485,6 +486,78 @@ describe('Admin users', () => {
       expect(screen.queryByRole('heading', { level: 1, name: /admin dashboard/i })).toBeNull(),
     )
     expect(screen.getByText(/redirecting/i)).toBeTruthy()
+  })
+
+  it('verifies an unverified account in one click from the Unverified badge (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    render(<AdminPage />)
+
+    const verify = await screen.findByRole('button', {
+      name: /verify email for ada lovelace/i,
+    })
+    expect(screen.getByText('Unverified')).toBeTruthy()
+    fireEvent.click(verify)
+
+    await waitFor(() =>
+      expect(mockUpdateUser).toHaveBeenCalledWith('u1', { email_verified: true }),
+    )
+    // The refreshed account carries the flag back: the badge is gone.
+    await waitFor(() => expect(screen.queryByText('Unverified')).toBeNull())
+  })
+
+  it('offers no verify control for an account that is already verified', async () => {
+    render(<AdminPage />)
+
+    await screen.findByRole('heading', { level: 3, name: /ada lovelace/i })
+    expect(screen.queryByRole('button', { name: /verify email/i })).toBeNull()
+  })
+
+  it('does not open the projects list when the verify button is pressed (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    render(<AdminPage />)
+
+    const verify = await screen.findByRole('button', {
+      name: /verify email for ada lovelace/i,
+    })
+    fireEvent.click(verify)
+
+    await waitFor(() =>
+      expect(mockUpdateUser).toHaveBeenCalledWith('u1', { email_verified: true }),
+    )
+    // The button lives inside the row's clickable identity block.
+    const chevron = screen.getByRole('button', { name: /show projects for ada lovelace/i })
+    expect(chevron.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('says a refused verify failed where it was asked (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    mockUpdateUser.mockRejectedValue(new Error('Admin access required.'))
+    render(<AdminPage />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /verify email for ada lovelace/i }),
+    )
+
+    expect(await screen.findByText(/could not verify this user/i)).toBeTruthy()
+    expect(screen.getByText(/admin access required/i)).toBeTruthy()
+    // The badge stays: the account was not verified.
+    expect(screen.getByText('Unverified')).toBeTruthy()
+  })
+
+  it('saves the Email verified switch from the edit form (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: true })]))
+    render(<AdminPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /edit ada lovelace/i }))
+    fireEvent.click(screen.getByRole('switch', { name: /email verified/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    await waitFor(() =>
+      expect(mockUpdateUser).toHaveBeenCalledWith(
+        'u1',
+        expect.objectContaining({ email_verified: false }),
+      ),
+    )
   })
 
   it('carries no colour literal and no shadcn bridge utility of its own', async () => {

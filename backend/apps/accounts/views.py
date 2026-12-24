@@ -598,12 +598,26 @@ class AdminUserDetailView(APIView):
                 )
 
         # Update allowed fields on User model
-        allowed_fields = ["first_name", "last_name", "is_staff", "is_active"]
+        # email_verified is here so staff can unblock an account when the
+        # verification email never arrives (#473). No extra self-account
+        # guard: unlike is_staff, marking your own email verified cannot
+        # lock you out of the panel.
+        allowed_fields = ["first_name", "last_name", "is_staff", "is_active", "email_verified"]
+        verified_before = user.email_verified
         for field in allowed_fields:
             if field in request.data:
                 setattr(user, field, request.data[field])
 
         user.save()
+
+        if user.email_verified != verified_before:
+            logger.info(
+                "Admin %s set email_verified=%s for user %s (#473)",
+                request.user.email,
+                user.email_verified,
+                user.email,
+                extra={"admin_id": str(request.user.id), "user_id": str(user.id)},
+            )
 
         # Handle AI access separately via AIUserProfile
         if "has_ai_access" in request.data:
