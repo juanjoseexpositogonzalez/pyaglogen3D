@@ -578,7 +578,13 @@ class AdminUserDetailView(APIView):
         return Response(serializer.data)
 
     def patch(self, request: Request, user_id: str) -> Response:
-        """Update user details (first_name, last_name, is_staff, is_active, has_ai_access)."""
+        """
+        Update user details.
+
+        Allowed fields: first_name, last_name, is_staff, is_active,
+        email_verified (boolean, #473) and has_ai_access (boolean, stored on
+        the AIUserProfile).
+        """
         if error := self._check_admin(request):
             return error
 
@@ -588,6 +594,17 @@ class AdminUserDetailView(APIView):
                 {"error": "User not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        # Boolean flags are validated before anything is written: Django's
+        # BooleanField would coerce the string "false" to True at save time,
+        # silently doing the opposite of what the caller asked (JD473-A-003).
+        boolean_fields = ["is_staff", "is_active", "email_verified", "has_ai_access"]
+        for field in boolean_fields:
+            if field in request.data and not isinstance(request.data[field], bool):
+                return Response(
+                    {"error": f"{field} must be a boolean."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         # Prevent self-demotion from admin
         if user.id == request.user.id and "is_staff" in request.data:

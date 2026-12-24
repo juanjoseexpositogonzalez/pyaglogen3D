@@ -560,6 +560,83 @@ describe('Admin users', () => {
     )
   })
 
+  it('keeps the edit-form switch in sync after a one-click verify (#473 JD473-A-001)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    render(<AdminPage />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /verify email for ada lovelace/i }),
+    )
+    await waitFor(() =>
+      expect(mockUpdateUser).toHaveBeenCalledWith('u1', { email_verified: true }),
+    )
+    await waitFor(() => expect(screen.queryByText('Unverified')).toBeNull())
+
+    // Opening the edit form after the one-click verify must not show the
+    // switch stale: saving would PATCH email_verified back to false.
+    fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }))
+    const verifiedSwitch = screen.getByRole('switch', {
+      name: /email verified/i,
+    }) as HTMLButtonElement
+    expect(verifiedSwitch.getAttribute('aria-checked')).toBe('true')
+
+    mockUpdateUser.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() =>
+      expect(mockUpdateUser).toHaveBeenCalledWith(
+        'u1',
+        expect.objectContaining({ email_verified: true }),
+      ),
+    )
+  })
+
+  it('hides the one-click verify button while the edit form is open (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    render(<AdminPage />)
+
+    await screen.findByRole('button', { name: /verify email for ada lovelace/i })
+    fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }))
+
+    expect(screen.queryByRole('button', { name: /verify email for ada lovelace/i })).toBeNull()
+  })
+
+  it('clears a refused-verify callout after the edit form saves (#473 JD473-A-005)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    mockUpdateUser.mockRejectedValueOnce(new Error('Admin access required.'))
+    render(<AdminPage />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /verify email for ada lovelace/i }),
+    )
+    expect(await screen.findByText(/could not verify this user/i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() =>
+      expect(screen.queryByText(/could not verify this user/i)).toBeNull(),
+    )
+  })
+
+  it('announces the verify control as busy while the PATCH is in flight (#473)', async () => {
+    mockGetDashboard.mockResolvedValue(dashboard([adminUser({ email_verified: false })]))
+    let release: (value: unknown) => void = () => {}
+    mockUpdateUser.mockImplementation(
+      (_id: string, payload: { email_verified?: boolean }) =>
+        new Promise((resolve) => {
+          release = () => resolve(adminUser(payload))
+        }),
+    )
+    render(<AdminPage />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /verify email for ada lovelace/i }),
+    )
+    const busy = await screen.findByRole('button', { name: /verifying email for ada lovelace/i })
+    expect(busy.getAttribute('aria-busy')).toBe('true')
+    release(undefined)
+    await waitFor(() => expect(screen.queryByText('Unverified')).toBeNull())
+  })
+
   it('carries no colour literal and no shadcn bridge utility of its own', async () => {
     const source = await sourceOf()
 

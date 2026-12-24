@@ -390,6 +390,7 @@ function UserCard({
       })
       onUpdate(updated)
       setIsEditing(false)
+      setVerifyError(null)
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Failed to update user')
     } finally {
@@ -402,12 +403,29 @@ function UserCard({
     setVerifyError(null)
     try {
       const updated = await adminApi.updateUser(user.id, { email_verified: true })
+      // The card is keyed by id and does not remount when the parent swaps
+      // the user prop, so the edit-form state must follow the result too.
+      setEmailVerified(updated.email_verified)
       onUpdate(updated)
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : 'Failed to verify email')
     } finally {
       setIsVerifying(false)
     }
+  }
+
+  // The form state is taken from the CURRENT prop when the edit opens: after
+  // a one-click verify the parent swapped `user`, and a switch still holding
+  // the mount-time value would silently revert the verify on Save (#473
+  // JD473-A-001/B-001).
+  const startEditing = () => {
+    setFirstName(user.first_name || '')
+    setLastName(user.last_name || '')
+    setIsStaff(user.is_staff)
+    setIsActive(user.is_active)
+    setHasAIAccess(user.has_ai_access)
+    setEmailVerified(user.email_verified)
+    setIsEditing(true)
   }
 
   const handleCancel = () => {
@@ -419,6 +437,7 @@ function UserCard({
     setEmailVerified(user.email_verified)
     setIsEditing(false)
     setEditError(null)
+    setVerifyError(null)
   }
 
   const handleDelete = async () => {
@@ -493,7 +512,12 @@ function UserCard({
                   size="sm"
                   className="h-6 px-2 text-[11px]"
                   disabled={isVerifying}
-                  aria-label={`Verify email for ${displayName}`}
+                  aria-busy={isVerifying || undefined}
+                  aria-label={
+                    isVerifying
+                      ? `Verifying email for ${displayName}`
+                      : `Verify email for ${displayName}`
+                  }
                   onClick={(e) => {
                     e.stopPropagation()
                     handleVerifyEmail()
@@ -539,7 +563,7 @@ function UserCard({
                 variant="outline"
                 size="icon"
                 aria-label={`Edit ${displayName}`}
-                onClick={() => setIsEditing(true)}
+                onClick={startEditing}
               >
                 <Edit2 className="h-4 w-4" aria-hidden="true" />
               </Button>

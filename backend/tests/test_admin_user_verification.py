@@ -99,7 +99,7 @@ class TestAdminVerifyEmailPatch:
         assert target.first_name == "Renamed"
         assert target.email_verified is False
 
-    def test_unverifying_does_not_touch_the_admin_flag(
+    def test_verifying_does_not_touch_the_other_flags(
         self, api_client: Any, staff: Any, target: Any
     ) -> None:
         api_client.force_authenticate(user=staff)
@@ -136,11 +136,58 @@ class TestAdminVerifyEmailPatch:
             {"email_verified": True},
             format="json",
         )
-        # 401 with the production JWT authenticator; the test settings
-        # drop the WWW-Authenticate header and DRF downgrades to 403.
-        assert response.status_code in (401, 403), response.data
+        # The test settings drop the authenticator's WWW-Authenticate header,
+        # so DRF downgrades NotAuthenticated to 403 here (production JWT
+        # answers 401). Pinned to this settings' concrete value rather than
+        # accepting both (JD473-B-004).
+        assert response.status_code == 403, response.data
         target.refresh_from_db()
         assert target.email_verified is False
+
+    def test_non_boolean_flag_is_400_and_writes_nothing(
+        self, api_client: Any, staff: Any, target: Any
+    ) -> None:
+        """A string "false" must not be coerced to True by BooleanField."""
+        api_client.force_authenticate(user=staff)
+        for payload in (
+            {"email_verified": "false"},
+            {"email_verified": None},
+            {"is_staff": "yes"},
+            {"has_ai_access": 1},
+        ):
+            response = api_client.patch(
+                f"/api/v1/auth/admin/users/{target.id}/",
+                payload,
+                format="json",
+            )
+            assert response.status_code == 400, (payload, response.data)
+        target.refresh_from_db()
+        assert target.email_verified is False
+        assert target.is_staff is False
+
+    def test_fields_outside_the_allowlist_are_ignored(
+        self, api_client: Any, staff: Any, target: Any
+    ) -> None:
+        """The allowlist is the mass-assignment defence (JD473-A-004)."""
+        original_email = target.email
+        original_password = target.password
+        api_client.force_authenticate(user=staff)
+        response = api_client.patch(
+            f"/api/v1/auth/admin/users/{target.id}/",
+            {
+                "is_superuser": True,
+                "email": "attacker@example.com",
+                "password": "hijacked",
+                "email_verified": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        target.refresh_from_db()
+        assert target.is_superuser is False
+        assert target.email == original_email
+        assert target.password == original_password
+        assert target.email_verified is True
 
     def test_unknown_user_is_404(self, api_client: Any, staff: Any) -> None:
         api_client.force_authenticate(user=staff)
