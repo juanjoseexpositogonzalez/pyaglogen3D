@@ -360,6 +360,10 @@ function UserCard({
   // is the only way back to a retry, so a stale refusal cannot sit beside a fresh
   // "Delete this user?".
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  // A refused one-click verify is its own error for the same reason: it is
+  // pressed on the header, not inside the edit form.
+  const [verifyError, setVerifyError] = useState<string | null>(null)
+  const [isVerifying, setIsVerifying] = useState(false)
 
   // Edit form state
   const [firstName, setFirstName] = useState(user.first_name || '')
@@ -367,6 +371,7 @@ function UserCard({
   const [isStaff, setIsStaff] = useState(user.is_staff)
   const [isActive, setIsActive] = useState(user.is_active)
   const [hasAIAccess, setHasAIAccess] = useState(user.has_ai_access)
+  const [emailVerified, setEmailVerified] = useState(user.email_verified)
 
   const isSelf = currentUserId === user.id
   const displayName = user.full_name || user.email
@@ -380,15 +385,47 @@ function UserCard({
         last_name: lastName,
         is_staff: isStaff,
         is_active: isActive,
+        email_verified: emailVerified,
         has_ai_access: hasAIAccess,
       })
       onUpdate(updated)
       setIsEditing(false)
+      setVerifyError(null)
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Failed to update user')
     } finally {
       setIsSaving(false)
     }
+  }
+
+  const handleVerifyEmail = async () => {
+    setIsVerifying(true)
+    setVerifyError(null)
+    try {
+      const updated = await adminApi.updateUser(user.id, { email_verified: true })
+      // The card is keyed by id and does not remount when the parent swaps
+      // the user prop, so the edit-form state must follow the result too.
+      setEmailVerified(updated.email_verified)
+      onUpdate(updated)
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Failed to verify email')
+    } finally {
+      setIsVerifying(false)
+    }
+  }
+
+  // The form state is taken from the CURRENT prop when the edit opens: after
+  // a one-click verify the parent swapped `user`, and a switch still holding
+  // the mount-time value would silently revert the verify on Save (#473
+  // JD473-A-001/B-001).
+  const startEditing = () => {
+    setFirstName(user.first_name || '')
+    setLastName(user.last_name || '')
+    setIsStaff(user.is_staff)
+    setIsActive(user.is_active)
+    setHasAIAccess(user.has_ai_access)
+    setEmailVerified(user.email_verified)
+    setIsEditing(true)
   }
 
   const handleCancel = () => {
@@ -397,8 +434,10 @@ function UserCard({
     setIsStaff(user.is_staff)
     setIsActive(user.is_active)
     setHasAIAccess(user.has_ai_access)
+    setEmailVerified(user.email_verified)
     setIsEditing(false)
     setEditError(null)
+    setVerifyError(null)
   }
 
   const handleDelete = async () => {
@@ -452,8 +491,10 @@ function UserCard({
           </Button>
 
           <div className="min-w-0 cursor-pointer" onClick={onToggle}>
-            <h3 className="m-0 flex flex-wrap items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] text-ink">
-              {displayName}
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-ink">
+                {displayName}
+              </h3>
               {user.is_staff && <Pill tone="admin">Admin</Pill>}
               {user.has_ai_access && (
                 <Pill tone="ai">
@@ -463,8 +504,30 @@ function UserCard({
               )}
               {!user.is_active && <Pill tone="deactivated">Deactivated</Pill>}
               {!user.email_verified && <Pill tone="unverified">Unverified</Pill>}
+              {/* The one-click way out of the Unverified state (#473): the
+                  account is unblocked where the badge says it is blocked. */}
+              {!user.email_verified && !isEditing && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  disabled={isVerifying}
+                  aria-busy={isVerifying || undefined}
+                  aria-label={
+                    isVerifying
+                      ? `Verifying email for ${displayName}`
+                      : `Verify email for ${displayName}`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleVerifyEmail()
+                  }}
+                >
+                  {isVerifying ? 'Verifying...' : 'Verify email'}
+                </Button>
+              )}
               {isSelf && <Pill tone="self">You</Pill>}
-            </h3>
+            </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-muted">
               <span className="inline-flex items-center gap-1">
                 <Mail className="h-3 w-3" aria-hidden="true" />
@@ -500,7 +563,7 @@ function UserCard({
                 variant="outline"
                 size="icon"
                 aria-label={`Edit ${displayName}`}
-                onClick={() => setIsEditing(true)}
+                onClick={startEditing}
               >
                 <Edit2 className="h-4 w-4" aria-hidden="true" />
               </Button>
@@ -572,6 +635,12 @@ function UserCard({
         </Callout>
       )}
 
+      {verifyError && (
+        <Callout tone="danger" title="Could not verify this user" className="mt-4">
+          <strong>{user.email}</strong> — {verifyError}
+        </Callout>
+      )}
+
       {/* Edit form */}
       {isEditing && (
         <div className="mt-4 rounded-lg border border-line bg-surface-soft p-4">
@@ -631,6 +700,14 @@ function UserCard({
                   <span className="ml-2 text-ink-muted">(cannot change own)</span>
                 )}
               </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <Switch
+                checked={emailVerified}
+                onCheckedChange={setEmailVerified}
+                aria-label="Email verified"
+              />
+              <span className="text-[12px] text-ink">Email verified</span>
             </div>
             <div className="flex items-center gap-3">
               <Switch

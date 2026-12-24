@@ -578,7 +578,13 @@ class AdminUserDetailView(APIView):
         return Response(serializer.data)
 
     def patch(self, request: Request, user_id: str) -> Response:
-        """Update user details (first_name, last_name, is_staff, is_active, has_ai_access)."""
+        """
+        Update user details.
+
+        Allowed fields: first_name, last_name, is_staff, is_active,
+        email_verified (boolean, #473) and has_ai_access (boolean, stored on
+        the AIUserProfile).
+        """
         if error := self._check_admin(request):
             return error
 
@@ -589,6 +595,17 @@ class AdminUserDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # Boolean flags are validated before anything is written: Django's
+        # BooleanField would coerce the string "false" to True at save time,
+        # silently doing the opposite of what the caller asked (JD473-A-003).
+        boolean_fields = ["is_staff", "is_active", "email_verified", "has_ai_access"]
+        for field in boolean_fields:
+            if field in request.data and not isinstance(request.data[field], bool):
+                return Response(
+                    {"error": f"{field} must be a boolean."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         # Prevent self-demotion from admin
         if user.id == request.user.id and "is_staff" in request.data:
             if not request.data["is_staff"]:
@@ -598,12 +615,26 @@ class AdminUserDetailView(APIView):
                 )
 
         # Update allowed fields on User model
-        allowed_fields = ["first_name", "last_name", "is_staff", "is_active"]
+        # email_verified is here so staff can unblock an account when the
+        # verification email never arrives (#473). No extra self-account
+        # guard: unlike is_staff, marking your own email verified cannot
+        # lock you out of the panel.
+        allowed_fields = ["first_name", "last_name", "is_staff", "is_active", "email_verified"]
+        verified_before = user.email_verified
         for field in allowed_fields:
             if field in request.data:
                 setattr(user, field, request.data[field])
 
         user.save()
+
+        if user.email_verified != verified_before:
+            logger.info(
+                "Admin %s set email_verified=%s for user %s (#473)",
+                request.user.email,
+                user.email_verified,
+                user.email,
+                extra={"admin_id": str(request.user.id), "user_id": str(user.id)},
+            )
 
         # Handle AI access separately via AIUserProfile
         if "has_ai_access" in request.data:

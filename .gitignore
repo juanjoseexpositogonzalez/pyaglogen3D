@@ -76,6 +76,7 @@ scripts/*
 # ...except contractual §7 validation evidence, which the spec requires
 # to be reproducible from the branch (issue #467, R4).
 !scripts/validate_ph0_ahlfors.py
+!scripts/validate_334_estimators.py
 
 # Base44 design export: reference material for the UI redesign port, kept
 # locally and never committed. It is a generated Vite/React app, so every

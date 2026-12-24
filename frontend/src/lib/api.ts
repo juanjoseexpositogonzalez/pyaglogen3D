@@ -1696,6 +1696,7 @@ export const adminApi = {
     last_name?: string
     is_staff?: boolean
     is_active?: boolean
+    email_verified?: boolean
     has_ai_access?: boolean
   }) => request<AdminUser>(`/auth/admin/users/${userId}/`, {
     method: 'PATCH',
