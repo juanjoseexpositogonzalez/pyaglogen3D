@@ -13,6 +13,7 @@ import { Slider } from '@/components/ui/slider'
 import { Label } from '@/components/ui/label'
 import { Box, Loader2, FileSpreadsheet, RotateCcw, Image as ImageIcon } from 'lucide-react'
 import type { PlotParams } from 'react-plotly.js'
+import { ResetViewButton } from '@/components/kit/ResetViewButton'
 
 // Dynamic import for Plotly (client-side only)
 const Plot = dynamic(() => import('react-plotly.js'), { ssr: false })
@@ -469,6 +470,11 @@ export function BoxCountingAnalysis({ projectId, simulationId }: BoxCountingAnal
               <p className="text-xs text-muted-foreground">
                 Auto-detected: {result.linear_region_start} | Using {includedScales.length} of {result.log_scales.length} points
               </p>
+            </div>
+
+            {/* #485: restore the framing after a zoom or a drag. */}
+            <div className="flex justify-end">
+              <ResetViewButton containerRef={plotRef} />
             </div>
 
             {/* Log-log plot */}

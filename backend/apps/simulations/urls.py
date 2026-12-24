@@ -40,6 +40,11 @@ urlpatterns = [
         name="project-simulations-geometry",
     ),
     path(
+        "projects/<uuid:project_pk>/simulations/<uuid:pk>/fractal-estimators/",
+        SimulationViewSet.as_view({"post": "fractal_estimators"}),
+        name="project-simulations-fractal-estimators",
+    ),
+    path(
         "projects/<uuid:project_pk>/simulations/<uuid:pk>/projection/",
         SimulationViewSet.as_view({"post": "projection"}),
         name="project-simulations-projection",

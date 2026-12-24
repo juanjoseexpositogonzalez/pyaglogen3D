@@ -685,6 +685,45 @@ class SimulationViewSet(viewsets.ModelViewSet):
         response["Content-Disposition"] = f'attachment; filename="{simulation.id}.npy"'
         return response
 
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"]
+    )
+    def fractal_estimators(self, request: Request, pk=None, **kwargs) -> Response:
+        """#486: PH₀ + Ahlfors over the stored geometry, on demand.
+
+        Synchronous by measurement, not by hope: Phase 0 timed both at
+        ≤0.01 s on this repository's sizes. A refusal from either estimator
+        is a 200 carrying the engine's own reason (D4) — only a bad request
+        or an unusable simulation is a 4xx.
+        """
+        from apps.simulations.services.fractal_estimators import (
+            ParameterError,
+            compute_estimators,
+            geometry_centers,
+            parse_parameters,
+        )
+
+        simulation = self.get_object()
+        if simulation.status != SimulationStatus.COMPLETED:
+            return Response(
+                {"detail": "Simulation is not completed"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if simulation.geometry is None:
+            return Response(
+                {"detail": "Simulation has no geometry"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            parameters = parse_parameters(request.data)
+        except ParameterError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        centers = geometry_centers(simulation.geometry)
+        payload = compute_estimators(centers, parameters, seed=42)
+        return Response(payload, status=status.HTTP_200_OK)
+
     @action(detail=True, methods=["post"])
     def projection(self, request: Request, pk=None, **kwargs) -> HttpResponse:
         """Generate a 2D projection of the agglomerate.

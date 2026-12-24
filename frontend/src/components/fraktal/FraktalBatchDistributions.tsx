@@ -54,7 +54,7 @@
  * one row per bucket and one column per series.
  */
 import dynamic from 'next/dynamic'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { PlotParams } from 'react-plotly.js'
 
 import { Callout } from '@/components/kit/Callout'
@@ -65,6 +65,7 @@ import { Panel } from '@/components/kit/Panel'
 import { ShowValues } from '@/components/kit/ShowValues'
 import { layout as chartLayout, series } from '@/lib/chart-theme'
 import { useThemeStore } from '@/stores/useThemeStore'
+import { ResetViewButton } from '@/components/kit/ResetViewButton'
 import type {
   FraktalBatchImageResult,
   FraktalBatchStats,
@@ -365,6 +366,7 @@ function DistributionCard({
   batchStats,
   studyComparison = null,
 }: DistributionCardProps) {
+  const plotContainer = useRef<HTMLDivElement>(null)
   const nSucc = values.length
   // Canonical R3 fixes this wording verbatim; the panel's hint sits above the
   // chart, which is one of the two places R3 allows.
@@ -624,17 +626,17 @@ function DistributionCard({
           title={spec.label}
           hint={label}
           action={
-            markerToggle ? (
-              <div className="flex flex-wrap items-center gap-3">
-                {markerToggle}
-                {toggle}
-              </div>
-            ) : (
-              toggle
-            )
+            // #485: the reset belongs to the chart, so it is offered only
+            // while the chart is what the panel shows — with the values
+            // table up there is no framing to restore.
+            <div className="flex flex-wrap items-center gap-3">
+              {markerToggle}
+              {!table && <ResetViewButton containerRef={plotContainer} label="Reset axes" />}
+              {toggle}
+            </div>
           }
         >
-          <div data-testid={`distribution-${spec.key}`}>
+          <div data-testid={`distribution-${spec.key}`} ref={plotContainer}>
             {table ?? (
               <Plot
                 data={data}
