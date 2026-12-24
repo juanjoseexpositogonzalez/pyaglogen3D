@@ -10,6 +10,7 @@ Cantor 3D, cube, plane, line) measured by the same estimators.
 Usage (needs the built aglogen_core module):
     PYTHONPATH=<wheel site> python scripts/validate_334_estimators.py --out /tmp/val334
 """
+
 from __future__ import annotations
 
 import argparse
@@ -67,6 +68,7 @@ def run(out: Path, quick: bool = False) -> None:
                         "figure": "agglomerate",
                         "target_df": df,
                         "n": n,
+                        "n_points": int(len(coords)),
                         "rep": rep,
                         "seed": seed,
                         "rg_scaling_df": sim.fractal_dimension,
@@ -88,18 +90,31 @@ def run(out: Path, quick: bool = False) -> None:
         return np.stack([np.arange(n) + 0.5, np.full(n, 0.5), np.full(n, 0.5)], axis=1)
 
     known = [
-        ("menger_L2", aglogen_core.known_figure_points(2), 20 ** 2, math.log(20) / math.log(3)),
-        ("cantor3d_L2", aglogen_core.known_figure_cantor_points(2), 8 ** 2, math.log(8) / math.log(3)),
+        (
+            "menger_L2",
+            aglogen_core.known_figure_points(2),
+            20**2,
+            math.log(20) / math.log(3),
+        ),
+        (
+            "cantor3d_L2",
+            aglogen_core.known_figure_cantor_points(2),
+            8**2,
+            math.log(8) / math.log(3),
+        ),
         ("cube_6", _cube(6), 216, 3.0),
         ("plane_15", _plane(15), 225, 2.0),
         ("line_200", _line(200), 200, 1.0),
     ]
-    for name, pts, theory in ((k[0], np.asarray(k[1], dtype=float)[:, :3], k[3]) for k in known):
+    for name, pts, theory in (
+        (k[0], np.asarray(k[1], dtype=float)[:, :3], k[3]) for k in known
+    ):
         rows.append(
             {
                 "figure": name,
                 "target_df": theory,
                 "n": len(pts),
+                "n_points": int(len(pts)),
                 "rep": 0,
                 "seed": 0,
                 "rg_scaling_df": math.nan,
@@ -129,8 +144,14 @@ def run(out: Path, quick: bool = False) -> None:
             for n in sorted({r["n"] for r in rows}):
                 xs, ys, es = [], [], []
                 for df in sorted({r["target_df"] for r in rows}):
-                    vals = [r[key] for r in rows if r["n"] == n and r["target_df"] == df]
-                    vals = [v for v in vals if isinstance(v, (int, float)) and not math.isnan(v)]
+                    vals = [
+                        r[key] for r in rows if r["n"] == n and r["target_df"] == df
+                    ]
+                    vals = [
+                        v
+                        for v in vals
+                        if isinstance(v, (int, float)) and not math.isnan(v)
+                    ]
                     if vals:
                         xs.append(df)
                         ys.append(float(np.mean(vals)))

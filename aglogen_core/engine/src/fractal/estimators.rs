@@ -250,22 +250,13 @@ pub fn correlation_dimension(
             valid_r.push(r);
         }
     }
-    // Scaling window: C(r) in [0.01, 0.5]. Outside it the curve is either
-    // saturated (every pair counted) or edge-dominated, which can push the
-    // slope above the R^3 ceiling (JD334-A-005).
-    let mut fit_r: Vec<f64> = Vec::new();
-    let mut fit_c: Vec<f64> = Vec::new();
-    for (r, c) in valid_r.iter().zip(&cs) {
-        if (0.01..=0.5).contains(c) {
-            fit_r.push(*r);
-            fit_c.push(*c);
-        }
-    }
-    let (valid_r, cs) = if fit_r.len() >= 3 {
-        (fit_r, fit_c)
-    } else {
-        (valid_r, cs)
-    };
+    // Fit over every radius that counts at least one pair. A C(r) magnitude
+    // window was tried and reverted (PR #488 round 2, JD3342-A-001): on a
+    // finite cloud C(r) rarely exceeds ~0.3, so a [0.01, 0.5] filter keeps
+    // only the top radii and biases the slope low (uniform cube 2.66 vs
+    // 2.81, breaking the calibration witness). The small-cloud caveat —
+    // a collapsed cloud with ~150 points can read slightly above the R^3
+    // ceiling (max 3.12 on §7) — is documented in the ODD, not filtered.
     if cs.len() < 3 {
         return Err("correlation: fewer than 3 radii with pairs".to_string());
     }
