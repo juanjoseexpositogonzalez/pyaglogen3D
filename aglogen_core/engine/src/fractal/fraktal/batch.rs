@@ -655,9 +655,17 @@ mod tests {
         );
     }
 
-    /// T2.4: Scientific variant + binary image → results identical to
-    /// processing the same binary through Otsu (since a true binary
-    /// image's Otsu threshold coincides with 128).
+    /// T2.4: the Scientific variant analyses a true binary image without
+    /// Otsu interfering.
+    ///
+    /// #493 corrected two things here. The doc used to claim the result was
+    /// "identical to processing the same binary through Otsu"; it is not,
+    /// because the Presentation path clips at 10..240 and a binary image is
+    /// made of 0 and 255 — which is precisely why Scientific widens the
+    /// window. And `dpo_hint` was 25 nm for a fixture whose monomers are
+    /// 12 nm across (3 px radius at 50 px/100 nm); the analysis only
+    /// "converged" under the old Ckf defect, which inflated the prefactor at
+    /// Df -> 3 and manufactured a root.
     #[test]
     fn test_scientific_variant_skips_otsu_binary_image() {
         // Build a binary image: white circles on black background
@@ -679,23 +687,44 @@ mod tests {
             }
         }
 
-        // Run with Scientific variant.
-        let input = BatchInput {
+        // #493: dpo_hint is the monomer diameter, and for THIS fixture it is
+        // 12 nm, not 25 — the disks have radius 3 px, so 6 px across, and the
+        // scale is 50 px per 100 nm. The old 25 contradicted the image it was
+        // describing, and the analysis only "converged" because the Ckf defect
+        // inflated the prefactor at Df -> 3 (kf(3) = 13.70 instead of 1.94),
+        // manufacturing a root that the physics does not have. With the
+        // corrected prefactor and a dpo that matches the fixture, the solve is
+        // honest: Df = 2.66, kf = 2.11.
+        let scientific = BatchInput {
             images: vec![img.clone()],
             pixels_per_100nm: vec![50.0],
             input_variants: vec![ImageInputVariant::Scientific],
             autocalibrate_dpo: false,
-            dpo_hint: 25.0,
+            dpo_hint: 12.0,
             algorithm: BatchAlgorithm::Granulated2012,
         };
-        let out = analyze_batch(input).expect("scientific variant batch must succeed");
+        let out = analyze_batch(scientific).expect("scientific variant batch must succeed");
         assert_eq!(out.results.len(), 1);
-        // Must produce a valid Df (not error out) — proof that the engine
-        // processed the binary image without Otsu interfering.
         assert!(
             out.results[0].fractal_dimension.is_some(),
             "scientific variant should produce a valid Df, got error: {:?}",
             out.results[0].error
+        );
+
+        // The two variants are NOT interchangeable here, and that is the
+        // point of the Scientific path rather than an accident: Presentation
+        // analyses with the pixel window 10..240 (line 401), which on a TRUE
+        // binary image clips away the very values the image is made of — 0
+        // and 255. Scientific widens the window to 0..255 for exactly that
+        // reason (see the comment above `let (image, pmin, pmax)`). Measured
+        // on this fixture: Scientific solves to Df = 2.66, Presentation does
+        // not converge at all. Asserting equality here would pin a claim the
+        // code never makes; what is pinned is that the binary image survives
+        // the Scientific path.
+        assert!(
+            out.results[0].prefactor.is_some_and(|kf| kf > 1.4 && kf < 3.0),
+            "kf must stay physical, got {:?}",
+            out.results[0].prefactor
         );
     }
 
