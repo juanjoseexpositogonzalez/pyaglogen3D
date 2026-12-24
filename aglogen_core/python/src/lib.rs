@@ -2181,10 +2181,7 @@ fn known_figures_progressive<'py>(
 
 #[pyfunction]
 #[pyo3(signature = (level=3))]
-fn known_figure_points<'py>(
-    py: Python<'py>,
-    level: usize,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
+fn known_figure_points<'py>(py: Python<'py>, level: usize) -> PyResult<Bound<'py, PyArray2<f64>>> {
     use aglogen_engine::fractal::known_figures as kf;
     if !(1..=4).contains(&level) {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -2232,6 +2229,89 @@ fn known_figure_carpet_image<'py>(
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
+#[pyfunction]
+#[pyo3(signature = (points, radii=None, n_radii=10, use_cells=true))]
+fn correlation_dimension<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    radii: Option<Vec<f64>>,
+    n_radii: usize,
+    use_cells: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::estimators::correlation_dimension(
+                &pts,
+                radii.as_deref(),
+                n_radii,
+                use_cells,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let d = PyDict::new(py);
+    d.set_item("dimension", r.dimension)?;
+    d.set_item("stderr", r.stderr)?;
+    d.set_item("r2", r.r2)?;
+    d.set_item("radii", r.radii)?;
+    d.set_item("log_c", r.log_c)?;
+    d.set_item("n_points", r.n_points)?;
+    d.set_item("method", r.method)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (points, radii=None, n_radii=10, center=None))]
+fn sandbox_dimension<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    radii: Option<Vec<f64>>,
+    n_radii: usize,
+    center: Option<[f64; 3]>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::estimators::sandbox_dimension(
+                &pts,
+                radii.as_deref(),
+                n_radii,
+                center,
+            )
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let d = PyDict::new(py);
+    d.set_item("dimension", r.dimension)?;
+    d.set_item("stderr", r.stderr)?;
+    d.set_item("r2", r.r2)?;
+    d.set_item("radii", r.radii)?;
+    d.set_item("masses", r.masses)?;
+    d.set_item("center", r.center.to_vec())?;
+    d.set_item("n_points", r.n_points)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (points, box_sizes=None, n_sizes=10))]
+fn lacunarity<'py>(
+    py: Python<'py>,
+    points: PyReadonlyArray2<'_, f64>,
+    box_sizes: Option<Vec<f64>>,
+    n_sizes: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let pts = coords_to_points(&points)?;
+    let r = py
+        .allow_threads(|| {
+            aglogen_engine::fractal::estimators::lacunarity(&pts, box_sizes.as_deref(), n_sizes)
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let d = PyDict::new(py);
+    d.set_item("box_sizes", r.box_sizes)?;
+    d.set_item("lacunarity", r.lacunarity)?;
+    d.set_item("occupied_boxes", r.occupied_boxes)?;
+    Ok(d)
+}
+
 #[pymodule]
 fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Simulation functions
@@ -2251,6 +2331,9 @@ fn aglogen_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_counting_3d, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_3d_windowed, m)?)?;
     m.add_function(wrap_pyfunction!(box_counting_agglomerate, m)?)?;
+    m.add_function(wrap_pyfunction!(correlation_dimension, m)?)?;
+    m.add_function(wrap_pyfunction!(sandbox_dimension, m)?)?;
+    m.add_function(wrap_pyfunction!(lacunarity, m)?)?;
     m.add_function(wrap_pyfunction!(known_figures_progressive, m)?)?;
     m.add_function(wrap_pyfunction!(known_figure_progressive, m)?)?;
     m.add_function(wrap_pyfunction!(known_figure_points, m)?)?;
