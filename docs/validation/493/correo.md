@@ -65,12 +65,23 @@ cosmético: los resultados guardados cambian de verdad.
 
 **5. Cambios de estado**
 
-Sobre el corpus: **17 casos pasan de converger a no converger, y ninguno al
-revés**. `<veredicto de los 17 tras ejecutarlos sin barrido>`. Son
-agregados pequeños y compactos (np0 10–125 con Df objetivo 2.3–2.5) cuyas
-raíces las fabricaba el prefactor inflado; con la física correcta el
-objetivo no cambia de signo en [1, 3] y «no converge» es la respuesta
-honesta. La tabla caso a caso está en el informe del corpus.
+Sobre el corpus de 7502 casos: **17 pasan de converger a no converger, y
+ninguno al revés**.
+
+Se ejecutaron también sin el barrido, que es lo que decide si son una
+pérdida o una limpieza: **0 de 17 convergen** (11 «Bisection method failed
+to converge» y 6 «Fractal dimension outside valid range»). Fallan igual con
+barrido y sin él, o sea que **no hay raíz en [1, 3]** y el barrido tampoco
+los salvaba. Son agregados pequeños y compactos (np0 10–125 con Df objetivo
+2.3–2.5) cuyas raíces las fabricaba el prefactor inflado: con la física
+correcta, «no converge» es la respuesta honesta y no una regresión. La
+tabla caso a caso está en `corpus_resumen.md`.
+
+**Recomendación, que no hemos ejecutado porque es decisión tuya:** la
+salvaguarda de rango completo que añadió #433 ya no tiene trabajo. En el
+grupo histórico, el pre-cut con la corrección da 677/677 igual que el
+barrido, y en los 17 ninguno de los dos encuentra nada. Si se retira,
+conviene hacerlo en su propio cambio y con esta evidencia citada.
 
 **6. Auditoría del port**
 
