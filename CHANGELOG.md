@@ -14,8 +14,9 @@ mistake in `Akf`.
   closed-form geometry that owes nothing to MATLAB: a one-layer cuboctahedron is 13 spheres,
   so `Ckf = 13 / (3/5 + 4*(12/13))^(3/2) = 1.4618643739859412`.
 - **The kf parabola sagged below zero** — measured over npo 6..2000 at delta = 1, the defect
-  put 944 of 998 npo values below zero somewhere in Df, starting at npo ~113. Corrected:
-  0 of 998, minimum +1.459. The "negative notch" the #433 solver documented as a property of
+  put 944 of the 998 npo values sampled (step 2) below zero somewhere in Df; corrected,
+  0 of 998, minimum +1.459. Sampling every integer instead: 1888 of 1995, and the first
+  npo with a negative band is 113 (114 on the step-2 grid). The "negative notch" the #433 solver documented as a property of
   the model was this defect; the 677 historical corpus failures converge now even without
   the full-range sweep #433 added as a safeguard.
 - **A unit test pinned the defect** — `test_prefactor_coefficients_match_matlab` asserted

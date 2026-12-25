@@ -721,10 +721,40 @@ mod tests {
         // not converge at all. Asserting equality here would pin a claim the
         // code never makes; what is pinned is that the binary image survives
         // the Scientific path.
+        // JD A-005: pin the numbers the comment above claims, not a band wide
+        // enough to hold any plausible answer. These are what the corrected
+        // engine solves for this fixture; under the old Ckf defect the
+        // prefactor at Df -> 3 was 13.70 and the analysis "converged"
+        // somewhere else entirely.
+        let df = out.results[0].fractal_dimension.expect("Scientific must solve");
+        let kf = out.results[0].prefactor.expect("Scientific must report kf");
         assert!(
-            out.results[0].prefactor.is_some_and(|kf| kf > 1.4 && kf < 3.0),
-            "kf must stay physical, got {:?}",
-            out.results[0].prefactor
+            (df - 2.657).abs() < 1e-3,
+            "Df should be 2.657 for this fixture, got {df}"
+        );
+        assert!(
+            (kf - 2.112).abs() < 1e-3,
+            "kf should be 2.112 for this fixture, got {kf}"
+        );
+
+        // And the other half of the claim: Presentation really does NOT
+        // converge here, because its 10..240 window clips the 0 and 255 the
+        // image is made of. If this ever starts converging, the comment
+        // above is wrong and must be rewritten rather than this line
+        // deleted.
+        let presentation = BatchInput {
+            images: vec![img],
+            pixels_per_100nm: vec![50.0],
+            input_variants: vec![ImageInputVariant::Presentation],
+            autocalibrate_dpo: false,
+            dpo_hint: 12.0,
+            algorithm: BatchAlgorithm::Granulated2012,
+        };
+        let otsu = analyze_batch(presentation).expect("presentation variant batch must run");
+        assert!(
+            otsu.results[0].fractal_dimension.is_none(),
+            "Presentation is expected not to converge on a clipped binary, got {:?}",
+            otsu.results[0].fractal_dimension
         );
     }
 

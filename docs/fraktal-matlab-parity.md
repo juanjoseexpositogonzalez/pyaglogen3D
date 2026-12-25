@@ -191,9 +191,10 @@ antes de lockear nada** (Fase 0).
   Mismo patrón que #450 pero en el otro sentido: en Akf el exponente sí
   envuelve el cociente, y copiar esa forma sin releer los paréntesis es
   justamente lo que produjo el fallo. Síntoma medible: con el defecto, 944
-  de 998 valores de npo (6..2000, delta = 1) tenían `kf < 0` en algún Df, y
-  el primer npo con banda negativa era 113; corregidos, 0 de 998, con un
-  mínimo de +1.459. La «negative notch» que el solver de #433 documentaba
+  de los 998 valores de npo muestreados (6..2000 con paso 2, delta = 1)
+  tenían `kf < 0` en algún Df — 1888 de 1995 si se muestrean todos los
+  enteros — y el primer npo con banda negativa era 113 (114 en la rejilla
+  de paso 2); corregidos, 0 de 998, con un mínimo de +1.459. La «negative notch» que el solver de #433 documentaba
   como propiedad del modelo era el síntoma de este error: los 677 casos
   históricos que fallaban convergen ahora **incluso sin** el barrido de
   rango completo que #433 añadió como salvaguarda. Evidencia completa en

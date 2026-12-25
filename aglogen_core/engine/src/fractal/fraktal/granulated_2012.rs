@@ -335,14 +335,23 @@ pub fn analyze_granulated_2012(
             // positive, so roots only exist where kf > 0 — no root can lie
             // in the kf < 0 band (round-1 JD-A-001). The harm the old
             // pre-cut did was subtler: df_min_valid was scanned from 3.0
-            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and the kf
-            // polynomial's negative notch (mid-range) left df_search_min
-            // ABOVE legitimate kf-positive roots on the low side. The
-            // corpus's 691 residual failures (all at np0 >= 125,
+            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and what looked
+            // like the kf polynomial's negative notch (mid-range) left
+            // df_search_min ABOVE legitimate kf-positive roots on the low
+            // side. The corpus's residual failures (all at np0 >= 125,
             // round-1 judge-verified) converged to roots in [1.84, 1.99]
-            // once this sweep saw them; a 1272-regime probe found NO
-            // parameter combo with two simultaneous roots — the root is
-            // unique, it was just hidden above the pre-cut's edge.
+            // once this sweep saw them.
+            //
+            // #493 UPDATE: that notch was never a property of the model.
+            // `Ckf` was being multiplied by sqrt(npo) (the exponent wrapped
+            // the whole quotient), which sagged the parabola below zero
+            // from npo ~113 upward. With Ckf corrected no npo in 6..2000
+            // goes negative, the historical failures converge WITH the
+            // pre-cut restored (677/677), and across the 7502-case corpus
+            // pre-cut and full sweep are bit-identical (max |dDf| = 0).
+            // This sweep is therefore no longer load-bearing; whether to
+            // retire it is a separate decision, with the evidence in
+            // docs/validation/493/.
             // Unphysical negative-kf results are still rejected after
             // the solve by the `result.kf <= 0.0` guard below; and a
             // no-sign-change fallback minimum is rejected by the
@@ -617,11 +626,10 @@ mod tests {
 
     /// Recover Ckf from the returned polynomial coefficients.
     ///
-    /// kf = Akf/2 - Bkf + Ckf/2, ... , c = 3*Akf - 3*Bkf + Ckf, so
-    /// Ckf = c - 3*Akf + 3*Bkf is exact in terms of the raw Akf/Bkf — but
-    /// those are not returned. The identity used here needs only the three
-    /// coefficients: 2*(a + b + c) = ... Instead, evaluate kf at Df = 3,
-    /// which IS Ckf by construction (kf(3) = 9a + 3b + c = Ckf).
+    /// `kf(3) = 9a + 3b + c = Ckf` by construction, so evaluating the
+    /// polynomial at Df = 3 returns the prefactor of the compact
+    /// cuboctahedron without needing the raw Akf/Bkf, which this function
+    /// does not return.
     fn ckf_from_coefficients(npo: f64, delta: f64) -> f64 {
         let (a, b, c) = calculate_prefactor_coefficients(npo, delta);
         calculate_kf(3.0, a, b, c)
@@ -630,8 +638,15 @@ mod tests {
     #[test]
     fn ckf_matches_cuboctahedron_geometry() {
         // #493, reference that owes nothing to MATLAB: a one-layer
-        // cuboctahedron is 13 spheres — one centre and 12 at distance dpo —
-        // so (dg/dpo)^2 = 3/5 + 4*(12/13) and Ckf = 13 / that^(3/2).
+        // cuboctahedron is 13 spheres — one centre and 12 at distance dpo.
+        //
+        // JD A-004: the convention matters, because `dg` is a DIAMETER of
+        // gyration, `dg = 2*Rg`. For these 13 spheres
+        //   Rg^2 = (3/20)*dpo^2 + (12/13)*dpo^2
+        // (the 3/20 is 3/5*a^2 with a = dpo/2, the sphere's own term), so
+        //   (dg/dpo)^2 = 4*Rg^2/dpo^2 = 3/5 + 4*(12/13) = 4.2923...
+        // Someone recomputing with Rg^2 instead of dg^2 gets 1.0731 and a
+        // Ckf of 11.69, and concludes the arbiter is wrong.
         let dg2: f64 = 3.0 / 5.0 + 4.0 * (12.0 / 13.0);
         let expected = 13.0 / dg2.powf(1.5);
         let measured = ckf_from_coefficients(13.0, 1.0);

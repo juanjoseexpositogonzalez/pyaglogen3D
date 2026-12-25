@@ -34,7 +34,7 @@ cruzada, no una fuente independiente: ambos evalúan el mismo texto.
 
 Para no depender de eso, tres de las pruebas nuevas no usan ninguna
 referencia externa: la geometría cerrada del cuboctaedro
-(`13 / (3/5 + 4·(12/13))^{3/2} = 1.4618643739859412`), el límite para npo
+(`13 / (3/5 + 4·(12/13))^{3/2} = 1.4618643739859412`; ojo a la convención: `dg = 2·Rg`, así que quien rehaga la cuenta con `Rg²` en vez de `dg²` obtiene 11.69 y creerá que el árbitro está mal), el límite para npo
 grande (`(10/3)·(25/42)^{3/2} = 1.5308`) y la positividad de `kf(Df)`. Si
 ejecutas el `.m` y algo difiere en más de 1e-10 relativo, la tabla está
 mal y la geometría cerrada es el árbitro.
@@ -79,9 +79,11 @@ tabla caso a caso está en `corpus_resumen.md`.
 
 **Recomendación, que no hemos ejecutado porque es decisión tuya:** la
 salvaguarda de rango completo que añadió #433 ya no tiene trabajo. En el
-grupo histórico, el pre-cut con la corrección da 677/677 igual que el
-barrido, y en los 17 ninguno de los dos encuentra nada. Si se retira,
-conviene hacerlo en su propio cambio y con esta evidencia citada.
+corpus completo de **7502 casos** se comprobó que, con la corrección,
+pre-cut y barrido dan resultados **bit-idénticos**: los mismos 19 fallos y
+máxima diferencia en Df de 0.0. En el grupo histórico el pre-cut da 677/677
+igual que el barrido, y en los 17 no encuentra nada ninguno de los dos. Si
+se retira, conviene hacerlo en su propio cambio y con esta evidencia citada.
 
 **6. Auditoría del port**
 

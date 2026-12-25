@@ -26,8 +26,15 @@ ellas no dependen de ninguna referencia externa:
     13 esferas, una central y 12 a distancia dpo, luego
     (dg/dpo)^2 = 3/5 + 4*(12/13) y Ckf = 13 / eso^(3/2). Es geometría
     cerrada: no pasa por el .m ni por este fichero.
+
+    CONVENCIÓN (importa): dg es un DIÁMETRO de giro, dg = 2*Rg. Para esas
+    13 esferas, Rg^2 = (3/20)*dpo^2 + (12/13)*dpo^2 — el 3/20 es 3/5*a^2
+    con a = dpo/2, el término de la propia esfera — y por tanto
+    (dg/dpo)^2 = 4*Rg^2/dpo^2 = 4.292307692307692. Quien rehaga la cuenta
+    con Rg^2 en vez de dg^2 obtiene 1.073076923076923 y un Ckf de
+    11.694914991887530, y concluirá que el árbitro está mal.
   - ckf_tends_to_its_closed_form_limit: para npo grande Ckf tiende a
-    (10/3)*(25/42)^(3/2) = 1.530787202004882.
+    (10/3)*(25/42)^(3/2) = 1.530787202004880.
   - kf_stays_positive_over_the_range: kf(Df) > 1.4 en npo 6..5000 y
     Df 1..3.
 
@@ -91,5 +98,5 @@ delta = 1): (dg/dpo)^2 = 4.292307692307692, Ckf = 13/4.292307692307692
 el motor calculaba (5.270826958180376).
 
 Límite para npo grande (delta = 1): el valor correcto tiende a
-1.530787202004882; medido 1.530720123196768 en npo = 1e6. El del motor
+1.530787202004880; medido 1.530720123196768 en npo = 1e6. El del motor
 crecía sin límite: 1530.7 en ese mismo punto.

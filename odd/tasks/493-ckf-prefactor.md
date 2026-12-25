@@ -51,9 +51,11 @@ Corregir el tercer coeficiente del prefactor del modelo Fraktal 2012
   crecía hasta 1530 en npo = 1e6). El informe del propietario era correcto
   en todo.
 
-- **L2 — censo del daño, medido:** con el defecto, 944 de 998 valores de npo
-  (6..2000, δ=1) tienen `kf < 0` en algún Df; corregido, 0 de 998, con
-  mínimo +1.459. El primer npo con banda negativa es **113**; el comentario
+- **L2 — censo del daño, medido:** con el defecto, 944 de los 998 valores de
+  npo muestreados (6..2000 con paso 2, δ=1) tienen `kf < 0` en algún Df;
+  corregido, 0 de 998, con mínimo +1.459. Muestreando todos los enteros:
+  1888 de 1995. El primer npo con banda negativa es **113** con paso 1 (114
+  en la rejilla de paso 2); el comentario
   de #433 dice «all at np0 >= 125». La hipótesis del propietario —que la
   «negative notch» era el síntoma y no una propiedad del modelo— quedó
   sostenida aquí y **confirmada** después por el corpus: los 677 casos
