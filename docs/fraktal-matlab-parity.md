@@ -182,6 +182,23 @@ antes de lockear nada** (Fase 0).
   veces, comprimiendo el rango de df reportado. Síntoma medible: el dominio
   de df del corpus cambió de [1.5931, 2.1229] a [1.3760, 2.1454] tras el fix
   (la df se «descomprimió»). Corregido y pineado.
+- **#493 → PR pendiente (bug Ckf, «exponente alrededor del cociente»)**: el
+  tercer coeficiente del prefactor es `Ckf = npo / (dg²/dpo²)^(3/2)`, y en
+  `buscafractal2012.m:26-32` el paréntesis del numerador cierra **antes** de
+  la división: el `^(3/2)` es del denominador. El port aplicaba `.powf(1.5)`
+  al cociente entero, calculando `npo^(3/2)/dg³` — el valor correcto
+  **multiplicado por √npo**, exactamente, porque ese numerador *es* npo.
+  Mismo patrón que #450 pero en el otro sentido: en Akf el exponente sí
+  envuelve el cociente, y copiar esa forma sin releer los paréntesis es
+  justamente lo que produjo el fallo. Síntoma medible: con el defecto, 944
+  de los 998 valores de npo muestreados (6..2000 con paso 2, delta = 1)
+  tenían `kf < 0` en algún Df — 1888 de 1995 si se muestrean todos los
+  enteros — y el primer npo con banda negativa era 113 (114 en la rejilla
+  de paso 2); corregidos, 0 de 998, con un mínimo de +1.459. La «negative notch» que el solver de #433 documentaba
+  como propiedad del modelo era el síntoma de este error: los 677 casos
+  históricos que fallaban convergen ahora **incluso sin** el barrido de
+  rango completo que #433 añadió como salvaguarda. Evidencia completa en
+  `docs/validation/493/`.
 - **#451 → PR #453 (rg geométrico)**: `apply_3d_correction_granulated`
   aplicaba la proyección 3D→2D de rg sin el factor √(3/2). Corregido bajo el
   flag `correction_3d` (default `False` en todas las capas; el batch no lo

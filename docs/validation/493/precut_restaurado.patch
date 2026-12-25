@@ -1,0 +1,45 @@
+diff --git a/aglogen_core/engine/src/fractal/fraktal/granulated_2012.rs b/aglogen_core/engine/src/fractal/fraktal/granulated_2012.rs
+index 50bb364..a4575f9 100644
+--- a/aglogen_core/engine/src/fractal/fraktal/granulated_2012.rs
++++ b/aglogen_core/engine/src/fractal/fraktal/granulated_2012.rs
+@@ -330,26 +330,21 @@ pub fn analyze_granulated_2012(
+                 (lhs - rhs, kf)
+             };
+ 
+-            // #433 A2: sweep the FULL [1, 3] range like buscafractal2012.m
+-            // (dfmat = 1:0.05:3). The objective's second term is strictly
+-            // positive, so roots only exist where kf > 0 — no root can lie
+-            // in the kf < 0 band (round-1 JD-A-001). The harm the old
+-            // pre-cut did was subtler: df_min_valid was scanned from 3.0
+-            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and the kf
+-            // polynomial's negative notch (mid-range) left df_search_min
+-            // ABOVE legitimate kf-positive roots on the low side. The
+-            // corpus's 691 residual failures (all at np0 >= 125,
+-            // round-1 judge-verified) converged to roots in [1.84, 1.99]
+-            // once this sweep saw them; a 1272-regime probe found NO
+-            // parameter combo with two simultaneous roots — the root is
+-            // unique, it was just hidden above the pre-cut's edge.
+-            // Unphysical negative-kf results are still rejected after
+-            // the solve by the `result.kf <= 0.0` guard below; and a
+-            // no-sign-change fallback minimum is rejected by the
+-            // `bracket_found` guard (the locked Phase-0 design: report
+-            // NoSignChange, never invent a root).
++            // #493 validation: pre-#445 pre-cut restored (the "sin barrido" run).
++            let mut df_min_valid = 3.0;
++            for i in 0..40 {
++                let test_df = 3.0 - 0.05 * (i as f64);
++                let test_kf = calculate_kf(test_df, akf, bkf, ckf);
++                if test_kf > 0.01 {
++                    df_min_valid = test_df;
++                } else {
++                    break; // Found where kf goes negative, stop
++                }
++            }
++            // Add small margin to ensure we're in positive kf region
++            let df_search_min = (df_min_valid + 0.05).min(2.5);
+             let solver = BisectionSolver::default();
+-            let result = solver.solve(objective, 1.0, 3.0);
++            let result = solver.solve(objective, df_search_min, 3.0);
+ 
+             // Capture diagnostic data from every bisection attempt (PYA-13)
+             last_bisection_iterations = result.iterations;
