@@ -66,6 +66,21 @@ So the negative notch of the kf polynomial — caused by the inflated `Ckf` —
 was the symptom, and the full-range sweep of #433 was carrying that class of
 failures rather than the prefactor being right.
 
+### `sin_barrido` over the WHOLE corpus (7 502 cases, closes the scope)
+
+The same pre-cut + fix run was repeated over **all 7 502 cases** (not only the
+677): **7 483 success / 19 failed — the same 19 cases as with the sweep — and
+max |Δdf| = 0.0 over the cases that converge in both**. With the corrected
+`Ckf` the pre-cut and the full sweep are bit-identical on the whole corpus, so
+the #433 safeguard has no work left anywhere in it (removal remains the
+owner's decision; the evidence covers the full corpus, not just the 677).
+
+Reproducibility files: `precut_restaurado.patch` (applies to `5d7494a`,
+restores the `df_min_valid` pre-cut) and `grupo_691_fallos_a1.csv` (the 679
+failures of the historical-A1 wheel `0d2d63a` on this corpus, 677 of them at
+`np0 >= 125` — the `grupo_691` derivation). `corpus_antes_despues.csv` carries
+the `*_sin_barrido` columns for all 7 502 rows.
+
 ### The 17 new failures
 
 Cases that converged with the inflated prefactor and fail honestly with the
@@ -106,10 +121,10 @@ completeness (`/tmp/corpus_493/analysis_*_batch` vs `analysis_develop.jsonl`).
 
 - **§3 `recalculo_fraktal_2012.csv` + `recalculo_resumen.md`** — BLOCKED: no
   Postgres with data locally (port 5433 connection refused), no dump, no
-  production credentials. Method ready: iterate `FraktalAnalysis` rows, rerun
-  `fraktal_granulated_2012` with the stored input and `5d7494a`, compare
-  `df/kf/npo/jf/estado`. Note from #493: `engine_version` is the constant
-  «0.1.0» and the batch route does not write it, so selection must be by date
-  + algorithm. Deltas to expect from the corpus: median ddf −0.088, dkf +0.207.
+  production credentials. `recalculo_resumen.md` records the BLOCKED status
+  and the ready method (select by date + algorithm, never by `engine_version`
+  which is the constant «0.1.0»); `recalculo_fraktal_2012.csv` does not exist
+  until a dump is available. Deltas to expect from the corpus: median ddf
+  −0.088, dkf +0.207.
 - **§6 `correo.md`** — drafted here (no verified mail tool in either session):
   the owner sends it to jjeg1979@gmail.com.
