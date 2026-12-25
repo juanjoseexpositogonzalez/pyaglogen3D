@@ -45,6 +45,9 @@ Sobre los 7 483 casos que convergen antes y después (ver
   máximo +1.649.
 - **Cambios de estado**: 17 casos pasan de `success` a `failed` (NoSignChange
   honesto: raíces que el prefactor inflado fabricaba; también fallan sin el
-  barrido), 0 al revés; 2 fallos legítimos `npo < npo_limit` permanecen.
+  barrido), 0 al revés. De los 2 fallos previos (ambos `npo < npo_limit`), uno
+  sigue siendo `npo < npo_limit` y el otro pasa a fallar por Df fuera de rango
+  (no_sign_change). Los 19 fallos tras el fix: 11 bisection + 7 Df fuera de
+  rango + 1 `npo < npo_limit`.
 
 No es cosmético: los análisis guardados cambian de verdad (colas de ±0.5).
