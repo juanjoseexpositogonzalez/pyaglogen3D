@@ -17,8 +17,9 @@ mistake in `Akf`.
   put 944 of the 998 npo values sampled (step 2) below zero somewhere in Df; corrected,
   0 of 998, minimum +1.459. Sampling every integer instead: 1888 of 1995, and the first
   npo with a negative band is 113 (114 on the step-2 grid). The "negative notch" the #433 solver documented as a property of
-  the model was this defect; the 677 historical corpus failures converge now even without
-  the full-range sweep #433 added as a safeguard.
+  the model was this defect; the 677-case reconstruction of the historical failure group converges
+  now even without the full-range sweep #433 added as a safeguard — and across
+  the whole 7502-case corpus the pre-cut and the sweep are bit-identical.
 - **A unit test pinned the defect** — `test_prefactor_coefficients_match_matlab` asserted
   Akf and Bkf of the `.m` with `Ckf` multiplied by sqrt(6), and its comment claimed MATLAB
   provenance. Replaced with corrected values and an honest note about where they come from.

@@ -117,5 +117,7 @@ Un saludo.
 ---
 
 **Adjuntos:** `referencia_matlab.txt`, `corpus_antes_despues.csv`,
-`corpus_691_sin_barrido.csv`, `recalculo_fraktal_2012.csv` (pendiente),
-`recalculo_resumen.md` (pendiente), `trazabilidad.md`, `auditoria_port.md`.
+`corpus_691_sin_barrido.csv`, `corpus_resumen.md`, `grupo_691_fallos_a1.csv`,
+`precut_restaurado.patch`, `recalculo_resumen.md`, `trazabilidad.md` y
+`auditoria_port.md`. Falta `recalculo_fraktal_2012.csv`, que depende del
+acceso a los datos (ver punto 4).

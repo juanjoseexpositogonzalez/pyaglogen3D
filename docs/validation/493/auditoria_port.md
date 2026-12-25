@@ -25,7 +25,7 @@ corregido) y 1 diferencia reseñable que NO es un error del port.**
 | `granulated_2012.rs:217-218` — `Azp`, `Bzp` | `buscafractal2012.m:41` | Correcto | Ninguna |
 | `granulated_2012.rs:219` — `zp(df)` | `buscafractal2012.m:85` (y 48, 55, 64) | Correcto, incluido el exponente anidado `(((df-1)/2)^m)` | Ninguna — ver la nota de abajo |
 | `granulated_2012.rs:328-329` — objetivo | `buscafractal2012.m:49, 56, 65` (el que gobierna la bisección; la línea 86 es el `fun` del `fminbnd` de respaldo, con la misma forma) | Correcto: en el `.m` el paréntesis envuelve el cociente, `(Ap/Apo)^zp` | Ninguna |
-| `granulated_2012.rs:373` — `npo` tras converger | `buscafractal2012.m` (`npodf=kfc*(dp/dpo)^dfc`) | Correcto | Ninguna |
+| `granulated_2012.rs:382` — `npo` tras converger | `buscafractal2012.m` (`npodf=kfc*(dp/dpo)^dfc`) | Correcto | Ninguna |
 | `voxel_2018.rs:22` — `Akf` | `buscafractal2018.m:10` | Correcto: `1/(2*((1/6*(1/2+1/nvox^2))^(1/2)))` | Ninguna |
 | `voxel_2018.rs:46,48` — `Azp`, `Bzp` | `buscafractal2018.m:16,18` | Correcto | Ninguna |
 | `voxel_2018.rs:124-125` — objetivo | `buscafractal2018.m:54` | Correcto: `(Ap/(lvox^2))^zp`, el paréntesis envuelve el cociente | Ninguna |

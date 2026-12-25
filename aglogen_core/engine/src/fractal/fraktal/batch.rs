@@ -750,11 +750,11 @@ mod tests {
             dpo_hint: 12.0,
             algorithm: BatchAlgorithm::Granulated2012,
         };
-        let otsu = analyze_batch(presentation).expect("presentation variant batch must run");
+        let presentation_out = analyze_batch(presentation).expect("presentation variant batch must run");
         assert!(
-            otsu.results[0].fractal_dimension.is_none(),
+            presentation_out.results[0].fractal_dimension.is_none(),
             "Presentation is expected not to converge on a clipped binary, got {:?}",
-            otsu.results[0].fractal_dimension
+            presentation_out.results[0].fractal_dimension
         );
     }
 
