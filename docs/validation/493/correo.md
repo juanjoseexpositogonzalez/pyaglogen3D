@@ -54,19 +54,46 @@ ejecutando el wheel histórico y quedándose con los fallos con np0 ≥ 125.
 
 **4. Recálculo de los análisis guardados**
 
-**Bloqueado.** No hay PostgreSQL accesible en esta máquina (conexión
-rechazada), ni volcado, ni credenciales de producción. La metodología queda
-escrita para ejecutarla en cuanto haya un volcado.
+**Hecho**, con el acceso que diste al servidor. Resultados en
+`recalculo_fraktal_2012.csv` (una fila por imagen) y `recalculo_resumen.md`.
 
-Lo que sí se puede decir del tamaño del cambio, medido sobre el corpus de
-7502 casos: la mediana de la variación de `df` es **−0.088** (p5 −0.402,
-p95 +0.243) y la de `kf` **+0.207** (p5 −0.498, p95 +1.297). No es
-cosmético: los resultados guardados cambian de verdad.
+Primero, un aviso sobre el alcance: **la tabla `fraktal_analyses` está vacía
+en producción (0 filas)**. Lo que existe y está afectado son **247 lotes
+`granulated_2012`: 7922 imágenes en 23 proyectos**. De ellas, **1816 nunca
+convergieron**, y van contadas en todos los porcentajes de abajo. El lote
+`voxel_2018` (84 imágenes) no está afectado.
+
+Antes de medir nada se comprobó que el montaje reproduce lo que tienes
+guardado, **y la primera vez falló**: reproducía las 420 imágenes de
+simulación pero solo 4 de las 7502 externas. El motivo resultó ser que tus
+lotes externos se calcularon el 9 y 10 de diciembre, y tres correcciones
+posteriores (#450, #449 y #451) entraron el 16 y 17. Reconstruido el motor
+tal como estaba el 10 de diciembre, reproduce las **7502 de 7502 exactas**.
+Con eso, **las 7922 filas guardadas quedan reproducidas al dígito** y la
+comparación significa algo.
+
+Eso obliga a separar los efectos, porque mezclarlos te daría una cifra
+falsa. **Lo que cambia por la corrección de `Ckf` sola** (mismo motor, una
+línea de diferencia): la mediana de `df` se mueve **−0.109** (p5 −0.417,
+p95 +0.216). **Ninguna imagen queda igual y ninguno de los 246 lotes queda
+intacto**; el 70 % cambia más de 0.1. El `kf` corregido cae en una banda
+estrecha, **[1.87, 2.18]**, frente a [0.23, 8.14] sin la corrección.
+
+Un matiz que conviene no exagerar: en el corpus sintético el defecto producía
+`kf` **negativos** en 944 de 998 casos, pero **en tus datos reales no hay ni
+un solo `kf` negativo**. Aquí el daño es un desplazamiento de `df` y `kf`, no
+un cambio de signo.
 
 **5. Cambios de estado**
 
-Sobre el corpus de 7502 casos: **17 pasan de converger a no converger, y
-ninguno al revés**.
+En tus datos de producción, separando de nuevo las causas: **la corrección de
+`Ckf` hace converger 193 imágenes que hoy no convergen, y deja de converger
+7**. Las otras tres correcciones ya fusionadas aportan +1038 y −19. Lo digo
+así de separado a propósito: si se lee «1216 imágenes pasan a converger» y se
+le atribuye a esta incidencia, el error son 1038 imágenes.
+
+Sobre el corpus sintético de 7502 casos: **17 pasan de converger a no
+converger, y ninguno al revés**.
 
 Se ejecutaron también sin el barrido, que es lo que decide si son una
 pérdida o una limpieza: **0 de 17 convergen** (11 «Bisection method failed
@@ -101,8 +128,15 @@ propagar un fallo. Decisión tuya.
 
 **7. Lo que queda pendiente**
 
-- **Recálculo de la base de datos (§3)**: bloqueado por falta de volcado o
-  acceso. Hace falta que lo proporciones.
+- **Recálculo de la base de datos (§3)**: hecho (punto 4). **No se ha escrito
+  nada en producción**: todo se hizo sobre una copia de solo lectura, y los
+  temporales que se dejaron en el servidor ya están borrados. **Recalcular o
+  no los 247 lotes guardados, y con qué aviso a quien los consulte, es
+  decisión tuya.**
+- **Producción está desplegando `develop`, no `main`.** Se vio al reproducir:
+  los lotes del 23 de diciembre llevan cambios que nunca llegaron a `main`.
+  Conviene que lo confirmes, porque si es así `main` no describe lo que corre
+  en el servidor.
 - **Valores de MATLAB/Octave (§1)**: bloqueado por no tener ninguno de los
   dos instalados. Si prefieres que se instale Octave, se hace.
 - **Este correo**: enviado a mano por no haber herramienta de correo.
@@ -118,6 +152,6 @@ Un saludo.
 
 **Adjuntos:** `referencia_matlab.txt`, `corpus_antes_despues.csv`,
 `corpus_691_sin_barrido.csv`, `corpus_resumen.md`, `grupo_691_fallos_a1.csv`,
-`precut_restaurado.patch`, `recalculo_resumen.md`, `trazabilidad.md` y
-`auditoria_port.md`. Falta `recalculo_fraktal_2012.csv`, que depende del
-acceso a los datos (ver punto 4).
+`precut_restaurado.patch`, `recalculo_resumen.md`,
+**`recalculo_fraktal_2012.csv`** (7922 filas, una por imagen),
+`trazabilidad.md` y `auditoria_port.md`.
