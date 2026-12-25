@@ -175,7 +175,7 @@ def _analyze_case(case, cache_dir, initial_dpo, only):
                 correction_3d=True, pixel_min=PIXEL_MIN, pixel_max=PIXEL_MAX,
                 npo_limit=NPO_LIMIT, escala=ESCALA,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             continue
         if r.status == "success" and r.npo_visual > 0 and r.npo > 0:
             align = abs(r.npo - r.npo_visual) / r.npo_visual
