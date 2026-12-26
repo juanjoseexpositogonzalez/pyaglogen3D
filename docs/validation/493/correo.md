@@ -66,18 +66,20 @@ convergieron**, y van contadas en todos los porcentajes de abajo. El lote
 Antes de medir nada se comprobó que el montaje reproduce lo que tienes
 guardado, **y la primera vez falló**: reproducía las 420 imágenes de
 simulación pero solo 4 de las 7502 externas. El motivo resultó ser que tus
-lotes externos se calcularon el 9 y 10 de diciembre, y tres correcciones
-posteriores (#450, #449 y #451) entraron el 16 y 17. Reconstruido el motor
-tal como estaba el 10 de diciembre, reproduce las **7502 de 7502 exactas**.
-Con eso, **las 7922 filas guardadas quedan reproducidas al dígito** y la
-comparación significa algo.
+lotes externos se calcularon el 9 y 10 de diciembre, y el motor cambió varias
+veces después. Reconstruido el motor tal como estaba el 10 de diciembre,
+reproduce **6106 de 6106 valores guardados** y **7922 de 7922 estados**
+(las otras 1816 imágenes nunca convergieron: no tienen valor que comparar,
+solo estado). Con eso la comparación significa algo.
 
-Eso obliga a separar los efectos, porque mezclarlos te daría una cifra
-falsa. **Lo que cambia por la corrección de `Ckf` sola** (mismo motor, una
-línea de diferencia): la mediana de `df` se mueve **−0.109** (p5 −0.417,
-p95 +0.216). **Ninguna imagen queda igual y ninguno de los 246 lotes queda
-intacto**; el 70 % cambia más de 0.1. El `kf` corregido cae en una banda
-estrecha, **[1.87, 2.18]**, frente a [0.23, 8.14] sin la corrección.
+Eso obliga a separar los efectos, porque mezclarlos da una cifra falsa. Para
+no adjudicar a ojo, se recalculó también con un motor intermedio y cada
+cambio se midió por separado. **Lo que cambia por la corrección de `Ckf`
+sola** (mismo motor, una línea de diferencia): `df` se mueve una media de
+**−0.106** y una mediana de **−0.109** (p5 −0.417, p95 +0.216). **Ninguna
+imagen queda igual, y de tus 247 lotes ninguno queda intacto**; el 70 %
+cambia más de 0.1. El `kf` corregido cae en una banda estrecha, **[1.87,
+2.18]**, frente a [0.23, 8.14] sin la corrección.
 
 Un matiz que conviene no exagerar: en el corpus sintético el defecto producía
 `kf` **negativos** en 944 de 998 casos, pero **en tus datos reales no hay ni
@@ -86,11 +88,20 @@ un cambio de signo.
 
 **5. Cambios de estado**
 
-En tus datos de producción, separando de nuevo las causas: **la corrección de
-`Ckf` hace converger 193 imágenes que hoy no convergen, y deja de converger
-7**. Las otras tres correcciones ya fusionadas aportan +1038 y −19. Lo digo
-así de separado a propósito: si se lee «1216 imágenes pasan a converger» y se
-le atribuye a esta incidencia, el error son 1038 imágenes.
+En tus datos de producción, separando las causas con el motor intermedio:
+**la corrección de `Ckf` hace converger 193 imágenes que hoy no convergen, y
+deja de converger 7**.
+
+Si redespliegas, en total pasarán a converger **1216** imágenes. De esas,
+**179 son mérito exclusivo de esta corrección** y **1037 ya convergen sin
+ella**: 944 gracias al barrido completo que trajo #433 —tu hipótesis sobre la
+«negative notch»— y 93 a #450/#449/#451. Lo digo así de separado a propósito:
+si alguien lee «1216 imágenes pasan a converger» y se lo apunta a esta
+incidencia, se equivoca en 1037.
+
+De las que siguen sin converger tras la corrección (**611**), 583 es porque
+no hay cambio de signo en el rango —no hay raíz que encontrar— y 28 porque el
+número de partículas primarias queda bajo el umbral mínimo.
 
 Sobre el corpus sintético de 7502 casos: **17 pasan de converger a no
 converger, y ninguno al revés**.
