@@ -43,14 +43,29 @@ La comprobación **se deriva fila a fila** en el CSV (columna
 motor lo calculó (`motor_que_reproduce`). No es una etiqueta asignada por
 variante: una fila que no reprodujera saldría marcada `NO`.
 
-### Dos hallazgos colaterales que el propietario debe conocer
+### Un hallazgo colateral, y una afirmación anterior que era falsa
 
-1. **Producción despliega `develop`, no `main`.** #449/#450/#451 están en
-   `develop` y **no** en `main`; los lotes del 23 de diciembre los llevan
-   dentro. `main` no describe lo que corre en el VPS.
-2. **`engine_version` no permitió saber qué motor calculó cada fila**: es la
+1. **`engine_version` no permitió saber qué motor calculó cada fila**: es la
    constante `0.1.0` (ya documentado en `trazabilidad.md`). La atribución
    obligó a reconstruir motores históricos.
+2. **Corrección (2026-12-26): producción despliega `main`, no `develop`.**
+   Una versión anterior de este documento afirmaba lo contrario. Era falso, y
+   se comprobó **inspeccionando el VPS**: el árbol desplegado en
+   `/etc/easypanel/projects/pyaglogen/*/code` tiene
+   `granulated_2012.rs` con sha1 `c71ece8b`, el mismo que `origin/main`
+   (`fb7b85f`), y **no** contiene `docs/validation/493/`, que solo existe en
+   `develop`.
+
+   El error tenía dos causas, y las dos son del mismo tipo que este informe
+   denuncia en otros sitios: la ascendencia se comprobó contra el ref **local**
+   `main`, desactualizado en `729b36b` (14 de diciembre), cuando `origin/main`
+   sí contiene #449/#450/#451; y el argumento de apoyo —que los lotes del 23
+   de diciembre reproducen con `341bbe6`— **no distingue** `main` de `develop`,
+   porque ese fichero es byte-idéntico en ambas ramas. Se infirió de una
+   evidencia que no discriminaba.
+
+   Nada de lo medido en este informe depende de esa afirmación: la
+   reproducción se validó por commit y por huella del binario, no por rama.
 
 ## 2. Atribución por medición, no por adjudicación
 

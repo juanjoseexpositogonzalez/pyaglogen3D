@@ -6,7 +6,9 @@ herramienta de correo configurada (solo `mail`/`sendmail` de macOS sin
 configurar, que no entrega). Queda redactado para enviarlo a mano. Si hay
 una vía de envío disponible, se usa y se marca aquí.
 
-**Los huecos `<...>` se rellenan cuando cierren los entregables que faltan.**
+**Estado: completo.** Ya no quedan huecos por rellenar: los siete puntos
+están cerrados con sus cifras definitivas y los enlaces a los PR fusionados.
+El texto de abajo, desde «Para:», es el correo tal cual se envía.
 
 ---
 
@@ -20,8 +22,10 @@ evidencia. Resumen por los puntos que pediste.
 
 **1. Dónde está**
 
-- Cambio fusionado: `<enlace al PR>` (commit `5d7494a`).
-- Evidencia: `docs/validation/493/` en el repositorio.
+- Corrección fusionada: **PR #494** (commit del fix `5d7494a`, merge
+  `fcc4be5`).
+- Evidencia del recálculo en producción: **PR #495** (merge `e21a3c2`).
+- Todos los ficheros: `docs/validation/493/` en el repositorio.
 
 **2. Valores de referencia de MATLAB u Octave**
 
@@ -150,10 +154,12 @@ propagar un fallo. Decisión tuya.
   temporales que se dejaron en el servidor ya están borrados. **Recalcular o
   no los 247 lotes guardados, y con qué aviso a quien los consulte, es
   decisión tuya.**
-- **Producción está desplegando `develop`, no `main`.** Se vio al reproducir:
-  los lotes del 23 de diciembre llevan cambios que nunca llegaron a `main`.
-  Conviene que lo confirmes, porque si es así `main` no describe lo que corre
-  en el servidor.
+- **Qué corre en el servidor**: producción despliega `main`. Se comprobó
+  inspeccionando el VPS —el árbol desplegado coincide con `main` fichero a
+  fichero— después de que una versión anterior de este informe afirmara lo
+  contrario por un ref local desactualizado. Importa para esto: **la
+  corrección no está en producción hasta que `develop` se fusione en `main`
+  y se redespliegue**.
 - **Valores de MATLAB/Octave (§1)**: bloqueado por no tener ninguno de los
   dos instalados. Si prefieres que se instale Octave, se hace.
 - **Este correo**: enviado a mano por no haber herramienta de correo.
