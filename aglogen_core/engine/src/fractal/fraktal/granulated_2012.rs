@@ -176,7 +176,20 @@ fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
         + (4.0 * in_val.powi(2) - 12.0 * in_val + 8.0) * alfa(delta, 9.0)
         + 6.0 * (in_val - 1.0).powi(2) * alfa(delta, 8.0);
 
-    let ckf = (ckf_numer / ((ckf_denom_part1 + ckf_denom_part2) / ckf_denom_part3)).powf(1.5);
+    // #493: (dg/dpo)^2 of the compact cuboctahedron.
+    //
+    // buscafractal2012.m:26-32 reads `Ckf = npo / (dg2)^(3/2)`: the
+    // numerator's parenthesis closes BEFORE the division, so the exponent
+    // belongs to the denominator alone. The port applied `.powf(1.5)` to
+    // the whole quotient, which computes npo^(3/2)/dg^3 — the right value
+    // times sqrt(npo), exactly, because `ckf_numer` IS npo.
+    //
+    // What it cost: Ckf grew without bound (1530 at npo = 1e6 against a
+    // limit of 1.5308), the kf parabola sagged through zero from npo ~113
+    // upward, and the #433 solver documented that sag as a "negative
+    // notch" of the model. Same family as #450 on Akf.
+    let ckf_dg2 = (ckf_denom_part1 + ckf_denom_part2) / ckf_denom_part3;
+    let ckf = ckf_numer / ckf_dg2.powf(1.5);
 
     // Convert to polynomial coefficients: kf = akf*df² + bkf*df + ckf
     let akf_coef = akf / 2.0 - bkf + ckf / 2.0;
@@ -322,14 +335,23 @@ pub fn analyze_granulated_2012(
             // positive, so roots only exist where kf > 0 — no root can lie
             // in the kf < 0 band (round-1 JD-A-001). The harm the old
             // pre-cut did was subtler: df_min_valid was scanned from 3.0
-            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and the kf
-            // polynomial's negative notch (mid-range) left df_search_min
-            // ABOVE legitimate kf-positive roots on the low side. The
-            // corpus's 691 residual failures (all at np0 >= 125,
+            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and what looked
+            // like the kf polynomial's negative notch (mid-range) left
+            // df_search_min ABOVE legitimate kf-positive roots on the low
+            // side. The corpus's residual failures (all at np0 >= 125,
             // round-1 judge-verified) converged to roots in [1.84, 1.99]
-            // once this sweep saw them; a 1272-regime probe found NO
-            // parameter combo with two simultaneous roots — the root is
-            // unique, it was just hidden above the pre-cut's edge.
+            // once this sweep saw them.
+            //
+            // #493 UPDATE: that notch was never a property of the model.
+            // `Ckf` was being multiplied by sqrt(npo) (the exponent wrapped
+            // the whole quotient), which sagged the parabola below zero
+            // from npo ~113 upward. With Ckf corrected no npo in 6..2000
+            // goes negative, the historical failures converge WITH the
+            // pre-cut restored (677/677), and across the 7502-case corpus
+            // pre-cut and full sweep are bit-identical (max |dDf| = 0).
+            // This sweep is therefore no longer load-bearing; whether to
+            // retire it is a separate decision, with the evidence in
+            // docs/validation/493/.
             // Unphysical negative-kf results are still rejected after
             // the solve by the `result.kf <= 0.0` guard below; and a
             // no-sign-change fallback minimum is rejected by the
@@ -547,42 +569,126 @@ mod tests {
 
     #[test]
     fn test_prefactor_coefficients_match_matlab() {
-        // #450: Akf = npo * (X/denom)^(-1/2) with X NOT containing npo
-        // (buscafractal2012.m:13). The pre-fix engine multiplied npo twice
-        // (npo*(npo*X/den)) = Akf_matlab / sqrt(npo), which compressed the
-        // fitted Df toward ~2. Reference values from the verbatim MATLAB
-        // port at npo=6, delta=1 (prefactor_coeffs).
+        // #493: these reference values are the CORRECTED ones. The previous
+        // set pinned the defect: it reproduced Akf and Bkf of the .m but
+        // Ckf multiplied by sqrt(npo), because the port applied `^(3/2)` to
+        // the whole quotient while buscafractal2012.m:26-32 closes the
+        // numerator's parenthesis BEFORE the division — the exponent is the
+        // denominator's alone. The old comment claimed MATLAB provenance;
+        // the numbers came from a port that already carried the bug.
+        //
+        // Provenance of what follows, stated plainly because the acceptance
+        // criterion asked for it: there is no MATLAB or Octave on this
+        // machine, so these were obtained by evaluating the TEXT of
+        // buscafractal2012.m with its own precedence rules, and they agree
+        // digit for digit with the values the issue reporter computed
+        // independently. The tests below (`ckf_matches_cuboctahedron_geometry`,
+        // `ckf_tends_to_its_closed_form_limit`, `kf_stays_positive_over_the_range`)
+        // do NOT depend on that evaluation at all: they check closed-form
+        // geometry and a limit, which is the stronger guarantee.
         let (akf, bkf, ckf) = calculate_prefactor_coefficients(6.0, 1.0);
         assert!(
-            (akf - 0.9208424422081749).abs() < 1e-12,
-            "akf={akf} (MATLAB 0.9208424422081749)"
+            (akf - -0.1402891926587807).abs() < 1e-12,
+            "akf={akf} (expected -0.1402891926587807)"
         );
         assert!(
-            (bkf - -2.746725957002724).abs() < 1e-12,
-            "bkf={bkf} (MATLAB -2.746725957002724)"
+            (bkf - 0.43666894759814356).abs() < 1e-12,
+            "bkf={bkf} (expected 0.43666894759814356)"
         );
         assert!(
-            (ckf - 3.539004236955031).abs() < 1e-12,
-            "ckf={ckf} (MATLAB 3.539004236955031)"
+            (ckf - 1.4167409672211198).abs() < 1e-12,
+            "ckf={ckf} (expected 1.4167409672211198)"
         );
 
         // delta=1 zeroes gamma (and alfa/beta become 1 for every J), so the
         // delta=1 pin above cannot catch a mis-parenthesized gamma term.
-        // Pin the production default delta=1.1 (params.rs:60) too — values
-        // from the verbatim MATLAB port prefactor_coeffs(100, 1.1).
+        // Pin the production default delta=1.1 (params.rs:60) too.
         let (akf11, bkf11, ckf11) = calculate_prefactor_coefficients(100.0, 1.1);
         assert!(
-            (akf11 - 8.60983070911604).abs() < 1e-12,
+            (akf11 - -0.2267185341321144).abs() < 1e-12,
             "akf(100,1.1)={akf11}"
         );
         assert!(
-            (bkf11 - -25.573391381528275).abs() < 1e-12,
+            (bkf11 - 0.936256348216185).abs() < 1e-12,
             "bkf(100,1.1)={bkf11}"
         );
         assert!(
-            (ckf11 - 18.868473858647484).abs() < 1e-12,
+            (ckf11 - 1.1953753721511753).abs() < 1e-12,
             "ckf(100,1.1)={ckf11}"
         );
+
+        // The case the .m's own comment carries, with delta != 1.
+        let (a253, b253, c253) = calculate_prefactor_coefficients(253.0, 1.1);
+        assert!((a253 - -0.22225713216862475).abs() < 1e-12, "akf(253,1.1)={a253}");
+        assert!((b253 - 0.9307308583032898).abs() < 1e-12, "bkf(253,1.1)={b253}");
+        assert!((c253 - 1.1966732051305862).abs() < 1e-12, "ckf(253,1.1)={c253}");
+    }
+
+    /// Recover Ckf from the returned polynomial coefficients.
+    ///
+    /// `kf(3) = 9a + 3b + c = Ckf` by construction, so evaluating the
+    /// polynomial at Df = 3 returns the prefactor of the compact
+    /// cuboctahedron without needing the raw Akf/Bkf, which this function
+    /// does not return.
+    fn ckf_from_coefficients(npo: f64, delta: f64) -> f64 {
+        let (a, b, c) = calculate_prefactor_coefficients(npo, delta);
+        calculate_kf(3.0, a, b, c)
+    }
+
+    #[test]
+    fn ckf_matches_cuboctahedron_geometry() {
+        // #493, reference that owes nothing to MATLAB: a one-layer
+        // cuboctahedron is 13 spheres — one centre and 12 at distance dpo.
+        //
+        // JD A-004: the convention matters, because `dg` is a DIAMETER of
+        // gyration, `dg = 2*Rg`. For these 13 spheres
+        //   Rg^2 = (3/20)*dpo^2 + (12/13)*dpo^2
+        // (the 3/20 is 3/5*a^2 with a = dpo/2, the sphere's own term), so
+        //   (dg/dpo)^2 = 4*Rg^2/dpo^2 = 3/5 + 4*(12/13) = 4.2923...
+        // Someone recomputing with Rg^2 instead of dg^2 gets 1.0731 and a
+        // Ckf of 11.69, and concludes the arbiter is wrong.
+        let dg2: f64 = 3.0 / 5.0 + 4.0 * (12.0 / 13.0);
+        let expected = 13.0 / dg2.powf(1.5);
+        let measured = ckf_from_coefficients(13.0, 1.0);
+        assert!(
+            (measured - expected).abs() < 1e-12,
+            "Ckf(13, 1) = {measured}, closed-form geometry says {expected}"
+        );
+        // And the number itself, so a refactor cannot drift both sides.
+        assert!((measured - 1.4618643739859412).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ckf_tends_to_its_closed_form_limit() {
+        // For large npo the prefactor tends to (10/3)*(25/42)^(3/2).
+        // The defect made it grow as sqrt(npo) instead — 1530 at npo = 1e6.
+        let limit: f64 = (10.0 / 3.0) * (25.0_f64 / 42.0).powf(1.5);
+        let measured = ckf_from_coefficients(1.0e6, 1.0);
+        assert!(
+            (measured - limit).abs() < 1.0e-3,
+            "Ckf(1e6, 1) = {measured}, limit is {limit}"
+        );
+    }
+
+    #[test]
+    fn kf_stays_positive_over_the_range() {
+        // THE test that would have caught #493. With the defect the kf
+        // parabola sagged through zero from npo ~113 upward (measured), so
+        // a whole band of Df had kf < 0 — which the #433 solver then
+        // documented as a "negative notch" of the model.
+        for npo in [6.0, 13.0, 50.0, 113.0, 125.0, 300.0, 1000.0, 5000.0] {
+            for delta in [1.0, 1.1] {
+                let (a, b, c) = calculate_prefactor_coefficients(npo, delta);
+                for i in 0..=200 {
+                    let df = 1.0 + 0.01 * f64::from(i);
+                    let kf = calculate_kf(df, a, b, c);
+                    assert!(
+                        kf > 1.4,
+                        "kf({df}) = {kf} for npo={npo}, delta={delta} — the prefactor must stay physical"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
