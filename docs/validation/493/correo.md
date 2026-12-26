@@ -6,7 +6,9 @@ herramienta de correo configurada (solo `mail`/`sendmail` de macOS sin
 configurar, que no entrega). Queda redactado para enviarlo a mano. Si hay
 una vía de envío disponible, se usa y se marca aquí.
 
-**Los huecos `<...>` se rellenan cuando cierren los entregables que faltan.**
+**Estado: completo.** Ya no quedan huecos por rellenar: los siete puntos
+están cerrados con sus cifras definitivas y los enlaces a los PR fusionados.
+El texto de abajo, desde «Para:», es el correo tal cual se envía.
 
 ---
 
