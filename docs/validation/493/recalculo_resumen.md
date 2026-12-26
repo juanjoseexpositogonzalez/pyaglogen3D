@@ -54,18 +54,32 @@ variante: una fila que no reprodujera saldría marcada `NO`.
 
 ## 2. Atribución por medición, no por adjudicación
 
-El intervalo `8f66ec6 → 341bbe6` **no contiene solo** #449/#450/#451: también
-entraron **#433 A1/A2** (calibración por imagen, barrido completo del rango de
-Df y rechazo de raíces *fallback*) y los estimadores aditivos de #467/#334.
-Para no adjudicar efectos a quien no los causó, se recalculó también con un
-**motor intermedio** (`650e047`, posterior a #433 A1/A2 y anterior a
-#450/#449/#451), y cada tramo se mide por separado:
+El intervalo `8f66ec6 → 341bbe6` **no contiene solo** #449/#450/#451. Todo lo
+que cambió el motor en esa ventana, enumerado entero y no solo lo que
+conviene a la tesis:
+
+- **#433 A1/A2** (`97bd1cb`, `e13edf7`, `0d0c483`, `fac12c2`, `650e047`):
+  calibración de `dpo` por imagen, barrido completo del rango de Df y rechazo
+  de raíces *fallback*.
+- **#450** (`f2c12cf`), **#449** (`6477c0e`, `acb68d3`) y **#451** (`7f200da`,
+  `bf7fc1c`): prefactor `Akf`, npo corregido por oclusión y Rg isótropo.
+- **#467, #334 y #333** (`f75e95b`, `8718864`, `8d49431`, `42af881`,
+  `03ca988`): estimadores PH₀/Ahlfors, dimensión de correlación, sandbox y
+  lacunaridad.
+
+Para no adjudicar efectos a quien no los causó se recalculó con **dos motores
+intermedios** (`650e047` y `83305fa`) y cada tramo se mide por separado:
 
 | Tramo | Qué contiene | Rescata | Pierde | Δ Df en las que ya convergían |
 | --- | --- | --- | --- | --- |
 | `8f66ec6 → 650e047` | **#433 A1/A2** | **+992** | 0 | 17 filas, \|Δ\| = 1.2e-05 |
-| `650e047 → 341bbe6` | #450/#449/#451 (+#467/#334) | +94 | −67 | 7024 filas, mediana −0.0018 |
+| `650e047 → 83305fa` | #450/#449/#451 | +94 | −67 | 7024 filas, mediana −0.0018 |
+| `83305fa → 341bbe6` | #467/#334/#333 | 0 | 0 | **0 filas: efecto nulo medido** |
 | `341bbe6 → fcc4be5` | **el fix de `Ckf`** | **+193** | −7 | 7118 filas, mediana **−0.109** |
+
+Que los estimadores de #467/#334/#333 no tocan la ruta granulada **no se
+supone: se midió** — 0 diferencias en 7125 imágenes comparables y ninguna
+transición de convergencia.
 
 Lo que esto corrige de la versión anterior de este documento: **los rescates
 no son de #449/#450/#451, son de #433** (su barrido completo encuentra raíces
@@ -83,9 +97,11 @@ antes y después:
 | Δ kf | **+0.330** | +0.276 | −0.591 | +1.326 | 1.798 |
 
 **Ninguna imagen queda igual.** De los 247 lotes, 246 tienen alguna imagen
-comparable y **ninguno queda intacto**; el lote restante (`76db94b5`, 31
-imágenes) no tiene ninguna imagen comparable porque no converge ni antes ni
-después. Materialidad: \|Δ Df\| > 0.05 en el **85.6 %**, > 0.1 en el
+comparable y **ninguno queda intacto**. El lote restante (`76db94b5`, 31
+imágenes) no tiene ninguna imagen **comparable** —comparar exige que converja
+a los dos lados—, pero eso no significa que no converja nunca: su imagen
+`3807` **sí converge antes del fix** (Df 2.8954) y es **una de las 7 que el
+fix hace perder**. Materialidad: \|Δ Df\| > 0.05 en el **85.6 %**, > 0.1 en el
 **70.4 %**, > 0.3 en el **21.0 %**.
 
 Por tramo de npo, **bandeado con el npo recalculado** (`npo_antes`) y no con
@@ -116,12 +132,41 @@ todos los tramos** y se atenúa al crecer el agregado.
 
 De las **1216** imágenes que hoy no tienen Df y lo tendrían tras redesplegar,
 **179 son mérito exclusivo del fix de `Ckf`** y **1037 ya convergían antes de
-él** (944 por #433, 93 por #450/#449/#451). La partición es 179 + 1037, no
-193 + 1038: 193 y 1038 se solapan en 15 filas y sumarlos cuenta de más.
+él** (944 por #433, 93 por #450/#449/#451).
+
+La partición es 179 + 1037 y **no** 193 + 1038. Una versión anterior de este
+documento explicaba la diferencia como «un solape de 15 filas», y **era
+falso**: los dos conjuntos son **disjuntos** (intersección 0). El exceso son
+filas que no pertenecen a las 1216:
+
+- **14** de las 193 **ya tenían Df guardado**, así que no están entre las
+  «hoy sin Df»: el fix las recupera de un `antes` que no convergía.
+- **1** de las 1038 la rescata un cambio previo y **el fix la vuelve a
+  perder**, así que tampoco acaba con Df.
+
+Los totales eran correctos; la explicación no.
 
 **Las 611 que siguen sin Df tras el fix**: 583 por `no_sign_change` (no hay
 cambio de signo en el rango, o sea no hay raíz) y 28 por número de primarias
 bajo el umbral mínimo. El motivo de cada una está en `motivo_transicion`.
+
+### Deriva total: lo que vería la persona al redesplegar
+
+Lo anterior aísla el fix. Esto es el cambio **completo** entre lo que hay hoy
+guardado y lo que saldría con el motor corregido, que es lo que el pliego
+pide y lo que la persona percibiría:
+
+| | |
+| --- | --- |
+| Comparables (con Df a los dos lados) | 6095 |
+| Δ Df media / mediana | **−0.089 / −0.079** |
+| Δ Df p5 / p95 | −0.417 / +0.230 |
+| **Ganan Df** | **1216** |
+| **Pierden Df** (hoy lo tienen y lo perderían) | **11** |
+| **Neto** | **+1205** |
+
+Las 11 que se perderían no son ruido a ocultar: 6 las pierde el fix de `Ckf`
+y 5 ya no convergían antes de él. Están identificadas fila a fila en el CSV.
 
 ## 5. Señal de que el fix mejora, y un matiz que no se exagera
 
@@ -144,10 +189,12 @@ sintético** y las dos no se mezclan.
   `img_id` y **aborta** si difieren, o si dos pases comparten motor. Un lote
   creado o borrado entre pases cambiaría la población en silencio, que es
   justo el sesgo de selección que el §3 debe excluir.
-- **Procedencia del motor grabada en cada fila** (`motor_sha256`), hasheando
-  la extensión compilada. Hashear `aglogen_core.__file__` **no sirve**: es un
-  `__init__.py` de 131 bytes idéntico en todos los builds, y con él los cuatro
-  motores distintos daban la misma huella.
+- **Procedencia del motor grabada en cada fila**, hasheando la extensión
+  compilada: cada CSV de pase lleva `motor_sha256`, y el CSV entregado lleva
+  `motor_sha_que_reproduce`, la huella del motor contra el que se validó esa
+  fila. Hashear `aglogen_core.__file__` **no sirve**: es un `__init__.py` de
+  131 bytes idéntico en todos los builds, y con él los cinco motores
+  distintos daban la misma huella.
 - **La ruta de subida inline (≤30 imágenes) no se usó en ningún lote**: el
   lote más pequeño de producción tiene 31 imágenes. Queda descartada la duda
   de si esa ruta calcula distinto.
@@ -163,7 +210,20 @@ sintético** y las dos no se mezclan.
   decisión del propietario.
 - No se retiró la salvaguarda de rango de #433 (documentado aparte).
 
-## 8. Reproducibilidad
+## 8. Columnas del CSV que no se explican solas
+
+| Columna | Qué es |
+| --- | --- |
+| `jf_dec10`, `jf_dec14`, `jf_dec18`, `jf_antes`, `jf_despues` | El `jf` del pliego. **No existe con ese nombre en el `.m`**: es el residuo de la bisección que el motor expone como `bisection_residual`. Se nombra así en vez de inventar una fórmula. |
+| `jf_guardado_na` | Constante `no persistido`. Producción **nunca guardó** el residuo, así que no hay «jf antes» que comparar, y se dice en vez de dejar la columna vacía como si faltara el dato. |
+| `delta_dpo_px` | El `delta` del `.m`: el diámetro de primaria en píxeles, `dpo_used × px_per_100nm / 100`. |
+| `reproduce_guardado` | Derivado fila a fila: compara el valor guardado contra el motor que lo calculó. |
+| `motor_que_reproduce`, `motor_sha_que_reproduce` | Qué motor es ése, por commit y por huella de la extensión compilada. |
+| `ddf_433`, `ddf_450_449_451`, `ddf_467_334`, `ddf_ckf` | Las cuatro diferencias consecutivas de la sección 2. |
+| `ddf_total`, `dkf_total` | Guardado → motor corregido: la deriva completa. |
+| `transicion_ckf`, `motivo_transicion` | Cambio de convergencia por el fix y, cuando no converge, el motivo que da el motor. |
+
+## 9. Reproducibilidad
 
 - Harness: `backend/scripts/validation_493_recalc.py <etiqueta> <csv> [dsn]`.
 - Unión y descomposición: `backend/scripts/validation_493_merge_recalc.py <csv> [dir]`.
@@ -173,5 +233,9 @@ sintético** y las dos no se mezclan.
 | --- | --- | --- |
 | `dec10` | `8f66ec6` | `54b7b82b3be1f117` |
 | `dec14` | `650e047` | `d8802f46b2e59b8a` |
+| `dec18` | `83305fa` | `be2fc893ffaf3437` |
 | `antes` | `341bbe6` | `d192d083d05fa5e4` |
 | `despues` | `fcc4be5` | `7513bbe09c898b9c` |
+
+El merge **aborta** si dos pases comparten huella: cinco etiquetas distintas
+con el mismo motor serían cinco copias del mismo resultado.

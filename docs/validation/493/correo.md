@@ -88,16 +88,22 @@ un cambio de signo.
 
 **5. Cambios de estado**
 
-En tus datos de producción, separando las causas con el motor intermedio:
-**la corrección de `Ckf` hace converger 193 imágenes que hoy no convergen, y
-deja de converger 7**.
+En tus datos de producción, separando las causas con motores intermedios:
+**la corrección de `Ckf` hace converger 193 imágenes que no convergían
+inmediatamente antes de ella, y deja de converger 7**.
 
-Si redespliegas, en total pasarán a converger **1216** imágenes. De esas,
-**179 son mérito exclusivo de esta corrección** y **1037 ya convergen sin
-ella**: 944 gracias al barrido completo que trajo #433 —tu hipótesis sobre la
-«negative notch»— y 93 a #450/#449/#451. Lo digo así de separado a propósito:
-si alguien lee «1216 imágenes pasan a converger» y se lo apunta a esta
+Si redespliegas, el balance completo es este: pasarían a tener Df **1216**
+imágenes, y **11 de las que hoy lo tienen lo perderían** — neto **+1205**.
+
+De esas 1216, **179 son mérito exclusivo de esta corrección** (las otras 14
+de las 193 ya tenían Df guardado) y **1037 ya convergen sin ella**: 944
+gracias al barrido completo que trajo #433 —tu hipótesis sobre la «negative
+notch»— y 93 a #450/#449/#451. Lo digo así de separado a propósito: si
+alguien lee «1216 imágenes pasan a converger» y se lo apunta a esta
 incidencia, se equivoca en 1037.
+
+Y el cambio que percibirías en las que ya tienen Df: sobre las 6095
+comparables, `df` se mueve una mediana de **−0.079** (p5 −0.417, p95 +0.230).
 
 De las que siguen sin converger tras la corrección (**611**), 583 es porque
 no hay cambio de signo en el rango —no hay raíz que encontrar— y 28 porque el

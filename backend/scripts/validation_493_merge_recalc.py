@@ -6,14 +6,16 @@ Four passes, one per engine (see ``validation_493_recalc.py``):
 * ``dec10``   - 8f66ec6, the engine that computed the 242 external batches.
 * ``dec14``   - 650e047, after #433 A1/A2 (full Df sweep + per-image
   calibration), before #450/#449/#451.
+* ``dec18``   - 83305fa, after #451, before the #467/#334 estimators.
 * ``antes``   - 341bbe6, current develop WITHOUT the Ckf fix.
 * ``despues`` - fcc4be5, current develop WITH the fix.
 
-Three consecutive differences, so each change is attributed by measurement
-instead of adjudication:
+Four consecutive differences, so every engine change in the window is
+attributed by measurement instead of adjudication:
 
 * ``dec10 -> dec14``   = #433 A1/A2.
-* ``dec14 -> antes``   = #450/#449/#451 (plus #467/#334, additive estimators).
+* ``dec14 -> dec18``   = #450/#449/#451.
+* ``dec18 -> antes``   = #467/#334/#333 estimators (measured: zero effect).
 * ``antes -> despues`` = the Ckf fix alone: same engine, one line apart.
 
 Reproduction is **derived per row**, never asserted: ``reproduce_guardado``
@@ -37,7 +39,7 @@ BANDS: tuple[tuple[str, float, float], ...] = (
     ("125-500", 125.0, 500.0),
     (">500", 500.0, float("inf")),
 )
-PASSES = ("dec10", "dec14", "antes", "despues")
+PASSES = ("dec10", "dec14", "dec18", "antes", "despues")
 
 
 def _f(value: str | None) -> float | None:
@@ -86,7 +88,14 @@ def _check_population(passes: dict[str, dict[str, dict[str, str]]]) -> list[str]
                for label, rows in passes.items()}
     for label, shas in digests.items():
         if len(shas) != 1:
-            problems.append(f"{label}: {len(shas)} motores distintos en un pase")
+            # Includes the empty pass: report it instead of raising
+            # StopIteration on the next(iter(...)) below.
+            problems.append(
+                f"{label}: {len(shas)} motores distintos en un pase "
+                f"({len(passes[label])} filas)"
+            )
+    if problems:
+        return problems
     flat = [next(iter(shas)) for shas in digests.values()]
     if len(set(flat)) != len(flat):
         problems.append(f"dos pases comparten motor: {digests}")
@@ -103,7 +112,7 @@ def main() -> int:
         for line in problems:
             print(f"POBLACIÓN INCONSISTENTE: {line}", file=sys.stderr)
         return 1
-    print(f"población: {len(passes['dec10'])} filas en los 4 pases, "
+    print(f"población: {len(passes['dec10'])} filas en los {len(PASSES)} pases, "
           f"motores {[next(iter({r['motor_sha256'] for r in p.values()})) for p in passes.values()]}")
 
     fields = [
@@ -114,30 +123,35 @@ def main() -> int:
         "estado_guardado",
         "df_dec10", "kf_dec10", "npo_dec10", "jf_dec10", "quality_dec10",
         "df_dec14", "kf_dec14", "npo_dec14", "jf_dec14", "quality_dec14",
+        "df_dec18", "kf_dec18", "npo_dec18", "jf_dec18", "quality_dec18",
         "df_antes", "kf_antes", "npo_antes", "jf_antes", "quality_antes",
         "failure_antes", "estado_antes",
         "df_despues", "kf_despues", "npo_despues", "jf_despues",
         "quality_despues", "failure_despues", "estado_despues", "error_despues",
-        "reproduce_guardado", "motor_que_reproduce",
-        "ddf_ckf", "dkf_ckf", "ddf_433", "ddf_449_450_451", "ddf_total",
-        "dkf_total", "tramo_npo", "transicion_ckf", "motivo_transicion",
+        "reproduce_guardado", "motor_que_reproduce", "motor_sha_que_reproduce",
+        "ddf_ckf", "dkf_ckf", "ddf_433", "ddf_450_449_451", "ddf_467_334",
+        "ddf_total", "dkf_total", "tramo_npo", "transicion_ckf",
+        "motivo_transicion",
     ]
 
     rows: list[dict[str, str]] = []
     for img_id, base in passes["dec10"].items():
-        d14, a, d = passes["dec14"][img_id], passes["antes"][img_id], passes["despues"][img_id]
+        d14, d18 = passes["dec14"][img_id], passes["dec18"][img_id]
+        a, d = passes["antes"][img_id], passes["despues"][img_id]
         variante = base["variante"]
         df_g, kf_g = _f(base["df_guardado"]), _f(base["kf_guardado"])
         df_10, kf_10 = _f(base["df_dec10"]), _f(base["kf_dec10"])
-        df_14 = _f(d14["df_dec14"])
+        df_14, df_18 = _f(d14["df_dec14"]), _f(d18["df_dec18"])
         df_a, kf_a = _f(a["df_antes"]), _f(a["kf_antes"])
         df_d, kf_d = _f(d["df_despues"]), _f(d["kf_despues"])
 
         # Which pass used the engine that computed this row in production.
         if variante == "presentation":
-            ref_df, ref_kf, ref_label = df_10, kf_10, "8f66ec6 (10-dic)"
+            ref_df, ref_kf = df_10, kf_10
+            ref_label, ref_sha = "8f66ec6 (10-dic)", base["motor_sha256"]
         else:
-            ref_df, ref_kf, ref_label = df_a, kf_a, "341bbe6 (develop sin fix)"
+            ref_df, ref_kf = df_a, kf_a
+            ref_label, ref_sha = "341bbe6 (develop sin fix)", a["motor_sha256"]
 
         # Derived, not asserted: compare stored against that engine's output.
         if df_g is None and ref_df is None:
@@ -189,6 +203,9 @@ def main() -> int:
             "df_dec14": d14["df_dec14"], "kf_dec14": d14["kf_dec14"],
             "npo_dec14": d14["npo_dec14"], "jf_dec14": d14["jf_dec14"],
             "quality_dec14": d14["quality_dec14"],
+            "df_dec18": d18["df_dec18"], "kf_dec18": d18["kf_dec18"],
+            "npo_dec18": d18["npo_dec18"], "jf_dec18": d18["jf_dec18"],
+            "quality_dec18": d18["quality_dec18"],
             "df_antes": a["df_antes"], "kf_antes": a["kf_antes"],
             "npo_antes": a["npo_antes"], "jf_antes": a["jf_antes"],
             "quality_antes": a["quality_antes"], "failure_antes": a["failure_antes"],
@@ -199,10 +216,12 @@ def main() -> int:
             "failure_despues": d["failure_despues"], "estado_despues": estado_d,
             "error_despues": d["error_despues"],
             "reproduce_guardado": reproduce, "motor_que_reproduce": ref_label,
+            "motor_sha_que_reproduce": ref_sha,
             "ddf_ckf": _delta(df_d, df_a),
             "dkf_ckf": _delta(kf_d, kf_a),
             "ddf_433": _delta(df_14, df_10),
-            "ddf_449_450_451": _delta(df_a, df_14),
+            "ddf_450_449_451": _delta(df_18, df_14),
+            "ddf_467_334": _delta(df_a, df_18),
             "ddf_total": _delta(df_d, df_g),
             "dkf_total": _delta(kf_d, kf_g),
             "tramo_npo": _band(npo_for_band),
@@ -241,7 +260,8 @@ def _report(rows: list[dict[str, str]]) -> None:
 
     print("\n=== ATRIBUCIÓN POR MOTOR (medida, no adjudicada) ===")
     for col, label in (("ddf_433", "#433 A1/A2 (dec10->dec14)"),
-                       ("ddf_449_450_451", "#450/#449/#451 (dec14->antes)"),
+                       ("ddf_450_449_451", "#450/#449/#451 (dec14->dec18)"),
+                       ("ddf_467_334", "#467/#334/#333 (dec18->antes)"),
                        ("ddf_ckf", "Ckf (antes->despues)")):
         clean = sorted(
             value for value in (_f(r[col]) for r in rows) if value is not None
@@ -249,6 +269,20 @@ def _report(rows: list[dict[str, str]]) -> None:
         changed = sum(1 for v in clean if abs(v) > 1e-9)
         print(f"  {label}: n={len(clean)} cambian {changed} "
               f"mediana {stats.median(clean):+.4f}")
+
+    print("\n=== DERIVA TOTAL (lo que vería la persona al redesplegar) ===")
+    total = sorted(
+        value for value in (_f(r["ddf_total"]) for r in rows) if value is not None
+    )
+    print(f"  comparables {len(total)} media {stats.mean(total):+.4f} "
+          f"mediana {stats.median(total):+.4f} p5 {total[len(total)//20]:+.4f} "
+          f"p95 {total[19*len(total)//20]:+.4f}")
+    gana = [r for r in rows
+            if r["estado_guardado"] == "sin Df" and r["estado_despues"] == "con Df"]
+    pierde = [r for r in rows
+              if r["estado_guardado"] == "con Df" and r["estado_despues"] == "sin Df"]
+    print(f"  ganan Df {len(gana)} | pierden Df {len(pierde)} "
+          f"| neto {len(gana) - len(pierde):+d}")
 
     print("\n=== TRANSICIONES ===")
     for key, count in sorted(Counter(r["transicion_ckf"] for r in rows).items()):
