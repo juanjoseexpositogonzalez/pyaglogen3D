@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 
-import { ProjectionControls, computeGridCount } from "../ProjectionControls";
+import { ProjectionControls, computeGridCount, computeStepGridCount } from "../ProjectionControls";
 import type { ExportProjectionsPayload } from "@/lib/api";
 
 // -----------------------------------------------------------------------------
@@ -114,6 +114,49 @@ describe("ProjectionControls", () => {
     const preview = screen.getByTestId("projection-count-preview");
     // 10*(5-2) + 2 = 32
     expect(preview.textContent).toMatch(/32/);
+  });
+
+  it("counts the step grid with the backend loop (no pole dedup) (#497)", () => {
+    expect(computeStepGridCount(30, 30)).toBe(84); // 12 azimuths x 7 rings
+    expect(computeStepGridCount(360, 360)).toBe(1);
+    expect(computeStepGridCount(0, 30)).toBe(0);
+  });
+
+  it("offers a grid definition selector defaulting to points (#497)", () => {
+    renderControls();
+    const select = screen.getByLabelText(/grid definition/i) as HTMLSelectElement;
+    expect(select.value).toBe("points");
+    expect(screen.getByLabelText(/azimuth samples/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/azimuth step/i)).toBeNull();
+  });
+
+  it("switching the grid definition to steps swaps the inputs and the count (#497)", () => {
+    renderControls();
+    fireEvent.change(screen.getByLabelText(/grid definition/i), {
+      target: { value: "steps" },
+    });
+    expect(screen.getByLabelText(/azimuth step/i)).toBeTruthy();
+    expect(screen.getByLabelText(/elevation step/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/azimuth samples/i)).toBeNull();
+    const preview = screen.getByTestId("projection-count-preview");
+    expect(preview.textContent).toMatch(/84/);
+  });
+
+  it("submit in grid-by-steps mode sends az_step/el_step (#497)", async () => {
+    const { onExport } = renderControls();
+    fireEvent.change(screen.getByLabelText(/grid definition/i), {
+      target: { value: "steps" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /download zip/i }));
+    });
+    await waitFor(() => expect(onExport).toHaveBeenCalledTimes(1));
+    const [payload] = onExport.mock.calls[0] as [ExportProjectionsPayload];
+    expect(payload.mode).toBe("grid");
+    expect(payload.az_step).toBe(30);
+    expect(payload.el_step).toBe(30);
+    expect(payload.n_az).toBeUndefined();
+    expect(payload.n_el).toBeUndefined();
   });
 
   it("switching to fibonacci mode shows only the n input", () => {

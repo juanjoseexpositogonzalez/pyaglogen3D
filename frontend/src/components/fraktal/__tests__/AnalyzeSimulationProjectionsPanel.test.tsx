@@ -37,6 +37,29 @@ describe('AnalyzeSimulationProjectionsPanel (#472)', () => {
     expect(link.getAttribute('href')).toBe('/projects/proj-1/fraktal/batch/batch-9')
   })
 
+  it('posts the points form when the grid definition is switched to points (#497)', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-pts', status: 'queued', total_views: 32 })
+    mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })
+    render(<AnalyzeSimulationProjectionsPanel projectId="proj-1" simulationId="sim-1" />)
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    fireEvent.change(screen.getByLabelText('Azimuth samples (n_az)'), {
+      target: { value: '10' },
+    })
+    fireEvent.change(screen.getByLabelText('Elevation samples (n_el)'), {
+      target: { value: '5' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Run analysis/i }))
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'sim-1', {
+      mode: 'grid',
+      config: { img_size: 512, n_az: 10, n_el: 5 },
+      algorithm: 'granulated_2012',
+    })
+  })
+
   it('uses the fibonacci config when selected', async () => {
     mockTrigger.mockResolvedValue({ job_id: 'job-2', status: 'queued', total_views: 50 })
     mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })

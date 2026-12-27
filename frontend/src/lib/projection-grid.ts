@@ -109,6 +109,9 @@ export function deriveGeneratedDirections(
     n_az?: number
     n_el?: number
     n?: number
+    // #497: grid by angle step (grid mode) and the legacy sweep steps.
+    az_step?: number
+    el_step?: number
     azimuth_step?: number
     elevation_step?: number
     // The legacy export payload also carries its range. It is accepted and not
@@ -128,6 +131,8 @@ export function deriveGeneratedDirections(
       n_az: payload.n_az,
       n_el: payload.n_el,
     })
+  } else if (mode === 'grid' && payload.az_step && payload.el_step) {
+    config = { az_step: payload.az_step, el_step: payload.el_step }
   } else if (mode === 'fibonacci' && payload.n) {
     config = { n: payload.n }
   } else if (mode === 'legacy' && payload.azimuth_step && payload.elevation_step) {

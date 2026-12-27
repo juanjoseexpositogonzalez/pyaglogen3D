@@ -87,6 +87,24 @@ export function computeGridCount(n_az: number, n_el: number): number {
   return n_az * (n_el - 2) + 2
 }
 
+/**
+ * Direction count for the angle-step form of grid (#497). Mirrors the backend
+ * loop exactly — az from 0 while < 360, el from -90 while <= 90 — so the
+ * preview cannot drift from what the server renders.
+ */
+export function computeStepGridCount(az_step: number, el_step: number): number {
+  if (!Number.isFinite(az_step) || !Number.isFinite(el_step)) return 0
+  if (az_step < 1 || el_step < 1) return 0
+  let nAz = 0
+  for (let az = 0; az < 360; az += az_step) nAz += 1
+  let nEl = 0
+  for (let el = -90; el <= 90; el += el_step) nEl += 1
+  return nAz * nEl
+}
+
+/** How the grid mode is specified: by number of points or by angle step. */
+export type GridDefinition = 'points' | 'steps'
+
 export function ProjectionControls({
   onPreview,
   onDownloadBatch,
@@ -106,6 +124,8 @@ export function ProjectionControls({
   // Grid inputs
   const [nAz, setNAz] = useState(10)
   const [nEl, setNEl] = useState(5)
+  // #497: how the grid is specified — defaults to points (unchanged).
+  const [gridBy, setGridBy] = useState<GridDefinition>('points')
 
   // Fibonacci input
   const [nFib, setNFib] = useState(50)
@@ -156,13 +176,18 @@ export function ProjectionControls({
     const notify = onModeChangeRef.current
     if (!notify) return
     if (mode === 'grid') {
-      notify(mode, { n_az: nAz, n_el: nEl })
+      notify(
+        mode,
+        gridBy === 'points'
+          ? { n_az: nAz, n_el: nEl }
+          : { az_step: azStep, el_step: elStep },
+      )
     } else if (mode === 'fibonacci') {
       notify(mode, { n: nFib })
     } else {
       notify(mode, { az_step: azStep, el_step: elStep })
     }
-  }, [mode, nAz, nEl, nFib, azStep, elStep])
+  }, [mode, gridBy, nAz, nEl, nFib, azStep, elStep])
 
   const handleProjectCurrentView = () => {
     setAzimuth(cameraAzimuth)
@@ -181,8 +206,14 @@ export function ProjectionControls({
     elStep > 0 ? Math.floor((elEnd - elStart) / elStep) + 1 : 0
   const legacyTotal = Math.max(0, legacyAzSteps * legacyElSteps)
 
-  const gridInvalid = nEl < 2 || nAz < 1
-  const gridCount = computeGridCount(nAz, nEl)
+  const pointsInvalid = nEl < 2 || nAz < 1
+  const stepsInvalid =
+    !(azStep >= 1 && azStep <= 360) || !(elStep >= 1 && elStep <= 360)
+  const gridInvalid = gridBy === 'points' ? pointsInvalid : stepsInvalid
+  const gridCount =
+    gridBy === 'points'
+      ? computeGridCount(nAz, nEl)
+      : computeStepGridCount(azStep, elStep)
 
   const fibInvalid = nFib < 1 || nFib > 10000
 
@@ -227,13 +258,22 @@ export function ProjectionControls({
     setIsSubmitting(true)
     try {
       if (mode === 'grid') {
-        const payload: ExportProjectionsPayload = {
-          mode: 'grid',
-          n_az: nAz,
-          n_el: nEl,
-          img_size: imgSize,
-          format,
-        }
+        const payload: ExportProjectionsPayload =
+          gridBy === 'points'
+            ? {
+                mode: 'grid',
+                n_az: nAz,
+                n_el: nEl,
+                img_size: imgSize,
+                format,
+              }
+            : {
+                mode: 'grid',
+                az_step: azStep,
+                el_step: elStep,
+                img_size: imgSize,
+                format,
+              }
         if (onExport) {
           await onExport(payload, setProgress)
         }
@@ -389,42 +429,107 @@ export function ProjectionControls({
           {/* Grid inputs */}
           {mode === 'grid' && (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="grid-n-az" className="text-xs">
-                    Azimuth samples (n_az)
-                  </Label>
-                  <Input
-                    id="grid-n-az"
-                    type="number"
-                    min={1}
-                    value={nAz}
-                    onChange={(e) => setNAz(Number(e.target.value))}
-                    className="h-8"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="grid-n-el" className="text-xs">
-                    Elevation samples (n_el)
-                  </Label>
-                  <Input
-                    id="grid-n-el"
-                    type="number"
-                    min={2}
-                    value={nEl}
-                    onChange={(e) => setNEl(Number(e.target.value))}
-                    className="h-8"
-                    aria-invalid={nEl < 2}
-                  />
-                </div>
+              {/* #497: choose how the grid is specified */}
+              <div className="space-y-1">
+                <Label htmlFor="grid-by" className="text-xs">
+                  Grid definition
+                </Label>
+                <Select
+                  id="grid-by"
+                  aria-label="Grid definition"
+                  value={gridBy}
+                  onChange={(e) =>
+                    setGridBy(e.target.value as GridDefinition)
+                  }
+                  options={[
+                    { value: 'points', label: 'Number of points (n_az × n_el)' },
+                    { value: 'steps', label: 'Angle step (az_step / el_step)' },
+                  ]}
+                />
               </div>
-              {nEl < 2 && (
-                <p
-                  className="text-xs text-destructive"
-                  data-testid="grid-n-el-error"
-                >
-                  n_el must be at least 2 (both poles required)
-                </p>
+              {gridBy === 'points' ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="grid-n-az" className="text-xs">
+                        Azimuth samples (n_az)
+                      </Label>
+                      <Input
+                        id="grid-n-az"
+                        type="number"
+                        min={1}
+                        value={nAz}
+                        onChange={(e) => setNAz(Number(e.target.value))}
+                        className="h-8"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="grid-n-el" className="text-xs">
+                        Elevation samples (n_el)
+                      </Label>
+                      <Input
+                        id="grid-n-el"
+                        type="number"
+                        min={2}
+                        value={nEl}
+                        onChange={(e) => setNEl(Number(e.target.value))}
+                        className="h-8"
+                        aria-invalid={nEl < 2}
+                      />
+                    </div>
+                  </div>
+                  {nEl < 2 && (
+                    <p
+                      className="text-xs text-destructive"
+                      data-testid="grid-n-el-error"
+                    >
+                      n_el must be at least 2 (both poles required)
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="grid-az-step" className="text-xs">
+                        Azimuth step (°)
+                      </Label>
+                      <Input
+                        id="grid-az-step"
+                        type="number"
+                        min={1}
+                        max={360}
+                        value={azStep}
+                        onChange={(e) => setAzStep(Number(e.target.value))}
+                        className="h-8"
+                        aria-invalid={stepsInvalid}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="grid-el-step" className="text-xs">
+                        Elevation step (°)
+                      </Label>
+                      <Input
+                        id="grid-el-step"
+                        type="number"
+                        min={1}
+                        max={360}
+                        value={elStep}
+                        onChange={(e) => setElStep(Number(e.target.value))}
+                        className="h-8"
+                        aria-invalid={stepsInvalid}
+                      />
+                    </div>
+                  </div>
+                  {stepsInvalid && (
+                    <p
+                      className="text-xs text-destructive"
+                      data-testid="grid-steps-error"
+                    >
+                      Steps must be between 1° and 360°
+                    </p>
+                  )}
+                </>
               )}
             </div>
           )}

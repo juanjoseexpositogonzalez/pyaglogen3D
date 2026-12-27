@@ -393,6 +393,28 @@ def _compute_directions(
             directions.append((round(azimuth, 6), round(elevation, 6)))
         return directions
 
+    if "n_az" in config and "n_el" in config:
+        # #497: grid by number of points. Must match the engine's
+        # generate_direction_grid exactly (R1): elevations ascend from -90
+        # to +90 with n_el rings, the two poles emit ONE direction each
+        # (azimuth 0), every intermediate ring emits n_az azimuths.
+        n_az = int(config["n_az"])
+        n_el = int(config["n_el"])
+        point_directions: list[tuple[float, float]] = []
+        for i in range(n_el):
+            if i == 0:
+                elevation = -90.0
+            elif i == n_el - 1:
+                elevation = 90.0
+            else:
+                elevation = -90.0 + (180.0 * i) / (n_el - 1.0)
+            if abs(abs(elevation) - 90.0) < 1e-12:
+                point_directions.append((0.0, elevation))
+            else:
+                for j in range(n_az):
+                    point_directions.append((((360.0 * j) / n_az), elevation))
+        return point_directions
+
     # grid and legacy share the same step-based logic
     az_step = float(config.get("az_step", 30))
     el_step = float(config.get("el_step", 30))

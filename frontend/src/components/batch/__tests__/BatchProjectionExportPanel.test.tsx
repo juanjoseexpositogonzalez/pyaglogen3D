@@ -237,6 +237,24 @@ describe('BatchProjectionExportPanel — POST body (T5.7)', () => {
     expect(body.config.el_step).toBeGreaterThan(0)
   })
 
+  it('POSTs the points form when grid definition is switched to points (#497)', async () => {
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+
+    const btn = screen.getByRole('button', { name: /generate & export/i })
+    await act(async () => {
+      fireEvent.click(btn)
+    })
+
+    await waitFor(() => expect(mockTriggerExport).toHaveBeenCalledTimes(1))
+    const [, , body] = mockTriggerExport.mock.calls[0]
+    expect(body.mode).toBe('grid')
+    expect(body.config).toEqual({ n_az: 10, n_el: 5 })
+  })
+
   it('POSTs fibonacci config when fibonacci mode is selected', async () => {
     renderPanel()
     // Switch mode

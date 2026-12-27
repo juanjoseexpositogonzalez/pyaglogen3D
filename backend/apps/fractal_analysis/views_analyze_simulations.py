@@ -52,17 +52,41 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
             return None, "n must be between 1 and 200"
         config["n"] = n
     else:
-        for key, default in (
-            ("az_step", DEFAULT_AZ_STEP),
-            ("el_step", DEFAULT_EL_STEP),
-        ):
+        has_points = "n_az" in raw or "n_el" in raw
+        has_steps = "az_step" in raw or "el_step" in raw
+        if has_points and has_steps:
+            return None, (
+                "mode=grid config must use either n_az/n_el or "
+                "az_step/el_step, not both"
+            )
+        if has_points:
+            # #497: grid by number of points (R1: poles deduplicated).
+            for key in ("n_az", "n_el"):
+                if key not in raw:
+                    return None, f"mode=grid requires '{key}' in config"
             try:
-                value = float(raw.get(key, default))
+                n_az = int(raw["n_az"])
+                n_el = int(raw["n_el"])
             except (TypeError, ValueError):
-                return None, f"Invalid {key}"
-            if not (1.0 <= value <= 360.0):
-                return None, f"{key} must be in [1, 360]"
-            config[key] = value
+                return None, "n_az and n_el must be integers"
+            if n_az < 1:
+                return None, "n_az must be >= 1"
+            if n_el < 2:
+                return None, "n_el must be >= 2 (both poles required)"
+            config["n_az"] = n_az
+            config["n_el"] = n_el
+        else:
+            for key, default in (
+                ("az_step", DEFAULT_AZ_STEP),
+                ("el_step", DEFAULT_EL_STEP),
+            ):
+                try:
+                    value = float(raw.get(key, default))
+                except (TypeError, ValueError):
+                    return None, f"Invalid {key}"
+                if not (1.0 <= value <= 360.0):
+                    return None, f"{key} must be in [1, 360]"
+                config[key] = value
     return config, None
 
 
@@ -75,6 +99,9 @@ def _view_count(mode: str, config: dict[str, Any]) -> int:
     """
     if mode == "fibonacci":
         return int(config["n"])
+    if "n_az" in config and "n_el" in config:
+        # #497: grid by number of points — R1 dedups the poles.
+        return int(config["n_az"]) * (int(config["n_el"]) - 2) + 2
     az_step = float(config["az_step"])
     el_step = float(config["el_step"])
     n_el = 0

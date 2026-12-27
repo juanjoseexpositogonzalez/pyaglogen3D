@@ -81,6 +81,32 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     expect(screen.getByText('(sim sim-1, 84 images)')).toBeTruthy()
   })
 
+  it('posts the points form when the grid definition is switched to points (#497)', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-points', status: 'queued' })
+    mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })
+
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    fireEvent.change(screen.getByLabelText('Azimuth samples (n_az)'), {
+      target: { value: '8' },
+    })
+    fireEvent.change(screen.getByLabelText('Elevation samples (n_el)'), {
+      target: { value: '4' },
+    })
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'study-1', {
+      simulation_ids: ['sim-1'],
+      mode: 'grid',
+      config: { img_size: 512, n_az: 8, n_el: 4 },
+      algorithm: 'granulated_2012',
+    })
+  })
+
   it('uses the fibonacci config when that sampling is selected', async () => {
     mockTrigger.mockResolvedValue({ job_id: 'job-2', status: 'queued' })
     mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })

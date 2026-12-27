@@ -106,6 +106,60 @@ class TestBatchProjectionExportRequestSerializer:
         )
         assert s.is_valid(), s.errors
 
+    # #497 — grid by number of points (R1) as an alternative to steps
+    def test_grid_points_config_accepted(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "grid",
+                "config": {"n_az": 10, "n_el": 5},
+            }
+        )
+        assert s.is_valid(), s.errors
+
+    def test_grid_points_partial_pair_rejected(self) -> None:
+        for config, missing in (({"n_az": 10}, "n_el"), ({"n_el": 5}, "n_az")):
+            s = BatchProjectionExportRequestSerializer(
+                data={
+                    "simulation_ids": [str(uuid.uuid4())],
+                    "mode": "grid",
+                    "config": config,
+                }
+            )
+            assert not s.is_valid()
+            assert missing in str(s.errors)
+
+    def test_grid_points_below_minimum_rejected(self) -> None:
+        for config in ({"n_az": 0, "n_el": 5}, {"n_az": 5, "n_el": 1}):
+            s = BatchProjectionExportRequestSerializer(
+                data={
+                    "simulation_ids": [str(uuid.uuid4())],
+                    "mode": "grid",
+                    "config": config,
+                }
+            )
+            assert not s.is_valid(), config
+
+    def test_grid_mixed_points_and_steps_rejected(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "grid",
+                "config": {"n_az": 10, "n_el": 5, "az_step": 30, "el_step": 30},
+            }
+        )
+        assert not s.is_valid()
+
+    def test_legacy_does_not_accept_points(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "legacy",
+                "config": {"n_az": 10, "n_el": 5},
+            }
+        )
+        assert not s.is_valid()
+
     # Happy paths
     def test_valid_grid_config_accepted(self) -> None:
         s = BatchProjectionExportRequestSerializer(

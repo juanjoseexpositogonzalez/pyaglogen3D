@@ -417,6 +417,49 @@ class TestModeValidation:
         assert response.status_code == 400
         assert "n_el" in response.json().get("detail", "")
 
+    def test_grid_by_steps_yields_step_count(self) -> None:
+        """#497: grid by angle steps on the main export (no pole dedup)."""
+        user = _make_user()
+        project = _make_project(user)
+        sim = _make_completed_simulation(project)
+        client = _authed_client(user)
+
+        response = client.post(
+            _batch_url(project, sim),
+            {"mode": "grid", "az_step": 180, "el_step": 90, "img_size": 128},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+            names = zf.namelist()
+            pres = [
+                n
+                for n in names
+                if n.endswith(".png") and not n.endswith(".scientific.png")
+            ]
+            # az 0,180 (2) x el -90,0,90 (3) = 6, poles not deduplicated.
+            assert len(pres) == 6, pres
+            meta = json.loads(zf.read("metadata.json"))
+            assert meta["mode"] == "grid"
+            assert meta["n_generated"] == 6
+            assert meta["parameters"]["az_step"] == 180.0
+            assert meta["parameters"]["el_step"] == 90.0
+
+    def test_grid_mixed_points_and_steps_rejected(self) -> None:
+        response = self._post(
+            {"mode": "grid", "n_az": 4, "n_el": 3, "az_step": 180, "el_step": 90}
+        )
+        assert response.status_code == 400
+        assert "either" in response.json().get("detail", "")
+
+    def test_grid_steps_partial_rejected(self) -> None:
+        response = self._post({"mode": "grid", "az_step": 180})
+        assert response.status_code == 400
+        assert "el_step" in response.json().get("detail", "")
+        response = self._post({"mode": "grid", "el_step": 90})
+        assert response.status_code == 400
+        assert "az_step" in response.json().get("detail", "")
+
     def test_fibonacci_n_above_cap(self) -> None:
         """Scenario 8.6: ``n > 10000`` → 400."""
         response = self._post({"mode": "fibonacci", "n": 10001})

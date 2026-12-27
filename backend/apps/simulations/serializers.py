@@ -1185,7 +1185,65 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
         mode = data.get("mode")
         config = data.get("config", {})
 
-        if mode in ("grid", "legacy"):
+        if mode == "grid":
+            # #497: grid accepts either the count form (n_az/n_el, R1 with
+            # deduplicated poles) or the angle-step form (az_step/el_step).
+            has_points = "n_az" in config or "n_el" in config
+            has_steps = "az_step" in config or "el_step" in config
+            if has_points and has_steps:
+                raise serializers.ValidationError(
+                    {
+                        "config": (
+                            "Mode 'grid' accepts either n_az/n_el or "
+                            "az_step/el_step, not both"
+                        )
+                    }
+                )
+            if has_points:
+                for key in ("n_az", "n_el"):
+                    if key not in config:
+                        raise serializers.ValidationError(
+                            {"config": f"Mode 'grid' requires '{key}' in config"}
+                        )
+                try:
+                    n_az = int(config["n_az"])
+                    n_el = int(config["n_el"])
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError(
+                        {"config": "n_az and n_el must be integers"}
+                    ) from None
+                if n_az < 1:
+                    raise serializers.ValidationError(
+                        {"config": "n_az must be >= 1"}
+                    )
+                if n_el < 2:
+                    raise serializers.ValidationError(
+                        {"config": "n_el must be >= 2 (both poles required)"}
+                    )
+            else:
+                az_step = config.get("az_step")
+                el_step = config.get("el_step")
+                if az_step is None:
+                    raise serializers.ValidationError(
+                        {"config": "Mode 'grid' requires 'az_step' in config"}
+                    )
+                if el_step is None:
+                    raise serializers.ValidationError(
+                        {"config": "Mode 'grid' requires 'el_step' in config"}
+                    )
+                try:
+                    az_step = float(az_step)
+                    el_step = float(el_step)
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError(
+                        {"config": "az_step and el_step must be numeric"}
+                    ) from None
+                if az_step <= 0 or el_step <= 0:
+                    raise serializers.ValidationError(
+                        {"config": "az_step and el_step must be > 0"}
+                    )
+
+        elif mode == "legacy":
             az_step = config.get("az_step")
             el_step = config.get("el_step")
             if az_step is None:

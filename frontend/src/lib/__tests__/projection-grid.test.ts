@@ -150,6 +150,18 @@ describe("modeConfigToGridConfig", () => {
 // deriveGeneratedDirections — computes what was generated from export payload
 // ---------------------------------------------------------------------------
 describe("deriveGeneratedDirections", () => {
+  it("derives the grid from the angle-step payload (#497)", () => {
+    const result = deriveGeneratedDirections({
+      mode: "grid",
+      az_step: 90,
+      el_step: 45,
+    });
+    // Same family as the grid+steps computeGridDirections: az 0,90,180,270
+    // (4) x el 0,45 (2) + one pole = 9.
+    expect(result.length).toBe(9);
+    expect(result.every((d) => typeof d.projectionId === "string")).toBe(true);
+  });
+
   it("returns grid directions with synthetic projectionId for grid export", () => {
     const result = deriveGeneratedDirections({
       mode: "grid",
