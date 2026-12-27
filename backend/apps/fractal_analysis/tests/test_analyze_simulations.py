@@ -621,3 +621,70 @@ def test_grid_points_directions_match_the_engine_generator() -> None:
         ]
         got = _compute_directions("grid", {"n_az": n_az, "n_el": n_el})
         assert got == expected, (n_az, n_el)
+
+
+@pytest.mark.parametrize(
+    ("config", "field"),
+    [({"n_az": 361, "n_el": 5}, "n_az"), ({"n_az": 10, "n_el": 182}, "n_el")],
+)
+def test_grid_points_rejects_above_the_name_collision_caps(
+    user: User,
+    project: Project,
+    study: ParametricStudy,
+    sims: list[Simulation],
+    config: dict[str, int],
+    field: str,
+) -> None:
+    """#497 JD: finer grids than 1° collide on integer-degree filenames."""
+    resp = _authed(user).post(
+        _url(project, study),
+        {
+            "simulation_ids": [str(sims[0].id)],
+            "mode": "grid",
+            "config": config,
+        },
+        format="json",
+    )
+    assert resp.status_code == 400
+    assert field in resp.data["detail"]
+
+
+def test_grid_points_rejects_fractional_and_string_values(
+    user: User, project: Project, study: ParametricStudy, sims: list[Simulation]
+) -> None:
+    for bad in ({"n_az": 10.6, "n_el": 5}, {"n_az": "10", "n_el": 5}, {"n_az": 10, "n_el": 1.5}):
+        resp = _authed(user).post(
+            _url(project, study),
+            {
+                "simulation_ids": [str(sims[0].id)],
+                "mode": "grid",
+                "config": bad,
+            },
+            format="json",
+        )
+        assert resp.status_code == 400, bad
+        assert "integers" in resp.data["detail"], resp.data
+
+
+def test_grid_points_cap_values_via_parse_config() -> None:
+    from apps.simulations.services.projection import parse_points_grid
+
+    ok, err = parse_points_grid({"n_az": 360, "n_el": 181})
+    assert err is None and ok == (360, 181)
+    _, err = parse_points_grid({"n_az": 361, "n_el": 5})
+    assert err is not None and "n_az" in err
+    _, err = parse_points_grid({"n_az": 10, "n_el": 182})
+    assert err is not None and "n_el" in err
+
+
+def test_legacy_extra_point_keys_do_not_switch_the_sweep() -> None:
+    """JD497-A-002/B-002: n_az/n_el in a legacy config are ignored."""
+    from apps.simulations.services.projection import _compute_directions
+
+    legacy = _compute_directions(
+        "legacy",
+        {"az_step": 30.0, "el_step": 30.0, "n_az": 10, "n_el": 5},
+    )
+    plain = _compute_directions("legacy", {"az_step": 30.0, "el_step": 30.0})
+    assert legacy == plain
+    assert len(legacy) == 84

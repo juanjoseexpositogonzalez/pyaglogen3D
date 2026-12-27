@@ -197,3 +197,33 @@ class TestBatchProjectionExportRequestSerializer:
             data={"simulation_ids": ids, "mode": "grid", "config": {"az_step": 30, "el_step": 30}}
         )
         assert s.is_valid(), s.errors
+
+
+class TestGridFormBounds497:
+    """#497 JD findings: shared bounds, strict ints, step caps."""
+
+    def _ser(self, mode: str, config: dict) -> object:
+        return BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": mode,
+                "config": config,
+            }
+        )
+
+    def test_points_above_caps_rejected(self) -> None:
+        for config in ({"n_az": 361, "n_el": 5}, {"n_az": 10, "n_el": 182}):
+            s = self._ser("grid", config)
+            assert not s.is_valid(), config
+
+    def test_fractional_points_rejected(self) -> None:
+        s = self._ser("grid", {"n_az": 10.6, "n_el": 5})
+        assert not s.is_valid()
+        assert "integers" in str(s.errors)
+
+    def test_batch_steps_must_be_in_1_360(self) -> None:
+        s = self._ser("grid", {"az_step": 0.1, "el_step": 30})
+        assert not s.is_valid()
+        assert "[1, 360]" in str(s.errors)
+        s = self._ser("legacy", {"az_step": 30, "el_step": 0.01})
+        assert not s.is_valid()

@@ -369,6 +369,52 @@ from typing import Any
 _logger = logging.getLogger(__name__)
 
 
+# #497 — shared bounds for the two grid forms.
+# Filenames round each angle to whole degrees (build_projection_filename), so
+# a grid finer than 1° collides on names: azimuths must fit in 0..359
+# (n_az <= 360) and elevations in -90..+90 stepped by 1° (n_el <= 181).
+GRID_MAX_AZ = 360
+GRID_MAX_EL = 181
+GRID_STEP_MIN = 1.0
+GRID_STEP_MAX = 360.0
+
+
+def _grid_int(value: Any) -> int | None:
+    """A true integer: 10.6, True and non-numeric strings are rejected."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def parse_points_grid(config: dict[str, Any]) -> tuple[tuple[int, int] | None, str | None]:
+    """Parse the count form of a grid config (#497).
+
+    Returns ((n_az, n_el), None) when valid, or (None, message). Shared by the
+    analyses, the batch export serializer and the single-simulation export so
+    the three entry points validate the same rules.
+    """
+    for key in ("n_az", "n_el"):
+        if key not in config:
+            return None, f"grid requires '{key}' in config"
+    n_az = _grid_int(config["n_az"])
+    n_el = _grid_int(config["n_el"])
+    if n_az is None or n_el is None:
+        return None, "n_az and n_el must be integers"
+    if n_az < 1:
+        return None, "n_az must be >= 1"
+    if n_el < 2:
+        return None, "n_el must be >= 2 (both poles required)"
+    if n_az > GRID_MAX_AZ:
+        return None, f"n_az must be <= {GRID_MAX_AZ}"
+    if n_el > GRID_MAX_EL:
+        return None, f"n_el must be <= {GRID_MAX_EL}"
+    return (n_az, n_el), None
+
+
 def _compute_directions(
     mode: str, config: dict[str, Any]
 ) -> list[tuple[float, float]]:
@@ -393,13 +439,15 @@ def _compute_directions(
             directions.append((round(azimuth, 6), round(elevation, 6)))
         return directions
 
-    if "n_az" in config and "n_el" in config:
+    if mode == "grid" and "n_az" in config and "n_el" in config:
         # #497: grid by number of points. Must match the engine's
         # generate_direction_grid exactly (R1): elevations ascend from -90
         # to +90 with n_el rings, the two poles emit ONE direction each
         # (azimuth 0), every intermediate ring emits n_az azimuths.
-        n_az = int(config["n_az"])
-        n_el = int(config["n_el"])
+        # Gated on mode == "grid": extra n_az/n_el keys in a legacy config
+        # must not silently switch the legacy sweep to the points grid.
+        n_az = _grid_int(config["n_az"]) or 0
+        n_el = _grid_int(config["n_el"]) or 0
         point_directions: list[tuple[float, float]] = []
         for i in range(n_el):
             if i == 0:

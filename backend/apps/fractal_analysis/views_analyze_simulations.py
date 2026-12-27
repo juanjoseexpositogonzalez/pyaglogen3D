@@ -17,6 +17,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from apps.simulations.services.projection import (
+    GRID_STEP_MAX,
+    GRID_STEP_MIN,
+    parse_points_grid,
+)
+
 MAX_SIMULATIONS = 50
 MAX_TOTAL_IMAGES = 2000
 MAX_SYNC_IMAGES = 30  # same inline limit as the ZIP path (views.py n<=30)
@@ -60,21 +66,12 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
                 "az_step/el_step, not both"
             )
         if has_points:
-            # #497: grid by number of points (R1: poles deduplicated).
-            for key in ("n_az", "n_el"):
-                if key not in raw:
-                    return None, f"mode=grid requires '{key}' in config"
-            try:
-                n_az = int(raw["n_az"])
-                n_el = int(raw["n_el"])
-            except (TypeError, ValueError):
-                return None, "n_az and n_el must be integers"
-            if n_az < 1:
-                return None, "n_az must be >= 1"
-            if n_el < 2:
-                return None, "n_el must be >= 2 (both poles required)"
-            config["n_az"] = n_az
-            config["n_el"] = n_el
+            # #497: grid by number of points (R1: poles deduplicated). Same
+            # validator the batch serializer and the single export use.
+            pair, err = parse_points_grid(raw)
+            if err is not None or pair is None:
+                return None, err or "Invalid grid config"
+            config["n_az"], config["n_el"] = pair
         else:
             for key, default in (
                 ("az_step", DEFAULT_AZ_STEP),
@@ -84,7 +81,7 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
                     value = float(raw.get(key, default))
                 except (TypeError, ValueError):
                     return None, f"Invalid {key}"
-                if not (1.0 <= value <= 360.0):
+                if not (GRID_STEP_MIN <= value <= GRID_STEP_MAX):
                     return None, f"{key} must be in [1, 360]"
                 config[key] = value
     return config, None

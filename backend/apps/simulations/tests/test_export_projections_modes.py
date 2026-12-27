@@ -460,6 +460,19 @@ class TestModeValidation:
         assert response.status_code == 400
         assert "az_step" in response.json().get("detail", "")
 
+    def test_grid_points_above_caps_rejected(self) -> None:
+        response = self._post({"mode": "grid", "n_az": 361, "n_el": 5})
+        assert response.status_code == 400
+        assert "n_az" in response.json().get("detail", "")
+        response = self._post({"mode": "grid", "n_az": 10, "n_el": 182})
+        assert response.status_code == 400
+        assert "n_el" in response.json().get("detail", "")
+
+    def test_grid_points_fractional_rejected(self) -> None:
+        response = self._post({"mode": "grid", "n_az": 10.6, "n_el": 5})
+        assert response.status_code == 400
+        assert "integers" in response.json().get("detail", "")
+
     def test_fibonacci_n_above_cap(self) -> None:
         """Scenario 8.6: ``n > 10000`` → 400."""
         response = self._post({"mode": "fibonacci", "n": 10001})

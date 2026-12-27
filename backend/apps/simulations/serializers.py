@@ -1180,6 +1180,43 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=["grid", "fibonacci", "legacy"])
     config = serializers.DictField(default=dict)
 
+    def _validate_steps(self, config: dict, mode: str) -> None:
+        """Step form validation shared by grid and legacy (#497).
+
+        The 1..360 bounds match _parse_config and the single-simulation
+        export: a sub-degree step would hang the worker materialising
+        thousands of rings (JD-A-003).
+        """
+        from apps.simulations.services.projection import (
+            GRID_STEP_MAX,
+            GRID_STEP_MIN,
+        )
+
+        az_step = config.get("az_step")
+        el_step = config.get("el_step")
+        if az_step is None:
+            raise serializers.ValidationError(
+                {"config": f"Mode '{mode}' requires 'az_step' in config"}
+            )
+        if el_step is None:
+            raise serializers.ValidationError(
+                {"config": f"Mode '{mode}' requires 'el_step' in config"}
+            )
+        try:
+            az_step = float(az_step)
+            el_step = float(el_step)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError(
+                {"config": "az_step and el_step must be numeric"}
+            )
+        if not (
+            GRID_STEP_MIN <= az_step <= GRID_STEP_MAX
+            and GRID_STEP_MIN <= el_step <= GRID_STEP_MAX
+        ):
+            raise serializers.ValidationError(
+                {"config": "az_step and el_step must be in [1, 360]"}
+            )
+
     def validate(self, data: dict) -> dict:
         """Cross-field validation: mode-specific config rules."""
         mode = data.get("mode")
@@ -1200,71 +1237,18 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
                     }
                 )
             if has_points:
-                for key in ("n_az", "n_el"):
-                    if key not in config:
-                        raise serializers.ValidationError(
-                            {"config": f"Mode 'grid' requires '{key}' in config"}
-                        )
-                try:
-                    n_az = int(config["n_az"])
-                    n_el = int(config["n_el"])
-                except (TypeError, ValueError):
+                from apps.simulations.services.projection import parse_points_grid
+
+                pair, err = parse_points_grid(config)
+                if err is not None or pair is None:
                     raise serializers.ValidationError(
-                        {"config": "n_az and n_el must be integers"}
-                    ) from None
-                if n_az < 1:
-                    raise serializers.ValidationError(
-                        {"config": "n_az must be >= 1"}
-                    )
-                if n_el < 2:
-                    raise serializers.ValidationError(
-                        {"config": "n_el must be >= 2 (both poles required)"}
+                        {"config": err or "Invalid grid config"}
                     )
             else:
-                az_step = config.get("az_step")
-                el_step = config.get("el_step")
-                if az_step is None:
-                    raise serializers.ValidationError(
-                        {"config": "Mode 'grid' requires 'az_step' in config"}
-                    )
-                if el_step is None:
-                    raise serializers.ValidationError(
-                        {"config": "Mode 'grid' requires 'el_step' in config"}
-                    )
-                try:
-                    az_step = float(az_step)
-                    el_step = float(el_step)
-                except (TypeError, ValueError):
-                    raise serializers.ValidationError(
-                        {"config": "az_step and el_step must be numeric"}
-                    ) from None
-                if az_step <= 0 or el_step <= 0:
-                    raise serializers.ValidationError(
-                        {"config": "az_step and el_step must be > 0"}
-                    )
+                self._validate_steps(config, mode)
 
         elif mode == "legacy":
-            az_step = config.get("az_step")
-            el_step = config.get("el_step")
-            if az_step is None:
-                raise serializers.ValidationError(
-                    {"config": f"Mode '{mode}' requires 'az_step' in config"}
-                )
-            if el_step is None:
-                raise serializers.ValidationError(
-                    {"config": f"Mode '{mode}' requires 'el_step' in config"}
-                )
-            try:
-                az_step = float(az_step)
-                el_step = float(el_step)
-            except (TypeError, ValueError):
-                raise serializers.ValidationError(
-                    {"config": "az_step and el_step must be numeric"}
-                )
-            if az_step <= 0 or el_step <= 0:
-                raise serializers.ValidationError(
-                    {"config": "az_step and el_step must be > 0"}
-                )
+            self._validate_steps(config, mode)
 
         elif mode == "fibonacci":
             n = config.get("n")
