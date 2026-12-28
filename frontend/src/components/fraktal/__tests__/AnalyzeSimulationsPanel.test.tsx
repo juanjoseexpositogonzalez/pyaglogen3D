@@ -107,6 +107,37 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     })
   })
 
+  it('clamps the point grid to the backend caps 360 x 181 (#497 JD A-001)', async () => {
+    mockTrigger.mockResolvedValue({ job_id: 'job-cap', status: 'queued' })
+    mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })
+
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    const nEl = screen.getByLabelText('Elevation samples (n_el)') as HTMLInputElement
+    // 181 elevations is one point per whole degree over [-90, 90]; finer
+    // grids collide on the whole-degree filenames the backend writes.
+    expect(nEl.max).toBe('181')
+    fireEvent.change(screen.getByLabelText('Azimuth samples (n_az)'), {
+      target: { value: '900' },
+    })
+    // n_el stays small so the clamped grid (360*(4-2)+2 = 722) remains under
+    // this panel's own 2000-image cap; the n_el clamp itself is covered in
+    // AnalyzeSimulationProjectionsPanel, which has no such cap.
+    fireEvent.change(nEl, { target: { value: '4' } })
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'study-1', {
+      simulation_ids: ['sim-1'],
+      mode: 'grid',
+      config: { img_size: 512, n_az: 360, n_el: 4 },
+      algorithm: 'granulated_2012',
+    })
+  })
+
   it('uses the fibonacci config when that sampling is selected', async () => {
     mockTrigger.mockResolvedValue({ job_id: 'job-2', status: 'queued' })
     mockPoll.mockResolvedValue({ status: 'done', batches: [], failed_sims: [] })

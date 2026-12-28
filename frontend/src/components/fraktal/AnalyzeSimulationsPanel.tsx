@@ -28,6 +28,7 @@ import {
   type AnalyzeSimulationsOutcome,
   type FraktalBatchAlgorithm,
 } from '@/lib/api'
+import { GRID_MAX_AZ, GRID_MAX_EL } from '@/lib/projection-grid'
 
 export interface AnalyzeSimulationsSim {
   id: string
@@ -125,10 +126,15 @@ export function AnalyzeSimulationsPanel({
     }
     if (mode === 'fibonacci') return { ...base, n: safeInt(fibN, 50, 1, 200) }
     if (gridBy === 'points') {
+      // #497: the point grid is bounded like the backend bounds it
+      // (parse_points_grid): 181 elevations is one point per whole degree
+      // over [-90, 90], and finer grids collide on the whole-degree
+      // filenames. This panel clamps rather than blocking, as it does for
+      // every other numeric field.
       return {
         ...base,
-        n_az: safeInt(nAz, 10, 1, 360),
-        n_el: safeInt(nEl, 5, 2, 360),
+        n_az: safeInt(nAz, 10, 1, GRID_MAX_AZ),
+        n_el: safeInt(nEl, 5, 2, GRID_MAX_EL),
       }
     }
     return {
@@ -144,9 +150,10 @@ export function AnalyzeSimulationsPanel({
   const viewCount = useMemo(() => {
     if (mode === 'fibonacci') return safeInt(fibN, 50, 1, 200)
     if (gridBy === 'points') {
-      // #497: R1 semantics — poles deduplicated.
-      const az = safeInt(nAz, 10, 1, 360)
-      const el = safeInt(nEl, 5, 2, 360)
+      // #497: R1 semantics — poles deduplicated. Same bounds as buildConfig,
+      // so the preview counts the grid that is actually sent.
+      const az = safeInt(nAz, 10, 1, GRID_MAX_AZ)
+      const el = safeInt(nEl, 5, 2, GRID_MAX_EL)
       return az * (el - 2) + 2
     }
     const az = safeInt(azStep, 30, 1, 360)
@@ -283,7 +290,7 @@ export function AnalyzeSimulationsPanel({
                     id="analyze-n-az"
                     type="number"
                     min={1}
-                    max={360}
+                    max={GRID_MAX_AZ}
                     value={nAz}
                     onChange={(e) => setNAz(Number(e.target.value))}
                     className="h-8"
@@ -297,7 +304,7 @@ export function AnalyzeSimulationsPanel({
                     id="analyze-n-el"
                     type="number"
                     min={2}
-                    max={360}
+                    max={GRID_MAX_EL}
                     value={nEl}
                     onChange={(e) => setNEl(Number(e.target.value))}
                     className="h-8"

@@ -1170,6 +1170,26 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
     - ``simulation_ids``: non-empty UUID list, max 50
     - ``mode``: ``"grid"`` | ``"fibonacci"`` | ``"legacy"``
     - ``config``: mode-specific parameters (extra keys silently ignored)
+
+    #497 — ``grid`` takes either of two forms, never both and never half of
+    one:
+
+    - Count form ``{n_az, n_el}``: the engine's R1 grid,
+      ``n_az·(n_el−2)+2`` directions with both poles emitted once. Strict
+      integers bounded by ``GRID_MAX_AZ`` / ``GRID_MAX_EL`` (360 × 181), which
+      is one direction per whole degree — projection filenames round to whole
+      degrees, so a finer grid collides on names. Validation is delegated to
+      ``parse_points_grid`` so this serializer, the analyses endpoint and the
+      single-simulation export cannot drift apart.
+    - Step form ``{az_step, el_step}``: the pre-existing sweep over
+      ``az ∈ [0, 360)`` and ``el ∈ [-90, 90]``, no pole dedup, steps in
+      ``[GRID_STEP_MIN, GRID_STEP_MAX]``.
+
+    ``legacy`` keeps the step form only: count keys there are ordinary
+    ignored extra keys and must not switch the sweep to the R1 grid. The two
+    grids are not interchangeable (30°/30° is 84 directions with repeated
+    poles; ``n_az=12, n_el=7`` is 62), so a ``grid`` config carrying keys from
+    both forms is a 400 rather than a precedence rule.
     """
 
     simulation_ids = serializers.ListField(

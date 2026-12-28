@@ -122,6 +122,17 @@ describe("ProjectionControls", () => {
     expect(computeStepGridCount(0, 30)).toBe(0);
   });
 
+  it("matches the backend loop when the step does not divide the span (#497)", () => {
+    // The backend walks `az` while < 360 and `el` while <= 90 from -90, so a
+    // step that leaves a short last interval still emits that row. 70: az =
+    // 0,70,140,210,280,350 -> 6. 45: el = -90,-45,0,45,90 -> 5.
+    expect(computeStepGridCount(70, 45)).toBe(30);
+    // 7 does not divide 180 either: el = -90 + 7k <= 90 -> k = 0..25 -> 26.
+    expect(computeStepGridCount(120, 7)).toBe(3 * 26);
+    // A step wider than the span keeps the single starting row/column.
+    expect(computeStepGridCount(359, 180)).toBe(2 * 2);
+  });
+
   it("offers a grid definition selector defaulting to points (#497)", () => {
     renderControls();
     const select = screen.getByLabelText(/grid definition/i) as HTMLSelectElement;
@@ -261,6 +272,50 @@ describe("ProjectionControls", () => {
       name: /download zip/i,
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
+  });
+
+  it("caps the point grid at the backend's 360 x 181 (#497 JD A-001/B-001)", () => {
+    // Filenames round the direction to whole degrees, so a finer grid than
+    // one point per degree collides. The backend refuses it in
+    // parse_points_grid (GRID_MAX_AZ / GRID_MAX_EL); the form must not let
+    // the user reach that 400.
+    renderControls();
+    const nAz = screen.getByLabelText(/azimuth samples/i) as HTMLInputElement;
+    const nEl = screen.getByLabelText(/elevation samples/i) as HTMLInputElement;
+    expect(nAz.max).toBe("360");
+    expect(nEl.max).toBe("181");
+
+    setNumber(/azimuth samples/i, 361);
+    expect(screen.getByTestId("grid-points-error")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /download zip/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    setNumber(/azimuth samples/i, 10);
+    setNumber(/elevation samples/i, 182);
+    expect(screen.getByTestId("grid-points-error")).toBeTruthy();
+
+    setNumber(/elevation samples/i, 181);
+    expect(screen.queryByTestId("grid-points-error")).toBeNull();
+  });
+
+  it("rounds a fractional point count instead of truncating it (#497 JD A-004)", async () => {
+    // The backend rejects non-integers outright; the form sends whole
+    // numbers, and 10.6 reads as 11, not the 10 that int() would truncate.
+    const onExport = vi.fn();
+    renderControls({ onExport });
+    fireEvent.change(screen.getByLabelText(/azimuth samples/i), {
+      target: { value: "10.6" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /download zip/i }));
+    });
+
+    await waitFor(() => expect(onExport).toHaveBeenCalledTimes(1));
+    const [payload] = onExport.mock.calls[0] as [ExportProjectionsPayload];
+    expect(payload.n_az).toBe(11);
   });
 
   it("fibonacci with n<1 or n>10000 surfaces an error and disables submit", () => {

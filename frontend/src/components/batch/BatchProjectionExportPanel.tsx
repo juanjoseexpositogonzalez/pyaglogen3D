@@ -11,6 +11,12 @@ import { Progress } from '@/components/ui/progress'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Download, Loader2, AlertTriangle } from 'lucide-react'
 import { triggerBatchProjectionExport, pollProjectionsStatus } from '@/lib/api'
+import {
+  GRID_CAP_MESSAGE,
+  GRID_MAX_AZ,
+  GRID_MAX_EL,
+  validatePointsGrid,
+} from '@/lib/projection-grid'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -49,10 +55,14 @@ export function buildBatchExportConfig(
 ): Record<string, number> {
   switch (mode) {
     case 'grid':
-      // #497: count form (R1, poles deduplicated) or angle-step form.
-      return gridBy === 'points'
-        ? { n_az: nAz, n_el: nEl }
-        : { az_step: gridAzStep, el_step: gridElStep }
+      // #497: count form (R1, poles deduplicated) or angle-step form. The
+      // counts are rounded here, as the backend takes integers only and its
+      // int() would truncate what the form forwarded verbatim.
+      if (gridBy === 'points') {
+        const points = validatePointsGrid(nAz, nEl)
+        return { n_az: points.n_az, n_el: points.n_el }
+      }
+      return { az_step: gridAzStep, el_step: gridElStep }
     case 'fibonacci':
       return { n: fibN }
     case 'legacy':
@@ -119,6 +129,11 @@ export function BatchProjectionExportPanel({
   // Submit handler
   const handleGenerateExport = useCallback(async () => {
     if (selectedCount === 0 || jobState !== 'idle') return
+    // #497: the same bound the button enforces, so a programmatic call cannot
+    // slip an unbounded point grid past it.
+    if (mode === 'grid' && gridBy === 'points' && validatePointsGrid(nAz, nEl).invalid) {
+      return
+    }
 
     setJobState('queued')
     setError(null)
@@ -183,7 +198,18 @@ export function BatchProjectionExportPanel({
     }
   }, [selectedCount, jobState, mode, gridAzStep, gridElStep, gridBy, nAz, nEl, fibN, selectedSimIds, projectId, studyId, onExportComplete])
 
-  const canGenerate = selectedCount > 0 && jobState === 'idle'
+  // #497: the point grid is bounded exactly like the backend bounds it, so a
+  // 999999-azimuth request is refused in the form instead of becoming a 400
+  // (or, before the caps existed, hundreds of thousands of renders).
+  const points = validatePointsGrid(nAz, nEl)
+  const pointsInvalid = mode === 'grid' && gridBy === 'points' && points.invalid
+  const pointsRangeError =
+    mode === 'grid' && gridBy === 'points' && points.overCap
+      ? GRID_CAP_MESSAGE
+      : null
+
+  const canGenerate =
+    selectedCount > 0 && jobState === 'idle' && !pointsInvalid
 
   return (
     <Card>
@@ -274,6 +300,7 @@ export function BatchProjectionExportPanel({
               </div>
             )}
             {mode === 'grid' && gridBy === 'points' ? (
+              <>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label htmlFor="batch-n-az" className="text-xs">
@@ -283,10 +310,11 @@ export function BatchProjectionExportPanel({
                     id="batch-n-az"
                     type="number"
                     min={1}
-                    max={360}
+                    max={GRID_MAX_AZ}
                     value={nAz}
                     onChange={(e) => setNAz(Number(e.target.value))}
                     className="h-8"
+                    aria-invalid={points.invalid}
                   />
                 </div>
                 <div className="space-y-1">
@@ -297,13 +325,32 @@ export function BatchProjectionExportPanel({
                     id="batch-n-el"
                     type="number"
                     min={2}
-                    max={360}
+                    max={GRID_MAX_EL}
                     value={nEl}
                     onChange={(e) => setNEl(Number(e.target.value))}
                     className="h-8"
+                    aria-invalid={points.invalid}
                   />
                 </div>
               </div>
+              {pointsRangeError && (
+                <p
+                  className="text-xs text-destructive"
+                  data-testid="batch-grid-points-error"
+                >
+                  {pointsRangeError}
+                </p>
+              )}
+              {points.tooFewRings && (
+                <p
+                  className="text-xs text-destructive"
+                  data-testid="batch-grid-n-el-error"
+                >
+                  n_az must be at least 1 and n_el at least 2 (both poles
+                  required)
+                </p>
+              )}
+              </>
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">

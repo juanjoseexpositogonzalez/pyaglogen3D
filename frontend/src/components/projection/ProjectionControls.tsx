@@ -12,6 +12,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Download, Image as ImageIcon, Loader2, Camera } from 'lucide-react'
 import { useViewerCamera } from '@/stores/viewerStore'
 import type { ExportProjectionsPayload } from '@/lib/api'
+import {
+  GRID_CAP_MESSAGE,
+  GRID_MAX_AZ,
+  GRID_MAX_EL,
+  validatePointsGrid,
+} from '@/lib/projection-grid'
 
 export interface ProjectionParams {
   azimuth: number
@@ -86,6 +92,8 @@ export function computeGridCount(n_az: number, n_el: number): number {
   if (n_az < 1 || n_el < 2) return 0
   return n_az * (n_el - 2) + 2
 }
+
+
 
 /**
  * Direction count for the angle-step form of grid (#497). Mirrors the backend
@@ -179,7 +187,7 @@ export function ProjectionControls({
       notify(
         mode,
         gridBy === 'points'
-          ? { n_az: nAz, n_el: nEl }
+          ? { n_az: Math.round(nAz), n_el: Math.round(nEl) }
           : { az_step: azStep, el_step: elStep },
       )
     } else if (mode === 'fibonacci') {
@@ -206,14 +214,24 @@ export function ProjectionControls({
     elStep > 0 ? Math.floor((elEnd - elStart) / elStep) + 1 : 0
   const legacyTotal = Math.max(0, legacyAzSteps * legacyElSteps)
 
-  const pointsInvalid = nEl < 2 || nAz < 1
+  // #497: the form sends whole numbers (the backend rejects non-integers), so
+  // what the user typed is rounded before it is validated and before it is
+  // sent — the preview and the payload then agree on the same grid.
+  const points = validatePointsGrid(nAz, nEl)
+  const nAzRounded = points.n_az
+  const nElRounded = points.n_el
+  const pointsInvalid = points.invalid
   const stepsInvalid =
     !(azStep >= 1 && azStep <= 360) || !(elStep >= 1 && elStep <= 360)
   const gridInvalid = gridBy === 'points' ? pointsInvalid : stepsInvalid
   const gridCount =
     gridBy === 'points'
-      ? computeGridCount(nAz, nEl)
+      ? computeGridCount(nAzRounded, nElRounded)
       : computeStepGridCount(azStep, elStep)
+
+  // Out-of-range counts get their own message: n_el<2 already has one, and a
+  // cap violation is a different mistake with a different fix.
+  const pointsRangeError = points.overCap ? GRID_CAP_MESSAGE : null
 
   const fibInvalid = nFib < 1 || nFib > 10000
 
@@ -262,8 +280,8 @@ export function ProjectionControls({
           gridBy === 'points'
             ? {
                 mode: 'grid',
-                n_az: nAz,
-                n_el: nEl,
+                n_az: nAzRounded,
+                n_el: nElRounded,
                 img_size: imgSize,
                 format,
               }
@@ -458,9 +476,11 @@ export function ProjectionControls({
                         id="grid-n-az"
                         type="number"
                         min={1}
+                        max={GRID_MAX_AZ}
                         value={nAz}
                         onChange={(e) => setNAz(Number(e.target.value))}
                         className="h-8"
+                        aria-invalid={nAzRounded > GRID_MAX_AZ}
                       />
                     </div>
                     <div className="space-y-1">
@@ -471,19 +491,28 @@ export function ProjectionControls({
                         id="grid-n-el"
                         type="number"
                         min={2}
+                        max={GRID_MAX_EL}
                         value={nEl}
                         onChange={(e) => setNEl(Number(e.target.value))}
                         className="h-8"
-                        aria-invalid={nEl < 2}
+                        aria-invalid={nElRounded < 2 || nElRounded > GRID_MAX_EL}
                       />
                     </div>
                   </div>
-                  {nEl < 2 && (
+                  {nElRounded < 2 && (
                     <p
                       className="text-xs text-destructive"
                       data-testid="grid-n-el-error"
                     >
                       n_el must be at least 2 (both poles required)
+                    </p>
+                  )}
+                  {pointsRangeError && (
+                    <p
+                      className="text-xs text-destructive"
+                      data-testid="grid-points-error"
+                    >
+                      {pointsRangeError}
                     </p>
                   )}
                 </>

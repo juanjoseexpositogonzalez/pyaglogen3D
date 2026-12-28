@@ -255,6 +255,58 @@ describe('BatchProjectionExportPanel — POST body (T5.7)', () => {
     expect(body.config).toEqual({ n_az: 10, n_el: 5 })
   })
 
+  it('bounds the point inputs at the backend caps 360 x 181 (#497 JD B-001)', () => {
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    const nAz = screen.getByLabelText(/azimuth samples/i) as HTMLInputElement
+    const nEl = screen.getByLabelText(/elevation samples/i) as HTMLInputElement
+    expect(nAz.max).toBe('360')
+    expect(nEl.max).toBe('181')
+  })
+
+  it('refuses to POST a point grid past the caps (#497 JD B-001)', async () => {
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    fireEvent.change(screen.getByLabelText(/azimuth samples/i), {
+      target: { value: '999999' },
+    })
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+
+    expect(screen.getByTestId('batch-grid-points-error')).toBeTruthy()
+    const btn = screen.getByRole('button', {
+      name: /generate & export/i,
+    }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(btn)
+    })
+    expect(mockTriggerExport).not.toHaveBeenCalled()
+  })
+
+  it('rounds a fractional point count instead of truncating it (#497 JD A-004)', async () => {
+    renderPanel()
+    fireEvent.change(screen.getByLabelText('Grid definition'), {
+      target: { value: 'points' },
+    })
+    fireEvent.change(screen.getByLabelText(/azimuth samples/i), {
+      target: { value: '10.6' },
+    })
+    fireEvent.click(screen.getByLabelText('Select Sim A'))
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /generate & export/i }))
+    })
+
+    await waitFor(() => expect(mockTriggerExport).toHaveBeenCalledTimes(1))
+    const [, , body] = mockTriggerExport.mock.calls[0]
+    expect(body.config).toEqual({ n_az: 11, n_el: 5 })
+  })
+
   it('POSTs fibonacci config when fibonacci mode is selected', async () => {
     renderPanel()
     // Switch mode

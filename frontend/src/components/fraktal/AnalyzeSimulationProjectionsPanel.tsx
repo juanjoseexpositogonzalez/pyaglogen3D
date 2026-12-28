@@ -24,6 +24,7 @@ import {
   type AnalyzeSimulationsOutcome,
   type FraktalBatchAlgorithm,
 } from '@/lib/api'
+import { GRID_MAX_AZ, GRID_MAX_EL } from '@/lib/projection-grid'
 
 export interface AnalyzeSimulationProjectionsPanelProps {
   projectId: string
@@ -80,9 +81,12 @@ export function AnalyzeSimulationProjectionsPanel({
           ? { img_size: safeInt(imgSize, 512, 64, 2048), n: safeInt(fibN, 50, 1, 200) }
           : gridBy === 'points'
             ? {
+                // #497: bounded like the backend's parse_points_grid — 181
+                // elevations is one point per whole degree over [-90, 90],
+                // and finer grids collide on whole-degree filenames.
                 img_size: safeInt(imgSize, 512, 64, 2048),
-                n_az: safeInt(nAz, 10, 1, 360),
-                n_el: safeInt(nEl, 5, 2, 360),
+                n_az: safeInt(nAz, 10, 1, GRID_MAX_AZ),
+                n_el: safeInt(nEl, 5, 2, GRID_MAX_EL),
               }
             : {
                 img_size: safeInt(imgSize, 512, 64, 2048),
@@ -157,12 +161,12 @@ export function AnalyzeSimulationProjectionsPanel({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="sp-n-az" className="text-xs">Azimuth samples (n_az)</Label>
-                <Input id="sp-n-az" type="number" min={1} max={360} value={nAz}
+                <Input id="sp-n-az" type="number" min={1} max={GRID_MAX_AZ} value={nAz}
                   onChange={(e) => setNAz(Number(e.target.value))} className="h-8" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="sp-n-el" className="text-xs">Elevation samples (n_el)</Label>
-                <Input id="sp-n-el" type="number" min={2} max={360} value={nEl}
+                <Input id="sp-n-el" type="number" min={2} max={GRID_MAX_EL} value={nEl}
                   onChange={(e) => setNEl(Number(e.target.value))} className="h-8" />
               </div>
             </div>

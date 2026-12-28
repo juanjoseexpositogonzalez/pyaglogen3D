@@ -36,3 +36,51 @@ Issue: juanjoseexpositogonzalez/pyaglogen3D#497 (`status:approved`, `type:feat`)
   · **A-009** handling inconsistente de input inválido entre paneles (clamp silencioso vs error inline vs 400) → pendiente de decisión; **A-010/B-003/B-005** sugerencias (dedupe helpers, viz del hemisferio deduplica el polo en pasos — pre-existente, helper de servicio público) → pendientes de revisión.
   · Frontend topes: `max` de inputs (n_az 360, n_el 181) y redondeo consistente de puntos (`Math.round`) → **pendiente**.
   · Tests backend agregados y verdes (76 en los 3 archivos; falta re-gate completo y ronda 2).
+- **L8 — cierre de los pendientes de L7.** Qué se hizo y, donde difiere del
+  hallazgo, por qué:
+  · **A-007 corregido, pero no como pedía el hallazgo.** El juez proponía
+    `el_step = 180/(n_el−1)` en vez de `90/(n_el−1)`. Se midió contra la fuente
+    (`engine/src/projection/directions.rs::generate_grid`) y **ninguna de las
+    dos sirve**: R1 pone las elevaciones en `linspace(-90, +90, n_el)` anclada
+    en los polos, y un bucle de pasos anclado en El=0 cae en anillos
+    distintos — con `n_el` **par** la fila El=0 **no existe** (n_el=4 → −90,
+    −30, 30, 90). Así que los conteos ya no se aplanan a pasos:
+    `modeConfigToGridConfig` los pasa tal cual y `computeGridDirections`
+    los expande con la regla del engine (`computePointsGrid`), filtrando
+    `el ≥ 0` para el hemisferio. Tests: filas exactas para 10×5, 12×7, el caso
+    par 6×4, `n_el=2` (un solo punto), azimuts `360j/n_az` y la suma
+    hemisferio+inferior = `n_az·(n_el−2)+2`.
+  · **A-001/B-001 (topes) en los 4 paneles.** `GRID_MAX_AZ=360` /
+    `GRID_MAX_EL=181` y `validatePointsGrid` viven **una sola vez**, en
+    `lib/projection-grid.ts` (eso cierra también A-010); los cuatro paneles los
+    importan. `max` de los inputs alineado (n_el pasa de 360 a 181).
+  · **A-004 (redondeo).** El formulario envía enteros: se redondea **antes** de
+    validar y de enviar, así que la previsualización y el payload hablan de la
+    misma grilla. 10.6 → 11, no 10 (que es lo que haría el `int()` del backend
+    si se le dejara llegar).
+  · **A-009 (handling inconsistente): decisión, no omisión.** Se conserva la
+    convención de cada pantalla en vez de uniformarlas: export principal y
+    export batch **bloquean** con mensaje (ya bloquean por otras reglas), y los
+    dos paneles de análisis **clampean en silencio**, que es lo que hacen con
+    *todos* sus campos numéricos (`img_size`, `n` de fibonacci, pasos).
+    Uniformar habría cambiado el comportamiento de campos fuera del alcance de
+    #497.
+  · **A-008 (tests que faltaban).** Paridad de `computeStepGridCount` cuando el
+    paso no divide el span (70/45 = 30, 120/7 = 78, 359/180 = 4); E2E del batch
+    con la grilla por puntos **sin mockear** `render_or_reuse_projections`
+    (sólo el dibujo): 10×5 → 32 PNG **distintos** por simulación, que es
+    justamente lo que los topes protegen; y `legacy` con `n_az`/`n_el` sueltos
+    → 12 direcciones de barrido, no las 6 de los conteos.
+  · **A-006 (docs).** Docstrings de la clase del serializer y del módulo
+    `views_analyze_simulations`; change OpenSpec `497-projection-grid` con 4
+    deltas MODIFIED.
+  · **Hallazgo propio, destapado por la grilla exacta:** el escenario canónico
+    de `hemisphere-grid-viz` prometía «all 32 expected dots» para n_az=10,
+    n_el=5, pero la viz dibuja **el hemisferio superior** y nunca recibió la
+    esfera entera (antes dibujaba 41 puntos en posiciones que no eran las de
+    R1; ahora 21, que son exactamente la mitad superior de las 32). El delta
+    corrige el escenario en vez de dejar la promesa falsa en pie.
+  · **Regla 8 comprobada a mano**: `diff` de cada bloque MODIFIED contra el
+    canónico — sólo adiciones, salvo dos reemplazos de prosa que se
+    documentan arriba. `validate --strict` verde y `show --deltas-only` ve los
+    4 deltas.

@@ -5,6 +5,21 @@
 Validates the request, resolves the projection config (same options the
 export panel already offers: grid az/el step, fibonacci n, img_size) and
 enqueues ``analyze_simulations_task`` — one ``FraktalBatch`` per simulation.
+
+#497: ``grid`` takes either of two forms, never both and never half of one.
+
+- Count form ``{n_az, n_el}`` — the engine's R1 grid, ``n_az·(n_el−2)+2``
+  directions with both poles emitted once. Strict integers bounded by
+  ``GRID_MAX_AZ`` / ``GRID_MAX_EL`` (360 × 181): that is one direction per
+  whole degree, and projection filenames round to whole degrees, so a finer
+  grid would collide on names.
+- Step form ``{az_step, el_step}`` — the pre-existing sweep over
+  ``az ∈ [0, 360)`` and ``el ∈ [-90, 90]``, no pole dedup, steps bounded by
+  ``GRID_STEP_MIN`` / ``GRID_STEP_MAX``.
+
+The two grids are not interchangeable (30°/30° is 84 directions with repeated
+poles; ``n_az=12, n_el=7`` is 62), which is why a config carrying keys from
+both forms is a 400 rather than a precedence rule.
 """
 
 from __future__ import annotations
