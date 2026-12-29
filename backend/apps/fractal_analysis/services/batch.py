@@ -20,6 +20,7 @@ import zipfile
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
+import aglogen_core
 import numpy as np
 from PIL import Image
 
@@ -654,6 +655,10 @@ def persist_batch_results(
                 ),
                 quality=quality,
                 pixels_per_100nm=row_ppn,
+                # #508: traceability stamp — the engine build that
+                # computed this row (aglogen_core.version() is the
+                # aglogen-engine crate version baked in at build time).
+                engine_version=aglogen_core.version(),
             )
         )
     FraktalBatchImage.objects.bulk_create(rows)
