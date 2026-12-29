@@ -1024,6 +1024,53 @@ def run_box_counting_if_configured(simulation_id: str) -> dict | None:
     return box_counting_results
 
 
+def run_fractal_estimators_if_configured(
+    simulation_id: str,
+) -> dict[str, dict[str, Any]] | None:
+    """#510: compute the study's 3D estimators on a completed simulation.
+
+    Stores `metrics["fractal_estimators"][<name>]` for each name the parent
+    study lists; returns the stored blocks, or None when no study asks. A
+    refusal or an error is a `measured: false` block, never a raise.
+    """
+    from .models import Simulation
+    from .services.fractal_estimators import (
+        compute_selected_estimators,
+        geometry_centers,
+    )
+
+    try:
+        simulation = Simulation.objects.get(id=simulation_id)
+    except Simulation.DoesNotExist:
+        logger.warning(f"Simulation not found for fractal estimators: {simulation_id}")
+        return None
+
+    names: list[str] = []
+    for study in simulation.studies.all():
+        if study.fractal_estimators:
+            names = list(study.fractal_estimators)
+            break
+    if not names:
+        return None
+    if simulation.geometry is None:
+        logger.warning(f"No geometry available for fractal estimators: {simulation_id}")
+        return None
+
+    blocks = compute_selected_estimators(
+        geometry_centers(bytes(simulation.geometry)), names
+    )
+
+    # Re-read just before writing: box counting saved `metrics` a moment ago
+    # through another instance, and its blocks must survive this save.
+    simulation.refresh_from_db(fields=["metrics"])
+    metrics = simulation.metrics or {}
+    metrics["fractal_estimators"] = blocks
+    simulation.metrics = metrics
+    simulation.save(update_fields=["metrics"])
+    logger.info(f"Fractal estimators for simulation {simulation_id}: {sorted(blocks)}")
+    return blocks
+
+
 def derive_fit_window(effective_levels: int) -> tuple[int, int] | None:
     """Derive the locked windowed fit window from the effective level count.
 
@@ -2379,6 +2426,16 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 )
                 # Don't fail the whole simulation for box-counting error
 
+            # #510: the study's 3D estimators, same never-fail contract.
+            try:
+                run_fractal_estimators_if_configured(simulation_id)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(
+                    f"Fractal estimators failed for limiting case {simulation_id}: {e}"
+                )
+
             # Create notification for user
             create_simulation_notification(simulation, success=True)
 
@@ -2535,6 +2592,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             # can produce for an engine panic (measured by a judge on PR #255).
             logger.warning(f"Box-counting failed for {simulation_id}: {e}")
             # Don't fail the whole simulation for box-counting error
+
+        # #510: the study's 3D estimators, same never-fail contract.
+        try:
+            run_fractal_estimators_if_configured(simulation_id)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+            logger.warning(f"Fractal estimators failed for {simulation_id}: {e}")
 
         # A budget-exhausted tunable run is a valid, persisted partial result;
         # do not present it to the user as an ordinary full success.

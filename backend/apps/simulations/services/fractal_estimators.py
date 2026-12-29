@@ -183,3 +183,86 @@ def validate_estimator_names(value: Any) -> list[str]:
         seen.add(name)
     return list(value)
 
+
+def _refused(exc: BaseException) -> dict[str, Any]:
+    return {"measured": False, "error": str(exc)}
+
+
+def _scalar_block(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "measured": True,
+        "dimension": r["dimension"],
+        "stderr": r["stderr"],
+        "r2": r["r2"],
+        "error": None,
+    }
+
+
+def compute_selected_estimators(
+    centers: np.ndarray, names: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Compute the listed estimators on the monomer centres.
+
+    PH₀ and Ahlfors use exactly the single-simulation endpoint's call
+    (`compute_estimators(centers, DEFAULTS, seed=42)`), so the batch and the
+    simulation page give the same number for the same agglomerate. The other
+    three use the binding defaults. Each estimator answers on its own: a
+    refusal (`ValueError`) or any unexpected error — a Rust panic included —
+    becomes `{"measured": False, "error": ...}` for that estimator only.
+    """
+    import logging
+
+    import aglogen_core
+
+    log = logging.getLogger(__name__)
+    out: dict[str, dict[str, Any]] = {}
+
+    if "ph0" in names or "ahlfors" in names:
+        try:
+            pair = compute_estimators(centers, DEFAULTS, seed=42)
+            for name in ("ph0", "ahlfors"):
+                if name in names:
+                    out[name] = pair[name]
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
+            log.warning("PH0/Ahlfors failed: %s", exc)
+            for name in ("ph0", "ahlfors"):
+                if name in names:
+                    out[name] = _refused(exc)
+
+    def guarded(name: str, run: Any) -> None:
+        if name not in names:
+            return
+        try:
+            out[name] = run()
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except ValueError as exc:
+            out[name] = _refused(exc)
+        except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
+            log.warning("%s failed: %s", name, exc)
+            out[name] = _refused(exc)
+
+    guarded("sandbox", lambda: _scalar_block(aglogen_core.sandbox_dimension(centers)))
+    guarded(
+        "correlation", lambda: _scalar_block(aglogen_core.correlation_dimension(centers))
+    )
+
+    def lacunarity() -> dict[str, Any]:
+        r = aglogen_core.lacunarity(centers)
+        values = [float(v) for v in r["lacunarity"]]
+        return {
+            "measured": True,
+            "box_sizes": [float(v) for v in r["box_sizes"]],
+            "lacunarity": values,
+            "occupied_boxes": [int(v) for v in r["occupied_boxes"]],
+            # The scalar tables and the CSV read (#510): mean Λ over the
+            # measured scales.
+            "lacunarity_mean": float(np.mean(values)) if values else None,
+            "error": None,
+        }
+
+    guarded("lacunarity", lacunarity)
+
+    return {name: out[name] for name in ESTIMATOR_NAMES if name in out}
