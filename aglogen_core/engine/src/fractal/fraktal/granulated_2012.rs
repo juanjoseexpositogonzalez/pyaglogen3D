@@ -105,11 +105,7 @@ fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
     let akf_numer = 3.0 / 5.0
         * ((npo - 2.0) * beta(delta, 2.0)
             + 2.0 * (beta(delta, 1.0) - 3.0 / 5.0 * alfa(delta, 1.0) * gamma.powi(2)))
-        + 1.0 / (3.0 * delta.powi(2))
-            * (npo - 1.0)
-            * (npo - 2.0)
-            * (npo - 3.0)
-            * alfa(delta, 2.0)
+        + 1.0 / (3.0 * delta.powi(2)) * (npo - 1.0) * (npo - 2.0) * (npo - 3.0) * alfa(delta, 2.0)
         + 2.0 * alfa(delta, 1.0) * ((npo - 1.0) / delta + 3.0 / 5.0 * gamma).powi(2);
     let akf_denom = (npo - 2.0) * alfa(delta, 2.0) + 2.0 * alfa(delta, 1.0);
     let akf = npo * (akf_numer / akf_denom).powf(-0.5);
@@ -330,35 +326,36 @@ pub fn analyze_granulated_2012(
                 (lhs - rhs, kf)
             };
 
-            // #433 A2: sweep the FULL [1, 3] range like buscafractal2012.m
-            // (dfmat = 1:0.05:3). The objective's second term is strictly
-            // positive, so roots only exist where kf > 0 — no root can lie
-            // in the kf < 0 band (round-1 JD-A-001). The harm the old
-            // pre-cut did was subtler: df_min_valid was scanned from 3.0
-            // DOWNWARD, stopping at the FIRST kf <= 0.01 — and what looked
-            // like the kf polynomial's negative notch (mid-range) left
-            // df_search_min ABOVE legitimate kf-positive roots on the low
-            // side. The corpus's residual failures (all at np0 >= 125,
-            // round-1 judge-verified) converged to roots in [1.84, 1.99]
-            // once this sweep saw them.
-            //
-            // #493 UPDATE: that notch was never a property of the model.
-            // `Ckf` was being multiplied by sqrt(npo) (the exponent wrapped
-            // the whole quotient), which sagged the parabola below zero
-            // from npo ~113 upward. With Ckf corrected no npo in 6..2000
-            // goes negative, the historical failures converge WITH the
-            // pre-cut restored (677/677), and across the 7502-case corpus
-            // pre-cut and full sweep are bit-identical (max |dDf| = 0).
-            // This sweep is therefore no longer load-bearing; whether to
-            // retire it is a separate decision, with the evidence in
-            // docs/validation/493/.
+            // Pre-cut restored (#507): scan df from 3.0 downward and
+            // search only the kf-positive band, with a one-step margin.
+            // #433 replaced this with a full [1, 3] sweep to defend
+            // against the "negative notch" the inflated Ckf produced;
+            // with Ckf corrected (#493) the notch is gone (no npo in
+            // 6..2000 goes negative), pre-cut and full sweep are
+            // bit-identical over the 7502-case corpus, and the 677
+            // historical failures converge with the pre-cut — the
+            // evidence is docs/validation/493/ (precut_restaurado.patch
+            // is this very shape). The sweep had no work left and is
+            // retired in its own change.
             // Unphysical negative-kf results are still rejected after
             // the solve by the `result.kf <= 0.0` guard below; and a
             // no-sign-change fallback minimum is rejected by the
             // `bracket_found` guard (the locked Phase-0 design: report
             // NoSignChange, never invent a root).
+            let mut df_min_valid = 3.0;
+            for i in 0..40 {
+                let test_df = 3.0 - 0.05 * (i as f64);
+                let test_kf = calculate_kf(test_df, akf, bkf, ckf);
+                if test_kf > 0.01 {
+                    df_min_valid = test_df;
+                } else {
+                    break; // Found where kf goes negative, stop
+                }
+            }
+            // Add small margin to ensure we're in positive kf region
+            let df_search_min = (df_min_valid + 0.05).min(2.5);
             let solver = BisectionSolver::default();
-            let result = solver.solve(objective, 1.0, 3.0);
+            let result = solver.solve(objective, df_search_min, 3.0);
 
             // Capture diagnostic data from every bisection attempt (PYA-13)
             last_bisection_iterations = result.iterations;
@@ -371,9 +368,8 @@ pub fn analyze_granulated_2012(
             // #433 round-1 JD fix (JD-B-003): a golden-section FALLBACK
             // minimum (no sign change) is never a root — the locked
             // Phase-0 design says report NoSignChange, never invent one.
-            // The |f| < 0.1 grazing minima the fallback can produce in the
-            // widened low-Df region must not enter the outer loop as
-            // solutions.
+            // The |f| < 0.1 grazing minima the fallback can produce
+            // must not enter the outer loop as solutions.
             if result.df == 0.0 || !result.converged || result.kf <= 0.0 || !result.bracket_found {
                 break; // Try next initial estimate
             }
@@ -619,9 +615,18 @@ mod tests {
 
         // The case the .m's own comment carries, with delta != 1.
         let (a253, b253, c253) = calculate_prefactor_coefficients(253.0, 1.1);
-        assert!((a253 - -0.22225713216862475).abs() < 1e-12, "akf(253,1.1)={a253}");
-        assert!((b253 - 0.9307308583032898).abs() < 1e-12, "bkf(253,1.1)={b253}");
-        assert!((c253 - 1.1966732051305862).abs() < 1e-12, "ckf(253,1.1)={c253}");
+        assert!(
+            (a253 - -0.22225713216862475).abs() < 1e-12,
+            "akf(253,1.1)={a253}"
+        );
+        assert!(
+            (b253 - 0.9307308583032898).abs() < 1e-12,
+            "bkf(253,1.1)={b253}"
+        );
+        assert!(
+            (c253 - 1.1966732051305862).abs() < 1e-12,
+            "ckf(253,1.1)={c253}"
+        );
     }
 
     /// Recover Ckf from the returned polynomial coefficients.
@@ -716,7 +721,7 @@ mod tests {
 
     // ── classify_quality tests (T1.5) ─────────────────────────────
 
-    // ── #433 A2: seeding + full-range sweep ─────────────────────
+    // ── #433 A2: seeding + small-cluster contract tests ────────
 
     /// Build a grayscale image with a small loose cluster (10 particles)
     /// that the visual detector can resolve.
@@ -747,71 +752,18 @@ mod tests {
     }
 
     #[test]
-    fn test_root_below_old_precut_is_found() {
-        // The DISCRIMINATING versioned witness (round-2 JD2-B-001
-        // corrected the record): splicing this fixture into the PR base
-        // 0d2d63a FAILS pre-fix (NoConvergence, df=0, visual=11 — the
-        // old pre-cut never saw this root) and passes post-fix. The
-        // round-1 revert-and-reapply verification had targeted commit
-        // 0d0c483 — which already carried the sweep — and wrongly
-        // recorded "passes pre-fix"; the splice against the true base
-        // (reproduced by round-2 judge B and re-verified by the author)
-        // is the controlling evidence. The corpus + ablation carries
-        // the NUMBERS (496/496 sweep-only on the 691 regime); this
-        // test carries the versioned RED/GREEN pin of the class.
-        let mut img = ndarray::Array2::<u8>::from_elem((96, 96), 220);
-        let mut centers: Vec<(f64, f64)> = Vec::new();
-        // A loose chain: 16 particles spread along a curve.
-        for i in 0..16 {
-            let t = i as f64 * 0.35;
-            centers.push((24.0 + 40.0 * t.sin(), 48.0 + 30.0 * t.cos()));
-        }
-        for (cy, cx) in &centers {
-            for i in 0..96 {
-                for j in 0..96 {
-                    let dy = i as f64 - cy;
-                    let dx = j as f64 - cx;
-                    if (dy * dy + dx * dx).sqrt() <= 2.5 {
-                        img[[i, j]] = 30;
-                    }
-                }
-            }
-        }
-        // scale: 2 px/nm -> length_per_pixel... npix param is px/100nm:
-        // 50 px/100nm = 0.5 nm/px; dpo = 2 * 2.5px * 0.5 = 2.5 nm.
-        let params = Granulated2012Params {
-            npix: 50.0,
-            dpo: 2.5,
-            delta: 1.0,
-            correction_3d: true,
-            pixel_min: 10,
-            pixel_max: 240,
-            npo_limit: 5,
-            escala: 100.0,
-            auto_threshold: true,
-        };
-        let r = analyze_granulated_2012(img.view(), &params);
-        // The full sweep must find this cluster's root and succeed;
-        // the old pre-cut reported NoConvergence for geometries like
-        // this (the 691-case class).
-        assert!(
-            matches!(r.status, FraktalStatus::Success | FraktalStatus::NpoTooSmall),
-            "low-root cluster must be ANALYZED (Success or the legitimate npo_limit rejection), got {:?} (df={:.3}, npo={}, visual={})",
-            r.status, r.df, r.npo, r.npo_visual
-        );
-    }
-
-    #[test]
     fn test_small_cluster_with_true_dpo_converges() {
         // Contract GUARD: a 10-particle cluster analyzed with its TRUE
         // dpo must converge. This fixture passes pre-fix too (the old
         // npo_visual>5 gate already seeded its visual count — round-1
         // judge A measured visual=10 on the pre-fix code); it pins the
-        // CONTRACT so a future seeding/sweep regression cannot hide
+        // CONTRACT so a future seeding regression cannot hide
         // here, not the fix. The round-1 seeding narrative that once
         // lived in this comment was disproven (all 691 residual
-        // failures sat at np0>=125 where the gate always held) — the
-        // discriminating pin is test_root_below_old_precut_is_found.
+        // failures sat at np0>=125 where the gate always held). The
+        // versioned sweep pin (test_root_below_old_precut_is_found)
+        // was retired with the sweep itself in #507 — with Ckf
+        // corrected (#493) the pre-cut finds those roots too.
         let (img, dpo_true, scale) = make_small_cluster_image(64);
         let params = Granulated2012Params {
             npix: scale,
@@ -864,7 +816,12 @@ mod tests {
         };
         let off = analyze_granulated_2012(img.view(), &base);
         let on = analyze_granulated_2012(img.view(), &corrected);
-        assert!(off.rg > 0.0 && on.rg > 0.0, "rg off={} on={}", off.rg, on.rg);
+        assert!(
+            off.rg > 0.0 && on.rg > 0.0,
+            "rg off={} on={}",
+            off.rg,
+            on.rg
+        );
         let ratio = on.rg / off.rg;
         assert!(
             (ratio - 1.224744871391589).abs() < 1e-9,
