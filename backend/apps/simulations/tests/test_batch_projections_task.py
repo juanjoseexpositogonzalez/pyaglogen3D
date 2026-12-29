@@ -130,6 +130,159 @@ class TestBuildBatchProjectionsZipStructure:
 
 
 # ---------------------------------------------------------------------------
+# #497 — the batch export end to end on a point-count grid
+# ---------------------------------------------------------------------------
+
+
+class TestBatchTaskPointsGrid:
+    """The count form travels from the task config to the files on disk.
+
+    Unlike the tests above, this one does NOT mock
+    ``render_or_reuse_projections``: the real service computes the directions
+    (so ``_compute_directions`` and ``create_projection_filename`` are both
+    exercised) and only the per-direction drawing is faked. That is the step
+    the serializer tests cannot see — they stop at validation.
+    """
+
+    def test_points_grid_10x5_writes_32_distinct_projections(
+        self, tmp_path: Path
+    ) -> None:
+        study_id = _make_study_id()
+        sim_ids = _make_sim_ids(2)
+        fake_self = _FakeSelf()
+
+        def mock_render_one(
+            simulation: Any,
+            azimuth: float,
+            elevation: float,
+            output_dir: Path,
+            img_format: str = "png",
+        ) -> Path:
+            from apps.simulations.services.projection import (
+                create_projection_filename,
+            )
+
+            base_name = f"sim_{str(simulation.id)[:8]}"
+            path = output_dir / create_projection_filename(
+                base_name, azimuth, elevation, "png"
+            )
+            path.write_bytes(b"fake-png")
+            return path
+
+        def mock_get_sim(**kwargs: Any) -> Any:
+            sim_id = str(kwargs.get("id", ""))
+            sim = MagicMock()
+            sim.id = uuid.UUID(sim_id)
+            sim.name = f"Sim {sim_id[:8]}"
+            sim.geometry = b"fake"
+            sim.parameters = {}
+            return sim
+
+        with patch(
+            "apps.simulations.services.projection._render_single_direction",
+            side_effect=mock_render_one,
+        ), patch(
+            "apps.simulations.models.Simulation",
+        ) as MockSimModel, patch(
+            "apps.simulations.tasks._batch_storage_dir",
+            return_value=str(tmp_path),
+        ):
+            MockSimModel.objects.get = mock_get_sim
+
+            result = _build_fn(
+                fake_self,
+                study_id=study_id,
+                simulation_ids=sim_ids,
+                mode="grid",
+                config={"n_az": 10, "n_el": 5},
+            )
+
+        assert result["successful_sims"] == 2
+
+        with zipfile.ZipFile(result["zip_path"]) as zf:
+            pngs = [n for n in zf.namelist() if n.endswith(".png")]
+            per_sim: dict[str, list[str]] = {}
+            for name in pngs:
+                per_sim.setdefault(name.split("/")[0], []).append(name)
+
+            assert len(per_sim) == 2
+            for sim_dir, names in per_sim.items():
+                # R1: 10 * (5 - 2) + 2 = 32, both poles dedup'd.
+                assert len(names) == 32, (sim_dir, sorted(names))
+                # The whole point of the caps: no two directions collide on
+                # the whole-degree filename.
+                assert len(set(names)) == 32
+
+    def test_a_legacy_sweep_ignores_stray_point_counts(
+        self, tmp_path: Path
+    ) -> None:
+        """#497 JD B-002: `mode="legacy"` stays a sweep, counts or not.
+
+        The sweep is az 0..<360 by 90 (4) x el -90..90 by 90 (3) = 12, with
+        no pole dedup — not the 6 directions `n_az=4, n_el=3` would give.
+        """
+        study_id = _make_study_id()
+        sim_ids = _make_sim_ids(1)
+        fake_self = _FakeSelf()
+        rendered: list[tuple[float, float]] = []
+
+        def mock_render_one(
+            simulation: Any,
+            azimuth: float,
+            elevation: float,
+            output_dir: Path,
+            img_format: str = "png",
+        ) -> Path:
+            from apps.simulations.services.projection import (
+                create_projection_filename,
+            )
+
+            rendered.append((azimuth, elevation))
+            base_name = f"sim_{str(simulation.id)[:8]}"
+            path = output_dir / create_projection_filename(
+                base_name, azimuth, elevation, "png"
+            )
+            path.write_bytes(b"fake-png")
+            return path
+
+        def mock_get_sim(**kwargs: Any) -> Any:
+            sim_id = str(kwargs.get("id", ""))
+            sim = MagicMock()
+            sim.id = uuid.UUID(sim_id)
+            sim.name = f"Sim {sim_id[:8]}"
+            sim.geometry = b"fake"
+            sim.parameters = {}
+            return sim
+
+        with patch(
+            "apps.simulations.services.projection._render_single_direction",
+            side_effect=mock_render_one,
+        ), patch(
+            "apps.simulations.models.Simulation",
+        ) as MockSimModel, patch(
+            "apps.simulations.tasks._batch_storage_dir",
+            return_value=str(tmp_path),
+        ):
+            MockSimModel.objects.get = mock_get_sim
+
+            _build_fn(
+                fake_self,
+                study_id=study_id,
+                simulation_ids=sim_ids,
+                mode="legacy",
+                config={
+                    "az_step": 90,
+                    "el_step": 90,
+                    "n_az": 4,
+                    "n_el": 3,
+                },
+            )
+
+        assert len(rendered) == 12
+        assert sorted({el for _, el in rendered}) == [-90.0, 0.0, 90.0]
+
+
+# ---------------------------------------------------------------------------
 # T2.9 — Per-sim failure isolation
 # ---------------------------------------------------------------------------
 

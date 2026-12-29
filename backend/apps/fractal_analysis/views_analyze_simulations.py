@@ -5,6 +5,21 @@
 Validates the request, resolves the projection config (same options the
 export panel already offers: grid az/el step, fibonacci n, img_size) and
 enqueues ``analyze_simulations_task`` — one ``FraktalBatch`` per simulation.
+
+#497: ``grid`` takes either of two forms, never both and never half of one.
+
+- Count form ``{n_az, n_el}`` — the engine's R1 grid, ``n_az·(n_el−2)+2``
+  directions with both poles emitted once. Strict integers bounded by
+  ``GRID_MAX_AZ`` / ``GRID_MAX_EL`` (360 × 181): that is one direction per
+  whole degree, and projection filenames round to whole degrees, so a finer
+  grid would collide on names.
+- Step form ``{az_step, el_step}`` — the pre-existing sweep over
+  ``az ∈ [0, 360)`` and ``el ∈ [-90, 90]``, no pole dedup, steps bounded by
+  ``GRID_STEP_MIN`` / ``GRID_STEP_MAX``.
+
+The two grids are not interchangeable (30°/30° is 84 directions with repeated
+poles; ``n_az=12, n_el=7`` is 62), which is why a config carrying keys from
+both forms is a 400 rather than a precedence rule.
 """
 
 from __future__ import annotations
@@ -16,6 +31,12 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+
+from apps.simulations.services.projection import (
+    GRID_STEP_MAX,
+    GRID_STEP_MIN,
+    parse_points_grid,
+)
 
 MAX_SIMULATIONS = 50
 MAX_TOTAL_IMAGES = 2000
@@ -52,17 +73,32 @@ def _parse_config(mode: str, raw: Any) -> tuple[dict[str, Any] | None, str | Non
             return None, "n must be between 1 and 200"
         config["n"] = n
     else:
-        for key, default in (
-            ("az_step", DEFAULT_AZ_STEP),
-            ("el_step", DEFAULT_EL_STEP),
-        ):
-            try:
-                value = float(raw.get(key, default))
-            except (TypeError, ValueError):
-                return None, f"Invalid {key}"
-            if not (1.0 <= value <= 360.0):
-                return None, f"{key} must be in [1, 360]"
-            config[key] = value
+        has_points = "n_az" in raw or "n_el" in raw
+        has_steps = "az_step" in raw or "el_step" in raw
+        if has_points and has_steps:
+            return None, (
+                "mode=grid config must use either n_az/n_el or "
+                "az_step/el_step, not both"
+            )
+        if has_points:
+            # #497: grid by number of points (R1: poles deduplicated). Same
+            # validator the batch serializer and the single export use.
+            pair, err = parse_points_grid(raw)
+            if err is not None or pair is None:
+                return None, err or "Invalid grid config"
+            config["n_az"], config["n_el"] = pair
+        else:
+            for key, default in (
+                ("az_step", DEFAULT_AZ_STEP),
+                ("el_step", DEFAULT_EL_STEP),
+            ):
+                try:
+                    value = float(raw.get(key, default))
+                except (TypeError, ValueError):
+                    return None, f"Invalid {key}"
+                if not (GRID_STEP_MIN <= value <= GRID_STEP_MAX):
+                    return None, f"{key} must be in [1, 360]"
+                config[key] = value
     return config, None
 
 
@@ -75,6 +111,9 @@ def _view_count(mode: str, config: dict[str, Any]) -> int:
     """
     if mode == "fibonacci":
         return int(config["n"])
+    if "n_az" in config and "n_el" in config:
+        # #497: grid by number of points — R1 dedups the poles.
+        return int(config["n_az"]) * (int(config["n_el"]) - 2) + 2
     az_step = float(config["az_step"])
     el_step = float(config["el_step"])
     n_el = 0

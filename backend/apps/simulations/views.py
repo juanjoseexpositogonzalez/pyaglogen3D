@@ -208,6 +208,70 @@ def _stamp_scale_metadata(
     parameters["pixels_per_100nm"] = pixels_per_100nm
 
 
+def _resolve_grid_request(
+    data: Any, img_size: int
+) -> tuple[list[tuple[float, float]], int, dict[str, Any]] | str:
+    """Resolve the directions of a ``mode="grid"`` export request (#497).
+
+    The grid comes either by point count (``n_az``/``n_el``: R1,
+    ``n_az*(n_el-2)+2`` directions, poles deduplicated) or by angle step
+    (``az_step``/``el_step``: the same sweep the batch export and the
+    projection analyses use, poles not deduplicated). Mixing both forms is
+    rejected.
+
+    Returns ``(directions, n_requested, parameters)`` when the request is
+    valid, or the 400 error message otherwise.
+    """
+    import aglogen_core
+
+    from apps.simulations.services.projection import (
+        _compute_directions,
+        parse_points_grid,
+    )
+
+    has_points = "n_az" in data or "n_el" in data
+    has_steps = "az_step" in data or "el_step" in data
+    if has_points and has_steps:
+        return (
+            "mode=grid accepts either 'n_az'/'n_el' or "
+            "'az_step'/'el_step', not both"
+        )
+    if has_steps:
+        az_step_raw = data.get("az_step")
+        el_step_raw = data.get("el_step")
+        if az_step_raw is None or el_step_raw is None:
+            return "mode=grid requires 'az_step' and 'el_step'"
+        try:
+            az_step = float(az_step_raw)
+            el_step = float(el_step_raw)
+        except (TypeError, ValueError):
+            return "az_step and el_step must be numeric"
+        if not (1.0 <= az_step <= 360.0) or not (1.0 <= el_step <= 360.0):
+            return "az_step and el_step must be in [1, 360]"
+        directions = _compute_directions(
+            "grid", {"az_step": az_step, "el_step": el_step}
+        )
+        return (
+            directions,
+            len(directions),
+            {"az_step": az_step, "el_step": el_step, "img_size": img_size},
+        )
+
+    n_az_raw = data.get("n_az")
+    n_el_raw = data.get("n_el")
+    if n_az_raw is None or n_el_raw is None:
+        return "mode=grid requires 'n_az' and 'n_el'"
+    pair, err = parse_points_grid({"n_az": n_az_raw, "n_el": n_el_raw})
+    if err is not None or pair is None:
+        return err or "Invalid grid config"
+    n_az, n_el = pair
+    return (
+        aglogen_core.generate_direction_grid(n_az, n_el),
+        n_az * (n_el - 2) + 2,
+        {"n_az": n_az, "n_el": n_el, "img_size": img_size},
+    )
+
+
 class SimulationViewSet(viewsets.ModelViewSet):
     """ViewSet for Simulation CRUD operations."""
 
@@ -819,8 +883,9 @@ class SimulationViewSet(viewsets.ModelViewSet):
         Dispatches by ``mode``:
         - ``mode`` omitted or ``"legacy"`` → existing legacy sweep (R3
           backcompat — byte-for-byte identical to the pre-change endpoint).
-        - ``mode="grid"`` → requires ``n_az, n_el``; generates
-          ``n_az*(n_el-2)+2`` projections (R1).
+        - ``mode="grid"`` → either ``n_az, n_el`` (generates
+          ``n_az*(n_el-2)+2`` projections, R1, poles deduplicated) or
+          ``az_step, el_step`` (the angle-step sweep, #497).
         - ``mode="fibonacci"`` → requires ``n``; generates exactly N
           projections on a golden-angle lattice (R2).
 
@@ -1100,34 +1165,10 @@ class SimulationViewSet(viewsets.ModelViewSet):
 
         # --- Resolve directions per mode ---
         if mode == "grid":
-            n_az = request.data.get("n_az")
-            n_el = request.data.get("n_el")
-            if n_az is None or n_el is None:
-                return Response(
-                    {"detail": "mode=grid requires 'n_az' and 'n_el'"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            try:
-                n_az = int(n_az)
-                n_el = int(n_el)
-            except (TypeError, ValueError):
-                return Response(
-                    {"detail": "n_az and n_el must be integers"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if n_az < 1:
-                return Response(
-                    {"detail": "n_az must be >= 1"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if n_el < 2:
-                return Response(
-                    {"detail": "n_el must be >= 2 (both poles required)"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            directions = aglogen_core.generate_direction_grid(n_az, n_el)
-            n_requested = n_az * (n_el - 2) + 2
-            parameters = {"n_az": n_az, "n_el": n_el, "img_size": img_size}
+            grid = _resolve_grid_request(request.data, img_size)
+            if isinstance(grid, str):
+                return Response({"detail": grid}, status=status.HTTP_400_BAD_REQUEST)
+            directions, n_requested, parameters = grid
         else:  # fibonacci
             n = request.data.get("n")
             if n is None:

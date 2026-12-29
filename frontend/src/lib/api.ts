@@ -179,9 +179,12 @@ async function authFetch(
 export interface ExportProjectionsPayload {
   mode?: 'legacy' | 'grid' | 'fibonacci'
 
-  // Grid mode
+  // Grid mode — either the count form (n_az/n_el, R1 pole-dedup) or the
+  // angle-step form (az_step/el_step), never both (#497).
   n_az?: number
   n_el?: number
+  az_step?: number
+  el_step?: number
 
   // Fibonacci mode
   n?: number
@@ -1830,6 +1833,8 @@ export interface AnalyzeSimulationsConfig {
   img_size?: number
   az_step?: number
   el_step?: number
+  n_az?: number
+  n_el?: number
   n?: number
 }
 
