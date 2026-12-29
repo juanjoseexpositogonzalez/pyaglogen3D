@@ -845,6 +845,8 @@ describe('<BatchSimulationForm /> — design-system kit', () => {
       'Base Parameters',
       'Parameter Variations',
       'Box-Counting Analysis',
+      // #510: the estimators panel sits right after box counting.
+      'Fractal Estimators',
       'Total simulations',
     ])
     // A `Panel` is a <section>, not a div that only looks like a card.
@@ -969,6 +971,8 @@ describe('<BatchSimulationForm /> — the payload the migration must not change'
         parameter_grid: {},
         seeds_per_combination: 1,
         include_box_counting: false,
+        // #510 (S2): always sent, `[]` when nothing is picked.
+        fractal_estimators: [],
       }),
     )
   })
@@ -1003,6 +1007,7 @@ describe('<BatchSimulationForm /> — the payload the migration must not change'
         seeds_per_combination: 1,
         include_box_counting: true,
         box_counting_params: { points_per_sphere: 100, precision: 18 },
+        fractal_estimators: [],
       }),
     )
   })
@@ -1444,5 +1449,44 @@ describe('the sweep reaches below Df 1.4 (#513)', () => {
     const note = document.getElementById('seed-type-note')?.textContent ?? ''
     expect(note).toMatch(/will run dimers for Df below 1\.4/i)
     expect(note).not.toMatch(/changed/i)
+  })
+})
+
+describe('fractal estimators after each simulation (#510)', () => {
+  function renderAndSubmit(pick: RegExp[]) {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    const group = screen.getByRole('group', {
+      name: /fractal estimators \(computed after each simulation\)/i,
+    })
+    for (const label of pick) {
+      fireEvent.click(within(group).getByRole('checkbox', { name: label }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    return onSubmit.mock.calls[0][0]
+  }
+
+  it('offers the five estimators next to box counting', () => {
+    render(<BatchSimulationForm onSubmit={vi.fn()} />)
+    const group = screen.getByRole('group', {
+      name: /fractal estimators \(computed after each simulation\)/i,
+    })
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(5)
+  })
+
+  it('sends an empty list when nothing is selected', () => {
+    expect(renderAndSubmit([]).fractal_estimators).toEqual([])
+  })
+
+  it('sends the selection in the backend order, whatever the click order', () => {
+    const data = renderAndSubmit([/sandbox/i, /PH₀/i])
+    expect(data.fractal_estimators).toEqual(['ph0', 'sandbox'])
+  })
+
+  it('leaves box counting as it was', () => {
+    const data = renderAndSubmit([/lacunarity/i])
+    expect(data.include_box_counting).toBe(false)
+    expect(data.box_counting_params).toBeUndefined()
   })
 })

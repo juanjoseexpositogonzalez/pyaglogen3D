@@ -30,6 +30,11 @@ import { firstDistributionError } from '@/lib/distributionShape'
 import { Callout } from '@/components/kit/Callout'
 import { Num } from '@/components/kit/Num'
 import { Panel } from '@/components/kit/Panel'
+import {
+  FRACTAL_ESTIMATORS,
+  orderedEstimators,
+  type FractalEstimatorName,
+} from '@/lib/fractalEstimators'
 
 const limitingGeometryOptions = [
   { value: 'chain', label: 'Linear Chain (Df=1)' },
@@ -448,6 +453,9 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
 
   // Box-counting analysis option
   const [includeBoxCounting, setIncludeBoxCounting] = useState(false)
+  const [estimators, setEstimators] = useState<ReadonlySet<FractalEstimatorName>>(
+    () => new Set(),
+  )
   const [boxCountingPointsPerSphere, setBoxCountingPointsPerSphere] = useState(
     String(DEFAULT_POINTS_PER_SPHERE),
   )
@@ -755,6 +763,8 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
         points_per_sphere: resolvedNumber(readings.points_per_sphere),
         precision: resolvedNumber(readings.precision),
       } : undefined,
+      // #510: always sent, `[]` when nothing is picked.
+      fractal_estimators: orderedEstimators(estimators),
     }
 
     onSubmit(data)
@@ -1275,6 +1285,37 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
             </div>
           </div>
         )}
+      </Panel>
+
+      {/* #510: 3D estimators computed inline after each simulation */}
+      <Panel title="Fractal Estimators" bodyClassName="space-y-2">
+        <fieldset>
+          <legend className="text-sm font-medium">
+            Fractal estimators (computed after each simulation)
+          </legend>
+          <div className="mt-2 flex flex-wrap gap-4">
+            {FRACTAL_ESTIMATORS.map(({ name, label }) => (
+              <label key={name} className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={estimators.has(name)}
+                  onChange={(e) => {
+                    const next = new Set(estimators)
+                    if (e.target.checked) next.add(name)
+                    else next.delete(name)
+                    setEstimators(next)
+                  }}
+                  className="h-4 w-4 rounded border-line-strong"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <p className="hint mt-1">
+            Stored per simulation; an estimator that refuses to measure is recorded
+            as not measured and never fails the run.
+          </p>
+        </fieldset>
       </Panel>
 
       {/* Projected load */}
