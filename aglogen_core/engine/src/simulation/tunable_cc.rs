@@ -2539,16 +2539,6 @@ fn find_first_contact_distance_budgeted(
     MarchResult::NoContact
 }
 
-/// Perform a march-inward adaptive merge between two clusters.
-///
-/// Strategy: normalize sphere positions to be relative to each cluster's
-/// centroid, then use `find_first_contact_distance` to find the COM-COM
-/// distance at which first physical contact occurs. Then position cluster2
-/// at that distance for the actual merge.
-///
-/// Returns `Some((cluster1_clone, positioned_cluster2, actual_distance))` on
-/// success, `None` if all directions failed (caller should fall back to
-/// pure ballistic).
 // ── Low-Df tip-to-tip placement (#513) ───────────────────────────────────
 //
 // When `tip_to_tip` is on (flag + `target_df < TIP_TO_TIP_DF_CEILING`), half of
@@ -2597,12 +2587,30 @@ fn align_rotation(from: &Vector3, to: &Vector3) -> (Vector3, f64) {
             return (Vector3::new(1.0, 0.0, 0.0), 0.0);
         }
         // Antiparallel: any axis perpendicular to `from`.
-        let helper = if from.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+        let helper = if from.x.abs() < 0.9 {
+            Vector3::new(1.0, 0.0, 0.0)
+        } else {
+            Vector3::new(0.0, 1.0, 0.0)
+        };
         return (from.cross(&helper).normalize(), PI);
     }
     (cross.normalize(), dot.acos())
 }
 
+/// Perform a march-inward adaptive merge between two clusters.
+///
+/// Strategy: normalize sphere positions to be relative to each cluster's
+/// centroid, then use `find_first_contact_distance` to find the COM-COM
+/// distance at which first physical contact occurs. Then position cluster2
+/// at that distance for the actual merge.
+///
+/// Returns `Some((cluster1_clone, positioned_cluster2, actual_distance))` on
+/// success, `None` if all directions failed (caller should fall back to
+/// pure ballistic).
+///
+/// `tip_to_tip` (see [`TIP_TO_TIP_DF_CEILING`]) makes the even attempts align
+/// both clusters' long axes with the merge direction; with it off every attempt
+/// draws exactly as before #513.
 fn march_inward_merge<R: Rng>(
     cluster1: &TunableCluster,
     cluster2: &TunableCluster,
@@ -2657,18 +2665,30 @@ fn march_inward_merge<R: Rng>(
             let (axis_a, axis_b) = long_axes.unwrap();
             // Merge along A's long axis (random sign), B's long axis along it,
             // then a random spin of B about the merge direction.
-            let base = if rng.gen_bool(0.5) { axis_a } else { axis_a * -1.0 };
+            let base = if rng.gen_bool(0.5) {
+                axis_a
+            } else {
+                axis_a * -1.0
+            };
             // Tilt the merge direction away from A's long axis by a growing
             // angle (0°, 9°, …, 81° over the aligned attempts) so the best-of
             // selection can pick intermediate COM distances, not only the
             // maximal tip-to-tip one.
             let tilt = (attempt / 2) as f64 * 9.0_f64.to_radians();
-            let helper = if base.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+            let helper = if base.x.abs() < 0.9 {
+                Vector3::new(1.0, 0.0, 0.0)
+            } else {
+                Vector3::new(0.0, 1.0, 0.0)
+            };
             let perp0 = base.cross(&helper).normalize();
             let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
             let perp = rotate_vector(&perp0, &base, phi);
             let direction = (base * tilt.cos() + perp * tilt.sin()).normalize();
-            let axis_b = if rng.gen_bool(0.5) { axis_b } else { axis_b * -1.0 };
+            let axis_b = if rng.gen_bool(0.5) {
+                axis_b
+            } else {
+                axis_b * -1.0
+            };
             let (rot_axis, rot_angle) = align_rotation(&axis_b, &direction);
             let spin: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
             let spheres = cluster2
@@ -3096,18 +3116,29 @@ mod tests {
         let pts: Vec<[f64; 3]> = (0..12)
             .map(|k| {
                 let t = k as f64 * 2.0;
-                [t * 0.8, t * 0.5 + (k % 3) as f64 * 0.3, t * 0.33 - (k % 2) as f64 * 0.4]
+                [
+                    t * 0.8,
+                    t * 0.5 + (k % 3) as f64 * 0.3,
+                    t * 0.33 - (k % 2) as f64 * 0.4,
+                ]
             })
             .collect();
         let n = pts.len() as f64;
-        let c = pts.iter().fold([0.0; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
-        let centred: Vec<Vector3> =
-            pts.iter().map(|p| Vector3::new(p[0] - c[0], p[1] - c[1], p[2] - c[2])).collect();
+        let c = pts.iter().fold([0.0; 3], |a, p| {
+            [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]
+        });
+        let centred: Vec<Vector3> = pts
+            .iter()
+            .map(|p| Vector3::new(p[0] - c[0], p[1] - c[1], p[2] - c[2]))
+            .collect();
         let ours = long_axis(&centred).expect("spread cluster has an axis");
         let tensor = super::super::metrics::calculate_inertia_tensor(&pts, &vec![1.0; pts.len()]);
         let ax = tensor.principal_axes[0];
         let reference = Vector3::new(ax[0], ax[1], ax[2]).normalize();
-        assert!(ours.dot(&reference).abs() > 0.999, "axes differ: {ours:?} vs {reference:?}");
+        assert!(
+            ours.dot(&reference).abs() > 0.999,
+            "axes differ: {ours:?} vs {reference:?}"
+        );
     }
 
     /// #513: a single sphere has no long axis, so tip-to-tip falls back to random.
@@ -6082,10 +6113,7 @@ mod tests {
         use super::PrimarySizeDistribution;
         let params = TunableCcParams {
             n_particles: 60,
-            primary_size: Some(PrimarySizeDistribution::Uniform {
-                min: 1.2,
-                max: 0.8,
-            }),
+            primary_size: Some(PrimarySizeDistribution::Uniform { min: 1.2, max: 0.8 }),
             ..TunableCcParams::default()
         };
         let Err(msg) = super::run_tunable_cc_internal(params, 42, None) else {
