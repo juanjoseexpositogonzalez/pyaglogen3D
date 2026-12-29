@@ -84,3 +84,14 @@ Issue: juanjoseexpositogonzalez/pyaglogen3D#497 (`status:approved`, `type:feat`)
     canónico — sólo adiciones, salvo dos reemplazos de prosa que se
     documentan arriba. `validate --strict` verde y `show --deltas-only` ve los
     4 deltas.
+- **L8 (2026-12-29) — CI Backend red on d123d19: mypy ratchet 1649 → 1657.**
+  Measured locally against an `origin/develop` export with the same mypy:
+  9 new findings, all typing, none behavioural — 7 from the test helper
+  `_ser(...) -> object`, 1 bare `dict` in `_validate_steps`, and the new
+  `return Response(...)` guards in `_export_projections_modern` (DRF is
+  untyped, so each early return counts as `no-any-return`). Fix: typed the
+  helper and the dict, and moved grid resolution into a module-level
+  `_resolve_grid_request` that returns either the grid or the 400 message, so
+  the method keeps one error return. Result: mypy 1642 (develop 1645), ruff
+  276 (develop 277), 82 tests in the 4 affected files green. views.py CRLF
+  preserved.

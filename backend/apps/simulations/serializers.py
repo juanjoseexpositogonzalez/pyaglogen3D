@@ -1200,7 +1200,7 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=["grid", "fibonacci", "legacy"])
     config = serializers.DictField(default=dict)
 
-    def _validate_steps(self, config: dict, mode: str) -> None:
+    def _validate_steps(self, config: dict[str, Any], mode: str) -> None:
         """Step form validation shared by grid and legacy (#497).
 
         The 1..360 bounds match _parse_config and the single-simulation

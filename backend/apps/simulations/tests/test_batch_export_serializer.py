@@ -202,7 +202,9 @@ class TestBatchProjectionExportRequestSerializer:
 class TestGridFormBounds497:
     """#497 JD findings: shared bounds, strict ints, step caps."""
 
-    def _ser(self, mode: str, config: dict) -> object:
+    def _ser(
+        self, mode: str, config: dict[str, object]
+    ) -> BatchProjectionExportRequestSerializer:
         return BatchProjectionExportRequestSerializer(
             data={
                 "simulation_ids": [str(uuid.uuid4())],
