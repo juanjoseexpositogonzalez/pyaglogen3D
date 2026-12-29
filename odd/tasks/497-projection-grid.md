@@ -95,3 +95,17 @@ Issue: juanjoseexpositogonzalez/pyaglogen3D#497 (`status:approved`, `type:feat`)
   the method keeps one error return. Result: mypy 1642 (develop 1645), ruff
   276 (develop 277), 82 tests in the 4 affected files green. views.py CRLF
   preserved.
+- **L9 (2026-12-29) — JD round 2 on 42b0871: APPROVED, no severe rows.**
+  Judge A: 1 SUGGESTION (stale `int()` comment in `validatePointsGrid`).
+  Judge B: 1 WARNING, verified real: strict `_grid_int` rejected integer
+  strings, so `n_az="10"` on the single-simulation export — accepted by the
+  pre-#497 `int(n_az)` — became a 400. Owner asked to fix it before merge
+  ("sí, por favor"). Fix: `_grid_int` accepts integer strings and still
+  rejects `"10.6"`, `"ten"`, `""` and `True`. RED observed (`"10"` → 400),
+  then GREEN. The round-1 analyses test that listed `"10"` as invalid was
+  changed to `"10.6"`: the analyses had no count form before #497, so nothing
+  depended on that rejection, and every other numeric field there already
+  accepts strings. Comment fixed. Checks: 103 tests in the 5 affected files
+  green; full backend 2376 passed, 2 failed in `test_known_figures_progressive`
+  (local `aglogen_core` wheel lacks `known_figure_progressive`, environmental);
+  mypy 1642, ruff 276.

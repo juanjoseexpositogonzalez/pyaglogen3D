@@ -380,11 +380,20 @@ GRID_STEP_MAX = 360.0
 
 
 def _grid_int(value: Any) -> int | None:
-    """A true integer: 10.6, True and non-numeric strings are rejected."""
+    """A true integer: 10.6, True and non-numeric strings are rejected.
+
+    Integer strings (``"10"``) are accepted: the single-simulation export did
+    ``int(n_az)`` before #497, and form-encoded clients rely on it.
+    """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return None

@@ -473,6 +473,20 @@ class TestModeValidation:
         assert response.status_code == 400
         assert "integers" in response.json().get("detail", "")
 
+    def test_grid_points_integer_strings_still_accepted(self) -> None:
+        """Pre-#497 the endpoint did ``int(n_az)``, so form-encoded clients
+        sending ``"10"`` worked. Strict integers must not take that away."""
+        response = self._post(
+            {"mode": "grid", "n_az": "10", "n_el": "5", "img_size": 64}
+        )
+        assert response.status_code == 200, response.content
+
+    def test_grid_points_fractional_strings_rejected(self) -> None:
+        for n_az in ("10.6", "ten", ""):
+            response = self._post({"mode": "grid", "n_az": n_az, "n_el": 5})
+            assert response.status_code == 400, n_az
+            assert "integers" in response.json().get("detail", ""), n_az
+
     def test_fibonacci_n_above_cap(self) -> None:
         """Scenario 8.6: ``n > 10000`` → 400."""
         response = self._post({"mode": "fibonacci", "n": 10001})

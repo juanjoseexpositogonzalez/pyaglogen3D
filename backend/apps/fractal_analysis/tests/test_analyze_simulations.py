@@ -649,10 +649,10 @@ def test_grid_points_rejects_above_the_name_collision_caps(
     assert field in resp.data["detail"]
 
 
-def test_grid_points_rejects_fractional_and_string_values(
+def test_grid_points_rejects_fractional_values(
     user: User, project: Project, study: ParametricStudy, sims: list[Simulation]
 ) -> None:
-    for bad in ({"n_az": 10.6, "n_el": 5}, {"n_az": "10", "n_el": 5}, {"n_az": 10, "n_el": 1.5}):
+    for bad in ({"n_az": 10.6, "n_el": 5}, {"n_az": "10.6", "n_el": 5}, {"n_az": 10, "n_el": 1.5}):
         resp = _authed(user).post(
             _url(project, study),
             {

@@ -63,10 +63,10 @@ export interface PointsGridValidation {
 /**
  * Round and bound a point-count grid the way the backend does (#497).
  *
- * Rounding comes first and is what gets sent: `int()` on the server truncates,
- * so a form that forwarded 10.6 verbatim would be refused, and one that
- * truncated locally would silently export a different grid than the preview
- * showed. Rounding once, here, keeps preview and payload on the same grid.
+ * Rounding comes first and is what gets sent: the server accepts integers
+ * only and refuses 10.6 with a 400, and a form that truncated locally would
+ * silently export a different grid than the preview showed. Rounding once,
+ * here, keeps preview and payload on the same grid.
  */
 export function validatePointsGrid(
   nAz: number,
