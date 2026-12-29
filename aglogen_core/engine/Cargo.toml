@@ -125,5 +125,9 @@ name = "estimator_cost_budget"
 path = "examples/diagnostics/estimator_cost_budget.rs"
 
 [[example]]
+name = "cc_low_df_seed_type"
+path = "examples/diagnostics/cc_low_df_seed_type.rs"
+
+[[example]]
 name = "cc_main_path_pair_budget"
 path = "examples/diagnostics/cc_main_path_pair_budget.rs"
