@@ -578,3 +578,79 @@ describe("SimulationForm — the gate reads the kf the request carries (#342, S7
     expect(onSubmit.mock.calls[0][0].parameters.target_kf).toBe(1.3);
   });
 });
+
+describe("SimulationForm — the dimers gate below Df 1.4 (#513)", () => {
+  const sliderUnder = (label: RegExp) => {
+    const node = screen.getByText(label).closest("div")?.querySelector(
+      'input[type="range"]'
+    );
+    if (!node) throw new Error(`no range input under ${label}`);
+    return node as HTMLInputElement;
+  };
+  const setTargetDf = (value: number) =>
+    fireEvent.change(sliderUnder(/Target Fractal Dimension \(Df\)/), {
+      target: { value: String(value) },
+    });
+
+  it("lets tunable_cc ask for a Df down to 1.0", () => {
+    renderWithAlgorithm("tunable_cc");
+    expect(sliderUnder(/Target Fractal Dimension \(Df\)/).min).toBe("1");
+  });
+
+  it("keeps the tunable (PC) slider floor at 1.4", () => {
+    renderWithAlgorithm("tunable");
+    expect(sliderUnder(/Target Fractal Dimension \(Df\)/).min).toBe("1.4");
+  });
+
+  it("changes monomers to dimers below 1.4 and says so with the numbers", () => {
+    renderWithAlgorithm("tunable_cc");
+    chooseSeedType("monomers");
+    setTargetDf(1.2);
+
+    const control = screen.getByLabelText(/seed type/i) as HTMLSelectElement;
+    expect(control.value).toBe("dimers");
+    expect(control.disabled).toBe(true);
+    expect(recommendation()).toMatch(/changed to dimers for Df below 1\.4/i);
+    expect(recommendation()).toMatch(/1\.05/);
+    expect(recommendation()).toMatch(/1\.18/);
+  });
+
+  it("explains the hold when the reader already stored dimers", () => {
+    renderWithAlgorithm("tunable_cc");
+    chooseSeedType("dimers");
+    setTargetDf(1.2);
+
+    expect(recommendation()).toMatch(/held at dimers for Df below 1\.4/i);
+    expect(recommendation()).not.toMatch(/changed/i);
+  });
+
+  it("says nothing at 1.4, where the gate ends", () => {
+    renderWithAlgorithm("tunable_cc");
+    setTargetDf(1.4);
+    chooseSeedType("monomers");
+
+    expect(recommendation()).toBe("");
+    expect((screen.getByLabelText(/seed type/i) as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it("does not abstain on an open kf distribution (no kf condition)", () => {
+    // T1: dimers matched or beat monomers at every kf, so unlike the high gate
+    // an open prefactor distribution does not switch this one off.
+    renderWithAlgorithm("tunable_cc");
+    openKfDistribution();
+    chooseSeedType("monomers");
+    setTargetDf(1.2);
+
+    expect(recommendation()).toMatch(/below 1\.4/);
+  });
+
+  it("sends dimers where monomers cannot reach the low target", async () => {
+    const { onSubmit } = renderWithAlgorithm("tunable_cc");
+    setTargetDf(1.2);
+
+    fireEvent.click(screen.getByRole("button", { name: /run simulation/i }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].parameters.seed_type).toBe("dimers");
+  });
+});

@@ -2,7 +2,14 @@
 
 import { useState, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
-import { DIMERS_ADVICE, DIMERS_RUNS, needsDimers } from '@/lib/seedTypeAdvice'
+import {
+  DIMERS_ADVICE,
+  DIMERS_RUNS,
+  LOW_DF_DIMERS_ADVICE,
+  LOW_DF_DIMERS_RUNS,
+  needsDimers,
+  needsLowDfDimers,
+} from '@/lib/seedTypeAdvice'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
@@ -627,7 +634,14 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
   // Only where the algorithm reads the key: on the ones that do not, the server
   // refuses a `seed_type` grid entry (#115) and the sentence would describe a
   // setting the study does not have.
-  const sweepNeedsDimers = !kfSweepIsOpen && needsDimers(highestDf, lowestKf)
+  const highDfSweepNeedsDimers = !kfSweepIsOpen && needsDimers(highestDf, lowestKf)
+  // #513: the low end reads the *lowest* Df the grid reaches (the engine
+  // default when target_df is not swept). No kf condition, so an open kf sweep
+  // does not make it abstain.
+  const sweptDfs = numbersOf('target_df')
+  const lowestDf = sweptDfs.length ? Math.min(...sweptDfs) : ENGINE_DEFAULT_TARGET_DF
+  const lowDfSweepNeedsDimers = needsLowDfDimers(lowestDf)
+  const sweepNeedsDimers = highDfSweepNeedsDimers || lowDfSweepNeedsDimers
   const dimersForced =
     sweepNeedsDimers && seedSweepLacksDimers && consumesSeedType(algorithm)
   // Review round 2 (F4): with no seed-type variation there is no control on
@@ -636,9 +650,13 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
   // note, because the group that would is not rendered either.
   const dimersSentence = !dimersForced
     ? null
-    : seedVariation
-      ? DIMERS_ADVICE
-      : DIMERS_RUNS
+    : lowDfSweepNeedsDimers
+      ? seedVariation
+        ? LOW_DF_DIMERS_ADVICE
+        : LOW_DF_DIMERS_RUNS
+      : seedVariation
+        ? DIMERS_ADVICE
+        : DIMERS_RUNS
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()

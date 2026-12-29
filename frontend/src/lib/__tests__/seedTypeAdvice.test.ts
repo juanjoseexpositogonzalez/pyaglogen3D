@@ -13,7 +13,12 @@ import {
   DIMERS_HELD,
   HIGH_DF_KF_FLOOR,
   HIGH_DF_NEEDS_DIMERS,
+  LOW_DF_DIMERS_ADVICE,
+  LOW_DF_DIMERS_HELD,
+  LOW_DF_DIMERS_RUNS,
+  LOW_DF_NEEDS_DIMERS,
   needsDimers,
+  needsLowDfDimers,
 } from '../seedTypeAdvice'
 
 describe('DIMERS_ADVICE (#341)', () => {
@@ -62,5 +67,35 @@ describe('needsDimers — the only gate (#341)', () => {
     expect(needsDimers(2.9, 1.3)).toBe(true)
     expect(needsDimers(2.6, 1.3)).toBe(false)
     expect(needsDimers(2.7, 1.2)).toBe(false)
+  })
+})
+
+describe('the low-Df gate (#513)', () => {
+  it('starts strictly below 1.4, the threshold the issue fixed', () => {
+    expect(LOW_DF_NEEDS_DIMERS).toBe(1.4)
+    expect(needsLowDfDimers(1.0)).toBe(true)
+    expect(needsLowDfDimers(1.39)).toBe(true)
+    expect(needsLowDfDimers(1.4)).toBe(false)
+    expect(needsLowDfDimers(1.8)).toBe(false)
+  })
+
+  it('leaves the high gate as it was', () => {
+    // Shared helper, so the existing behaviour is pinned next to the new one.
+    expect(needsDimers(2.7, 1.3)).toBe(true)
+    expect(needsDimers(1.2, 1.3)).toBe(false)
+  })
+
+  it('says change, hold and run apart, each with the measured numbers', () => {
+    // T1 (kf 1.3, N=500, target 1.2): monomers 1.054, dimers 1.178.
+    for (const sentence of [LOW_DF_DIMERS_ADVICE, LOW_DF_DIMERS_HELD, LOW_DF_DIMERS_RUNS]) {
+      expect(sentence).toMatch(/below 1\.4/)
+      expect(sentence).toMatch(/1\.05/)
+      expect(sentence).toMatch(/1\.18/)
+    }
+    expect(LOW_DF_DIMERS_ADVICE).toMatch(/changed/i)
+    expect(LOW_DF_DIMERS_HELD).toMatch(/held/i)
+    expect(LOW_DF_DIMERS_HELD).not.toMatch(/changed/i)
+    expect(LOW_DF_DIMERS_RUNS).toMatch(/will run dimers/i)
+    expect(LOW_DF_DIMERS_RUNS).not.toMatch(/changed/i)
   })
 })
