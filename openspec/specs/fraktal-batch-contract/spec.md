@@ -65,30 +65,31 @@ image; per-image `directions[i].pixels_per_100nm` did not exist.)
 - **Input**: Legacy ZIP; body has neither `pixels_per_100nm` nor `autocalibrate_dpo`.
 - **Expected**: HTTP 400 with actionable message.
 
-### Requirement: R3. One-shot dpo auto-calibration reused across the batch
+### Requirement: R3. Per-image dpo auto-calibration for the batch
 
 **GIVEN** batch mode with `autocalibrate_dpo: true`,
 **WHEN** the orchestrator prepares the batch,
-**THEN** `estimate_particles_and_dpo` SHALL be called on `image[0]` exactly once,
-**AND** the returned dpo is reused for every image's analyzer call,
-**AND** on failure of `image[0]`, exactly one retry SHALL be attempted on `image[N/2]`,
-**AND** if both fail the endpoint returns HTTP 400 with guidance to supply a manual scale.
+**THEN** `estimate_particles_and_dpo` SHALL be called on **each image** with that image's own scale, resolving a per-image dpo,
+**AND** each image's analyzer call uses that image's resolved dpo,
+**AND** when an image's particles cannot be resolved, that image SHALL fall back to the request's `dpo_hint` when a positive hint exists — otherwise the image records a per-image error naming the missing hint (the batch continues; no batch-level failure arises from calibration),
+**AND** the batch-level `dpo_used` field carries the starting `dpo_hint`, while each per-image result's `dpo_used` carries the dpo that image actually used,
+**AND** `autocalibrate_source` is `"per_image"` with `autocalibrate_image_index` null (no single calibration frame).
 
 #### Scenario 3.1 — Happy path
-- **Input**: Batch of 20 images, `image[0]` autocalibrates to `dpo = 25.5`.
-- **Expected**: All 20 analyzer calls use `dpo = 25.5`; response `calibration_used.dpo_nm = 25.5`.
+- **Input**: Batch of 20 identical images; each image calibrates to `dpo = 25.5`.
+- **Expected**: All 20 analyzer calls use `dpo = 25.5`; each result reports `dpo_used = 25.5`; `autocalibrate_source = "per_image"`.
 
 #### Scenario 3.2 — Retry on middle image
-- **Input**: Batch of 40 images; `image[0]` autocalibration fails; `image[20]` succeeds with `dpo = 30.0`.
-- **Expected**: All 40 analyzer calls use `dpo = 30.0`.
+- **Input**: Batch of 31 images where image 5's particles cannot be resolved; the rest calibrate cleanly.
+- **Expected**: No retry is needed on any single calibration frame — image 5's analyzer call uses `dpo_hint` (its `dpo_used` equals the hint), the batch completes with 31 results, and the other 30 images use their own calibrations.
 
 #### Scenario 3.3 — Double failure
-- **Input**: Batch where both `image[0]` and `image[N/2]` fail autocalibration.
-- **Expected**: HTTP 400; error explains both attempts failed and suggests manual `pixels_per_100nm`.
+- **Input**: Batch where NO image's particles can be resolved (all calibration attempts fail).
+- **Expected**: Every image falls back to `dpo_hint`; the batch completes (per-image analyzer failures are captured in each result's `error` per R6, not as a batch-level 400). The batch-level `dpo_used` equals the hint and `autocalibrate_source = "per_image"`.
 
 #### Scenario 3.4 — Single-image batch
 - **Input**: `N = 1` with `autocalibrate_dpo: true`.
-- **Expected**: `estimate_particles_and_dpo` called once on that image; its dpo used for the single analyzer call.
+- **Expected**: `estimate_particles_and_dpo` called once on that image; its dpo used for the single analyzer call — the observable is unchanged from the previous contract.
 
 ### Requirement: R4. Sync execution path for N ≤ 30
 
@@ -149,6 +150,15 @@ image; per-image `directions[i].pixels_per_100nm` did not exist.)
   null for images where the engine crashed without categorizing the failure; `none` for converged
 - `df_estimate: float | null` — best Df approximation even if not converged; null when no
   estimate is computable (e.g., no_sign_change)
+- `npo_corrected: float | null` (#449) — scale-free occlusion correction of the reported
+  visual count: `npo_corrected = npo_visual · exp(a0 + a1·x1 + a2·x2 + a3·df)` with
+  x1 = ln(Ap/Apo_used), x2 = ln(2·rg2d/dpo_used), coefficients calibrated out-of-sample on the
+  #434 corpus. Non-null ONLY for successful granulated-2012 analyses whose features fall
+  inside the calibration domain (x1 ∈ [1.2949, 5.9433], x2 ∈ [0.3550, 3.7014],
+  df ∈ [1.3760, 2.1454] — post-#452 refit); null for voxel-2018, failed images, and out-of-domain inputs
+  (callers MUST report the count as uncalibrated when null — never silently substitute the
+  raw count). `n_particles_counted` keeps its exact semantics (the raw visual detector
+  count) and `npo_limit` remains the only rejection route.
 
 Quality classification:
 - `converged`: residual < 0.1 (CONVERGENCE_THRESHOLD)
@@ -160,7 +170,7 @@ Quality classification:
 clamped to [0.0, 1.0]; always 0.0 for excluded/failed.
 
 (Previously: R6 did not include `quality`, `quality_score`, `bisection_iterations`,
-`bisection_residual`, `failure_reason`, or `df_estimate`. `fractal_dimension` was the only
+`bisection_residual`, `failure_reason`, `df_estimate`, or `npo_corrected`. `fractal_dimension` was the only
 Df-related field.)
 
 #### Scenario 6.1 — Image matched to metadata direction
@@ -191,6 +201,18 @@ Df-related field.)
 - **Expected**: `quality = "failed"`, `failure_reason = null` (not `"none"` — null indicates
   no category was surfaced by the engine).
 
+#### Scenario 6.7 — In-domain granulated-2012 image carries npo_corrected
+- **Input**: successful granulated-2012 analysis whose features fall inside the calibration
+  domain.
+- **Expected**: `npo_corrected` is a non-null float ≥ 0; `n_particles_counted` still carries
+  the raw visual count (both fields present, neither replaces the other).
+
+#### Scenario 6.8 — Out-of-domain or non-granulated image carries null npo_corrected
+- **Input**: image whose features fall outside the calibration domain, a voxel-2018 result,
+  or a failed analysis.
+- **Expected**: `npo_corrected = null`; `n_particles_counted` unchanged; no rejection occurs
+  because of the null (only `npo_limit` rejects).
+
 ### Requirement: R7. Batch statistics
 
 **GIVEN** `N ≥ 1` per-image results,
@@ -204,6 +226,9 @@ Df-related field.)
 - `n_failed: int` — count of images with `quality = "failed"`
 - `mean_df_inclusive: float | null` — mean Df computed over `converged + approximate`
   images; null when both counts are zero
+- `npo_corrected: {mean, std, median, min, max}` (#449) — the per-batch view-mean
+  aggregation of the occlusion-corrected counts, computed over entries with non-null
+  `npo_corrected`; the block's values are all null when no image carries a correction
 **AND** if `n_converged = 0`, `mean_df` is `null`,
 **AND** `mean_df_inclusive` is `null` when `n_converged + n_approximate = 0`,
 **AND** if `n_successful = 1` and that image is converged, `std_df = 0`.
@@ -237,6 +262,18 @@ introduces `mean_df_inclusive` for the broader aggregate.)
 - **Input**: batch of 5 images all with `quality = "approximate"`.
 - **Expected**: `n_converged = 0`, `n_approximate = 5`, `mean_df = null` (no converged),
   `mean_df_inclusive` is mean of the 5 approximate df_estimate values.
+
+#### Scenario 7.6 — npo_corrected view-mean aggregation
+- **Input**: batch of 4 where 3 images carry non-null `npo_corrected` and 1 carries null.
+- **Expected**: `npo_corrected.mean` is the mean of the 3 non-null values only,
+  `npo_corrected.min`/`max` over the same population; the null image contributes nothing
+  (excluded, not zero).
+
+#### Scenario 7.7 — No image carries a correction
+- **Input**: batch where every image has `npo_corrected = null` (legacy rows, all-voxel,
+  or all out-of-domain).
+- **Expected**: the `npo_corrected` block is present with all values null; no error;
+  other stats blocks unaffected.
 
 ### Requirement: R8. Histogram data uses Freedman–Diaconis with Sturges fallback
 
@@ -460,7 +497,7 @@ from prior behavior).
 
 - GIVEN NMS accepts 0 peaks (completely empty or uniform image)
 - WHEN the radius estimation is called
-- THEN the autocalibrate function returns an error; the batch task falls back per R3 (retry on image[N/2])
+- THEN the autocalibrate call for that image returns an error; under R3 per-image calibration the batch continues and that image falls back to `dpo_hint` (captured as that image's per-image error when no valid hint exists — no batch-level retry on any other image)
 
 ### Requirement: R-DELTA-E3. Autocalibrate default for batch-from-simulation is OFF
 
@@ -488,7 +525,7 @@ the default remains `autocalibrate=ON` (unchanged),
 
 - GIVEN a request with `origin: "simulation"`, `sim_dpo_nm: 25.0`, `autocalibrate_dpo: true`
 - WHEN the batch endpoint processes the request
-- THEN autocalibrate runs per R3 (called on `image[0]`, retries on `image[N/2]` on failure)
+- THEN autocalibrate runs per R3 (per-image calibration; each image resolves its own dpo, `dpo_hint` fallback per image)
 - AND `calibration_source = "autocalibrate"` in the response
 
 #### Scenario E3.3 — External ZIP upload: autocalibrate default unchanged
@@ -545,35 +582,48 @@ NMS radius 1.0, all-peaks median, and scientific PNG (binary-thresholded) input.
 ### Requirement: R-DELTA-I. Simulation detail page exposes "Analyze projections" entry point
 
 **GIVEN** a simulation detail page at `/projects/{projectId}/simulations/{simId}/`,
-**WHEN** the simulation has completed and projection images are available (the simulation
-has a non-null projections export or is in a "done" state),
+**WHEN** the simulation has completed,
 **THEN** the page MUST render an "Analyze projections" button,
-**AND** clicking the button MUST navigate to
-`/projects/{projectId}/fraktal/batch/upload?origin=simulation&sim_id={simId}`,
 **AND** `{simId}` MUST be the UUID of the current simulation,
-**AND** the navigation MUST be a client-side route transition (no full page reload).
+**AND** the panel's analysis action is only offered when the simulation has stored geometry (the projections render from it; the endpoint refuses otherwise — R-DELTA-K),
+**AND** clicking the button MUST open the direct-analysis panel on the same page (a client-side toggle with `aria-expanded`, no route transition),
+**AND** the panel MUST offer the same options the projection export offers — `grid` (az/el step, defaults 30°/30°) or `fibonacci` (n, default 50), `img_size` (default 512) and `algorithm` (default `granulated_2012`) —
+**AND** launching from the panel MUST submit to the single-simulation endpoint (R-DELTA-K), poll the job's per-view progress and link each created batch at `/projects/{projectId}/fraktal/batch/{batchId}`,
+**AND** the ZIP upload flow MUST remain unchanged on its own page (for external images and photographs): the button no longer navigates there.
 
 #### Scenario I.1 — Happy path: button navigates with correct params
 
 - GIVEN a completed simulation with `sim_id = "abc-123"`
 - WHEN the user clicks "Analyze projections"
-- THEN the browser navigates to
-  `/projects/{projectId}/fraktal/batch/upload?origin=simulation&sim_id=abc-123`
-- AND the navigation is a client-side transition (Next.js router)
+- THEN the panel opens on the simulation page scoped to exactly that simulation: `projectId` and `abc-123` (the UUID of the current simulation — the "correct params" of the title)
+- AND no route transition occurs (the historical title is kept verbatim per the archive rule; the "navigation" it names is the panel opening, not a route change)
 
 #### Scenario I.2 — Button absent when simulation not yet complete
 
-- GIVEN a simulation whose status is "running" or "pending" (no projections yet)
+- GIVEN a simulation whose status is "running" or "pending"
 - WHEN the simulation detail page renders
 - THEN the "Analyze projections" button is NOT shown
-- AND no navigation to the batch upload page is offered
+- AND no analysis panel is offered
 
 #### Scenario I.3 — Button present for completed simulation
 
-- GIVEN a simulation with status "done" and projections available
+- GIVEN a simulation with status "completed"
 - WHEN the simulation detail page renders
-- THEN the "Analyze projections" button IS visible
-- AND it carries the correct `href` with both `origin` and `sim_id` params
+- THEN the "Analyze projections" button IS visible and carries `aria-expanded` reflecting the panel state
+
+#### Scenario I.4 — Panel launches the direct job and shows per-view progress
+
+- GIVEN the panel open on a completed simulation
+- WHEN the user launches the analysis
+- THEN the request goes to the R-DELTA-K endpoint and the panel shows "Analyzing view {current} of {total}" while the job runs
+- AND on success the panel links the created batch at `/projects/{projectId}/fraktal/batch/{batchId}`
+
+#### Scenario I.5 — Errors surface in the panel
+
+- GIVEN the panel open
+- WHEN the request fails (guard, network or job error)
+- THEN the panel shows the error message and the button becomes usable again
+- AND no navigation to the batch upload page occurs
 
 ---
 
@@ -631,8 +681,6 @@ the component MUST fall back to external mode and MUST NOT throw or show an erro
 <!-- Last sync: 2026-05-06 from change fraktal-bisection-ux -->
 
 ---
-
-
 
 ### Requirement: R12. Batch-vs-linked-simulation comparison (C1)
 
@@ -794,3 +842,92 @@ minor — replaces the delete/reinsert wording; avoids `unique_together` churn e
 - **GIVEN** 12 failed images → `200` with the updated summary payload
 - **GIVEN** 0 failed images → `400 {"detail": …, "code": "no_failed_images"}`
 - **GIVEN** an authenticated user without project access → `403`
+
+### Requirement: R-DELTA-S. Direct simulation FRAKTAL analysis (server-side projections)
+
+**GIVEN** a project with a study whose simulations are completed and carry geometry,
+**WHEN** the authenticated owner POSTs `simulation_ids`, `mode` (`grid` | `fibonacci`), `config` (`img_size`, plus `az_step`/`el_step` for grid or `n` for fibonacci) and optionally `algorithm` to `/api/v1/projects/{project_pk}/studies/{study_pk}/fraktal/analyze-simulations/`,
+**THEN** the endpoint MUST return 202 with `{job_id, status: "queued", total_sims, total_images}` and enqueue one async job,
+**AND** MUST return 400 for an empty `simulation_ids`, simulations outside the study, simulations not completed or without geometry, an invalid mode/config, more than 50 simulations, or more than 2000 total projections,
+**AND** the job MUST render each simulation's projections server-side with the same pipeline as the study export (`render_projection_dual_png`, directions from `_compute_directions`, per-image `pixels_per_100nm = 100 * img_size / (max(bbox_w, bbox_h) * 1.04 * scale_factor_nm)` with `get_scale_factor_nm`),
+**AND** the job MUST analyze those images through the same batch path as a ZIP upload (`analyze_fraktal_batch_per_image_scale` + `persist_batch_results`, scientific PNG as engine input when present),
+**AND** MUST create ONE `FraktalBatch` per simulation with `origin="simulation"`, `sim_id` set, and `dpo_used` resolved from `sim_dpo_nm = get_primary_particle_diameter_nm(parameters)` with auto-calibration OFF,
+**AND** MUST report per-simulation progress and isolate per-simulation failures in `failed_sims` without aborting the remaining simulations,
+**AND** the created batches MUST be readable through the existing batch views (drill-down, PNG, CSV, distributions) unchanged.
+
+#### Scenario: Happy path — two simulations, one batch each
+
+- GIVEN two completed simulations with geometry in the study
+- WHEN POST with `{simulation_ids: [a, b], mode: "fibonacci", config: {n: 4, img_size: 64}}`
+- THEN 202 with `total_sims: 2`, `total_images: 8`
+- AND the job creates two `FraktalBatch` rows, one per simulation, both `origin="simulation"` with their `sim_id`, each with 4 `FraktalBatchImage` rows carrying positive `pixels_per_100nm`
+
+#### Scenario: Foreign simulation rejected
+
+- WHEN POST includes a simulation that does not belong to the study
+- THEN 400 with `Some simulation_ids do not belong to study <study_pk>`
+
+#### Scenario: Size caps
+
+- WHEN POST lists more than 50 simulations, or the requested views exceed 2000 total images
+- THEN 400 with an explicit cap message
+
+#### Scenario: Partial failure isolation
+
+- GIVEN two simulations where one has unreadable geometry
+- WHEN the job runs
+- THEN the readable simulation still produces its batch and the failing one appears in `failed_sims`
+
+#### Scenario: Unauthenticated
+
+- WHEN POST without auth
+- THEN 401/403
+
+### Requirement: R-DELTA-K. Direct single-simulation FRAKTAL analysis (server-side projections, no study)
+
+The API MUST provide `POST /api/v1/projects/{project_pk}/simulations/{sim_pk}/fraktal/analyze-projections/` accepting `{mode, config, algorithm}` with the same options the export panel offers (`grid` with `az_step`/`el_step`, `fibonacci` with `n`, plus `img_size`; defaults 30°/30°/50/512, `granulated_2012`), validated and counted by the same helpers as the #456 study flow, and returning `202 {job_id, status: "queued", total_views}`.
+
+The enqueued task MUST render the projections of that ONE simulation server-side with the export pipeline (`render_projection_dual_png`, same per-image scale rule), and create exactly one `FraktalBatch` through the study-agnostic single-simulation path with `origin="simulation"`, `sim_id` = the simulation's UUID and `sim_dpo_nm = get_primary_particle_diameter_nm(params)` — the scalar `primary_particle_diameter_nm` key, where the application mirrors the #460 distribution center for polydisperse runs (falling back to legacy radius × 2, then a 50 nm default) — with autocalibrate OFF (R-DELTA-E3 semantics).
+
+The task MUST report per-view PROGRESS states in the #456 shape (`{stage: "analyzing", current, total, progress}`) driven by an optional additive progress callback on the render service (the #456 study flow is unchanged), reaching `progress = 1.0` on success.
+
+The endpoint MUST refuse before enqueueing: `404` when the project is unknown to the requester or the simulation does not exist in that project, `400` when the simulation is not completed or has no geometry, when `mode`/`config`/`algorithm` are invalid, or when the view count exceeds the 2000 cap (R5 adapted to one simulation). A broker outage MUST mirror #456: `503` above the 30-view inline limit, a synchronous run returning the same outcome shape below it.
+
+#### Scenario: K.1 — 202 contract with the total view count
+
+- GIVEN a completed simulation with geometry in project `P`, owned by the requester
+- WHEN `POST .../simulations/{sim_pk}/fraktal/analyze-projections/` runs with `{"mode": "fibonacci", "config": {"n": 4, "img_size": 64}, "algorithm": "voxel_2018"}`
+- THEN the response is `202` with `job_id`, `status: "queued"` and `total_views: 4`
+- AND the task is enqueued with exactly those parameters plus the project and user ids
+
+#### Scenario: K.2 — Guards refuse before any work
+
+- WHEN the same request names a simulation of another project, a project the requester does not own (404), a not-completed simulation or one without geometry (400)
+- THEN the guard fires before the task is enqueued and no `FraktalBatch` is created
+
+#### Scenario: K.3 — View-count cap
+
+- GIVEN a grid config spanning more than 2000 views (e.g. az/el step 1°/1°)
+- WHEN the request runs
+- THEN the response is `400` naming the cap and nothing is enqueued
+
+#### Scenario: K.4 — Per-view progress reaching one
+
+- GIVEN the single-simulation task running with a job id
+- WHEN the render loop completes views
+- THEN each PROGRESS state carries `{stage: "analyzing", current, total, progress}` with `current` advancing per view
+- AND the final `progress: 1.0` state is emitted only once the `FraktalBatch` has been created — never at render completion, which precedes the analysis phase
+
+#### Scenario: K.5 — The batch carries the simulation origin and polydisperse dpo
+
+- GIVEN a completed polydisperse simulation whose parameters carry `primary_particle_diameter_nm: 42.0` as the #460 distribution center
+- WHEN the task succeeds
+- THEN exactly one `FraktalBatch` exists with `origin: "simulation"`, `sim_id` = the simulation's UUID, `calibration_source: "manual"` and `dpo_used: 42.0`
+
+#### Scenario: K.6 — Broker outage mirrors the study flow
+
+- GIVEN the Celery broker unavailable
+- WHEN the request exceeds the 30-view inline limit
+- THEN the response is `503` with a retryable message and no batch is created
+- WHEN instead the request is within the inline limit
+- THEN it runs synchronously and returns the same outcome shape as the polled path

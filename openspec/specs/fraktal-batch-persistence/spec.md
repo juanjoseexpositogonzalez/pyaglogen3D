@@ -33,12 +33,13 @@ This spec describes **observable behavior** — HTTP contracts and persistence g
 
 **GIVEN** N images in a batch,
 **WHEN** the batch task completes,
-**THEN** N `FraktalBatchImage` rows exist, each with: `batch` (FK), `index` (int, unique together with `batch`), `filename`, `azimuth`, `elevation`, `fractal_dimension`, `prefactor`, `r_squared`, `n_particles_counted`, `dpo_used`, `error`, `png_bytes` (`BinaryField`), `png_scientific_bytes` (`BinaryField`, nullable), `rg_nm` (`FloatField`, nullable), `analysis_input_variant` (string, NOT NULL),
+**THEN** N `FraktalBatchImage` rows exist, each with: `batch` (FK), `index` (int, unique together with `batch`), `filename`, `azimuth`, `elevation`, `fractal_dimension`, `prefactor`, `r_squared`, `n_particles_counted`, `dpo_used`, `error`, `png_bytes` (`BinaryField`), `png_scientific_bytes` (`BinaryField`, nullable), `rg_nm` (`FloatField`, nullable), `analysis_input_variant` (string, NOT NULL), `npo_corrected` (`FloatField`, nullable — #449),
 **AND** when the batch ZIP contains a scientific PNG for a direction, `png_scientific_bytes` MUST be populated with the threshold-applied binary bytes (post-render: pixels > 127 → 255, pixels ≤ 127 → 0; output is EXACTLY 0 or 255 per pixel — no tolerance),
 **AND** when the batch ZIP does NOT contain a scientific PNG for a direction (legacy batch), `png_scientific_bytes` MUST be NULL (not empty bytes — NULL),
 **AND** `analysis_input_variant` MUST be set to `"scientific"` when `png_scientific_bytes` was fed to the FRAKTAL engine for this image, and `"presentation"` when `png_bytes` was used instead,
 **AND** `rg_nm` MUST be populated from the engine result when the analyzer returns a valid radius of gyration for that image,
 **AND** `rg_nm` MUST be stored as NULL when the analyzer does not produce an Rg value for that image (analysis failure, or engine version that does not output Rg),
+**AND** `npo_corrected` (#449) MUST be populated from the engine result when the analysis is a successful granulated-2012 run whose features fall inside the calibration domain, and MUST be NULL otherwise (voxel-2018, failed images, out-of-domain) — the raw `n_particles_counted` column keeps its exact semantics and is stored unchanged alongside,
 **AND** existing rows written before this migration have `rg_nm = NULL` and MUST remain fully accessible without error (additive field, no destructive migration),
 **AND** existing rows written before migration `0008` have `analysis_input_variant = "presentation"` as the migration default and MUST remain fully accessible without error (additive field),
 **AND** each row MUST additionally contain:
@@ -64,9 +65,11 @@ present and falls back to the batch scale when NULL, leaving the batch-level
 `calibration_source` unchanged (per-image provenance is observable through this field only),
 **AND** rows written before this migration have `pixels_per_100nm = NULL` and keep it (no
 backfill) — their re-analysis (R13) falls back to the batch scale,
+**AND** rows written before this migration (#449) have `npo_corrected = NULL` and keep it
+(no backfill); they MUST remain fully accessible without error (additive field).
 
 (Previously: R2 did not include `quality`, `bisection_iterations`, `bisection_residual`,
-`failure_reason`, `df_estimate`, `analysis_input_variant`, `rg_nm` or `pixels_per_100nm`; which PNG variant was
+`failure_reason`, `df_estimate`, `analysis_input_variant`, `rg_nm`, `pixels_per_100nm` or `npo_corrected`; which PNG variant was
 fed to the analyzer was not recorded anywhere, and per-image Rg values and bisection diagnostic
 data were not persisted.)
 
@@ -155,6 +158,21 @@ data were not persisted.)
 - THEN row `i` has `pixels_per_100nm = 4.2` (per-direction source)
 - AND row `j` has `pixels_per_100nm = 3.8` (batch broadcast source)
 
+#### Scenario 2.13 — Corrected count persisted additively (#449)
+
+- GIVEN a successful granulated-2012 analysis whose features fall inside the calibration
+  domain
+- WHEN the batch task stores the result
+- THEN the row has `npo_corrected` populated with the corrected count
+- AND `n_particles_counted` stores the raw visual count unchanged (both values coexist)
+
+#### Scenario 2.14 — Null correction persisted for non-granulated/failed/legacy (#449)
+
+- GIVEN a voxel-2018 result, a failed analysis, or an out-of-domain granulated-2012 result
+- WHEN the batch task stores the result
+- THEN the row has `npo_corrected = NULL`
+- AND pre-migration rows keep `npo_corrected = NULL` (no backfill) and serve without error
+
 ### Requirement: R3. Drill-down endpoint returns single-image detail
 
 **GIVEN** a batch + image index,
@@ -169,10 +187,13 @@ data were not persisted.)
 **AND** the response MUST include `rg_nm: float | null`,
 **AND** `rg_nm` is the stored value from `FraktalBatchImage.rg_nm` — null for legacy rows or failed images,
 **AND** `rg_nm` MUST always be present in the response (never omitted, even for legacy rows),
+**AND** the response MUST include `npo_corrected: float | null` (#449) — the stored value from
+`FraktalBatchImage.npo_corrected`; null for legacy rows, failed images, voxel-2018 results,
+and out-of-domain inputs; always present in the response (never omitted),
 **AND** for legacy rows (pre-migration `0008`), `analysis_input_variant` MUST equal `"presentation"`.
 
-(Previously: drill-down response included `has_scientific_png` but not `analysis_input_variant` or `rg_nm`.
-This delta adds both fields to the response.)
+(Previously: drill-down response included `has_scientific_png` but not `analysis_input_variant`, `rg_nm`, or `npo_corrected`.
+This delta adds the fields to the response.)
 
 #### Scenario 3.1 — New-mode batch: scientific used
 
@@ -206,6 +227,14 @@ This delta adds both fields to the response.)
 - GIVEN batch belongs to another project
 - WHEN drill-down is called
 - THEN HTTP 403 (unchanged from R3 of main spec)
+
+#### Scenario 3.6 — Corrected count served with null semantics (#449)
+
+- GIVEN a row with `npo_corrected` populated (in-domain granulated-2012) and a legacy row
+  with `npo_corrected = NULL`
+- WHEN drill-down is called for both rows
+- THEN the first response carries the corrected float and the second carries `null`
+- AND `n_particles_counted` is present and unchanged in both
 
 ### Requirement: R4. Per-image PNG endpoint streams bytes
 

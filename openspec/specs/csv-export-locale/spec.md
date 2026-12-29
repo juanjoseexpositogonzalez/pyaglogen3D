@@ -95,8 +95,9 @@ diagnostic columns were present.)
 **GIVEN** a `FraktalBatch` with N images,
 **WHEN** `GET /api/v1/projects/{project_pk}/fraktal/batches/{batchId}/csv/`,
 **THEN** the response MUST be HTTP 200, `Content-Type: text/csv`, with: header row + N image rows + 1 blank row + 1 summary row,
-**AND** image row columns are: `index, filename, azimuth, elevation, fractal_dimension, prefactor, r_squared, n_particles_counted, error, dpo_used, autocalibrate_source, scale_factor_nm, pixels_per_100nm, quality, bisection_iterations, bisection_residual, failure_reason, df_estimate`,
+**AND** image row columns are: `index, filename, azimuth, elevation, fractal_dimension, prefactor, r_squared, n_particles_counted, error, dpo_used, autocalibrate_source, scale_factor_nm, pixels_per_100nm, quality, bisection_iterations, bisection_residual, failure_reason, df_estimate, npo_corrected`,
 **AND** the 5 new columns are appended AFTER `pixels_per_100nm` (end of existing image row set),
+**AND** `npo_corrected` (#449) is appended AFTER `df_estimate` (end of the image row set); NULL → empty cell; the raw `n_particles_counted` column is unchanged,
 **AND** summary row columns extend with: `n_converged, n_approximate, n_excluded, n_failed, mean_df_inclusive` appended after existing summary fields,
 **AND** numbers + delimiter respect R1; string fields (`quality`, `failure_reason`) use literal values.
 
@@ -132,6 +133,15 @@ diagnostic columns were present.)
 - THEN the summary row contains `n_converged=6, n_approximate=2, n_excluded=1, n_failed=1`
 - AND `mean_df_inclusive` is populated (mean over converged + approximate)
 - AND existing summary fields (`n_images`, `mean_df`, etc.) are present and unchanged
+
+#### Scenario 4.5 — Corrected count column in batch CSV (#449)
+
+- GIVEN a batch image with `npo_corrected = 51.4` and a legacy image with
+  `npo_corrected = NULL`
+- WHEN batch CSV is exported
+- THEN the first image's row ends with the cell `51.4` in the `npo_corrected` column
+- AND the legacy image's row has an empty cell in that column
+- AND the `n_particles_counted` cells are unchanged for both rows
 
 ### Requirement: R5. Existing simulations CSV is byte-equivalent after locale hoist
 
