@@ -382,6 +382,8 @@ Note: the axis convention is `y`-up; the spec canonicalizes poles to `azimuth = 
 **WHEN** the backend validates the payload,
 **THEN** it MUST respond with HTTP 400 and a JSON error body containing an explicit, field-level message identifying the violation (no silent coercion, no partial run).
 
+`mode=grid` accepts exactly one of two forms: the **count form** `n_az`/`n_el` — which is R1, unchanged — or the **step form** `az_step`/`el_step`, a sweep over `az ∈ [0, 360)` and `el ∈ [-90, 90]` with no pole dedup. Supplying keys from both forms, or one key of a pair without the other, MUST be rejected. The count form MUST take strict integers within `1 ≤ n_az ≤ 360` and `2 ≤ n_el ≤ 181`: those bounds are one direction per whole degree, which is the point at which the R4 filenames — written at integer-degree resolution — begin to collide. A value that is not a whole number MUST be rejected, never truncated; a whole-number string such as `"10"` is accepted, as the endpoint's `int()` parsing did before #497.
+
 #### Scenario 8.1 — Grid missing `n_el`
 - **Input**: `mode=grid, n_az=5` (no `n_el`)
 - **Expected**: 400; error message mentions `n_el` is required for grid mode.
@@ -409,6 +411,30 @@ Note: the axis convention is `y`-up; the spec canonicalizes poles to `azimuth = 
 #### Scenario 8.7 — `n` below minimum
 - **Input**: `mode=fibonacci, n=0`
 - **Expected**: 400; error message says `n` must be ≥ 1.
+
+#### Scenario 8.8 — Grid by angle step
+- **Input**: `mode=grid, az_step=30, el_step=30`
+- **Expected**: 200/202; the sweep's own count (12 azimuths × 7 elevations = 84), poles repeated per azimuth — R1's dedup does not apply to this form.
+
+#### Scenario 8.9 — Grid mixing counts and steps
+- **Input**: `mode=grid, n_az=10, n_el=5, az_step=30, el_step=30`
+- **Expected**: 400; error message says the two forms are mutually exclusive.
+
+#### Scenario 8.10 — Grid step without its pair
+- **Input**: `mode=grid, az_step=30` (no `el_step`)
+- **Expected**: 400; error message mentions `el_step`.
+
+#### Scenario 8.11 — Point counts above the name-collision caps
+- **Input**: `mode=grid, n_az=361, n_el=5`, or `mode=grid, n_az=10, n_el=182`
+- **Expected**: 400; error message names the field and its cap (360 / 181).
+
+#### Scenario 8.12 — Point counts must be whole numbers
+- **Input**: `mode=grid, n_az=10.6, n_el=5`
+- **Expected**: 400; the request is refused rather than truncated to `n_az=10`.
+
+#### Scenario 8.13 — Legacy ignores stray point counts
+- **Input**: `mode=legacy, az_step=90, el_step=90, n_az=4, n_el=3`
+- **Expected**: the legacy sweep runs (12 directions, no dedup); the count keys are ignored extra keys and MUST NOT switch the sweep to the R1 grid.
 
 ---
 
