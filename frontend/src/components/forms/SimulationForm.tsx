@@ -609,6 +609,12 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       // Reset to default if coming from limiting case with small N
       updateParam('n_particles', 1000)
     }
+    // #513: only tunable_cc accepts a target Df below 1.4. target_df is shared
+    // across algorithms, so leaving tunable_cc at a lower value must not carry
+    // it into an algorithm whose Df slider (and engine band) starts at 1.4.
+    if (value !== 'tunable_cc' && params.target_df < 1.4) {
+      updateParam('target_df', 1.4)
+    }
   }
 
   const updateParam = <K extends keyof FormParams>(key: K, value: FormParams[K]) => {

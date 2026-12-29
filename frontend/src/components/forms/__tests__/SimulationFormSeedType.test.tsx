@@ -644,6 +644,19 @@ describe("SimulationForm — the dimers gate below Df 1.4 (#513)", () => {
     expect(recommendation()).toMatch(/below 1\.4/);
   });
 
+  it("does not carry a sub-1.4 Df into an algorithm whose floor is 1.4", async () => {
+    // JD #513 (A-001 / B-001): target_df is shared state; leaving tunable_cc at
+    // Df 1.0 for the PC algorithm sent 1.0 below its slider floor.
+    const { onSubmit } = renderWithAlgorithm("tunable_cc");
+    setTargetDf(1.0);
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "tunable" } });
+
+    expect(screen.getByText(/Target Fractal Dimension \(Df\): 1\.40/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /run simulation/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].parameters.target_df).toBe(1.4);
+  });
+
   it("sends dimers where monomers cannot reach the low target", async () => {
     const { onSubmit } = renderWithAlgorithm("tunable_cc");
     setTargetDf(1.2);
