@@ -520,8 +520,11 @@ export function FractalPlot({
               <sup>{formatNumber(actualDf, 2)}</sup>
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-4">
+          <div
+            data-testid="fractal-plot-toolbar"
+            className="flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {/* #485: restore the framing — the modebar's unlabelled
                   "Reset axes" glyph is not findable. */}
               <ResetViewButton containerRef={plotRef} />
@@ -531,7 +534,8 @@ export function FractalPlot({
                   value={background}
                   onChange={(e) => setBackground(e.target.value as BackgroundOption)}
                   options={backgroundOptions}
-                  className="h-7 text-xs w-28"
+                  size="sm"
+                  aria-label="Background"
                 />
               </div>
               <div className="flex items-center gap-1">
@@ -540,7 +544,8 @@ export function FractalPlot({
                   value={legendPosition}
                   onChange={(e) => setLegendPosition(e.target.value as LegendPosition)}
                   options={legendPositionOptions}
-                  className="h-7 text-xs w-28"
+                  size="sm"
+                  aria-label="Legend"
                 />
               </div>
             </div>

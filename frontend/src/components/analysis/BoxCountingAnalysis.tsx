@@ -323,15 +323,19 @@ export function BoxCountingAnalysis({ projectId, simulationId }: BoxCountingAnal
             3D Box-Counting Analysis
           </div>
           {result && (
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-4">
+            <div
+              data-testid="box-counting-toolbar"
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <div className="flex items-center gap-1">
                   <span className="text-xs text-muted-foreground font-normal">Background:</span>
                   <Select
                     value={background}
                     onChange={(e) => setBackground(e.target.value as BackgroundOption)}
                     options={backgroundOptions}
-                    className="h-7 text-xs w-28"
+                    size="sm"
+                    aria-label="Background"
                   />
                 </div>
                 <div className="flex items-center gap-1">
@@ -340,7 +344,8 @@ export function BoxCountingAnalysis({ projectId, simulationId }: BoxCountingAnal
                     value={legendPosition}
                     onChange={(e) => setLegendPosition(e.target.value as LegendPosition)}
                     options={legendPositionOptions}
-                    className="h-7 text-xs w-28"
+                    size="sm"
+                    aria-label="Legend"
                   />
                 </div>
               </div>

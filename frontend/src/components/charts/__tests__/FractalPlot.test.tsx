@@ -107,3 +107,24 @@ describe('<FractalPlot /> — the N axis (#275)', () => {
     ).toBeTruthy()
   })
 })
+
+describe('<FractalPlot /> — toolbar selects (#498)', () => {
+  it('names the Background and Legend selects and renders them compact', () => {
+    renderPlot({ rgEvolutionN: EXACT_DF2.counts })
+
+    for (const name of ['Background', 'Legend']) {
+      const select = screen.getByRole('combobox', { name })
+      expect(select.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-8', 'w-auto']))
+      expect(select.className).not.toMatch(/\b(h-7|w-28)\b/)
+    }
+    expect(screen.getByRole('option', { name: 'Light Gray' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Bottom Right' })).toBeTruthy()
+  })
+
+  it('lets the toolbar wrap in a narrow container', () => {
+    renderPlot({ rgEvolutionN: EXACT_DF2.counts })
+
+    const toolbar = screen.getByTestId('fractal-plot-toolbar')
+    expect(toolbar.className.split(/\s+/)).toContain('flex-wrap')
+  })
+})
