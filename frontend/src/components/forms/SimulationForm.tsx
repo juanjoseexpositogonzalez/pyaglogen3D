@@ -1,7 +1,14 @@
 'use client'
 
 import { useState, useMemo, useRef } from 'react'
-import { DIMERS_ADVICE, DIMERS_HELD, needsDimers } from '@/lib/seedTypeAdvice'
+import {
+  DIMERS_ADVICE,
+  DIMERS_HELD,
+  LOW_DF_DIMERS_ADVICE,
+  LOW_DF_DIMERS_HELD,
+  needsDimers,
+  needsLowDfDimers,
+} from '@/lib/seedTypeAdvice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -602,6 +609,12 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       // Reset to default if coming from limiting case with small N
       updateParam('n_particles', 1000)
     }
+    // #513: only tunable_cc accepts a target Df below 1.4. target_df is shared
+    // across algorithms, so leaving tunable_cc at a lower value must not carry
+    // it into an algorithm whose Df slider (and engine band) starts at 1.4.
+    if (value !== 'tunable_cc' && params.target_df < 1.4) {
+      updateParam('target_df', 1.4)
+    }
   }
 
   const updateParam = <K extends keyof FormParams>(key: K, value: FormParams[K]) => {
@@ -860,8 +873,23 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       : params.target_kf
   const highDfNeedsDimers =
     effectiveTargetKf !== null && needsDimers(params.target_df, effectiveTargetKf)
-  const effectiveSeedType: SeedType = highDfNeedsDimers ? 'dimers' : params.seed_type
-  const dimersForced = highDfNeedsDimers && params.seed_type !== 'dimers'
+  // #513: below Df 1.4 `tunable_cc` lands on the target only with dimers. No kf
+  // condition (measured independent of kf), so an open kf distribution does not
+  // make this gate abstain the way it does the high one.
+  const lowDfNeedsDimers =
+    algorithm === 'tunable_cc' && needsLowDfDimers(params.target_df)
+  const gateNeedsDimers = highDfNeedsDimers || lowDfNeedsDimers
+  const effectiveSeedType: SeedType = gateNeedsDimers ? 'dimers' : params.seed_type
+  const dimersForced = gateNeedsDimers && params.seed_type !== 'dimers'
+  const dimersNote = !gateNeedsDimers
+    ? null
+    : lowDfNeedsDimers
+      ? dimersForced
+        ? LOW_DF_DIMERS_ADVICE
+        : LOW_DF_DIMERS_HELD
+      : dimersForced
+        ? DIMERS_ADVICE
+        : DIMERS_HELD
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
@@ -1265,14 +1293,16 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                   Target Fractal Dimension (Df): {params.target_df.toFixed(2)}
                 </Label>
                 <Slider
-                  min={1.4}
+                  // #513: tunable_cc reaches targets down to 1.0 (tip-to-tip
+                  // placement + the dimers gate below 1.4); the PC block keeps 1.4.
+                  min={1.0}
                   max={3.0}
                   step={0.1}
                   value={[params.target_df]}
                   onValueChange={([v]) => updateParam('target_df', v)}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Target fractal dimension (1.4 = open/fluffy, 3.0 = compact/dense)
+                  Target fractal dimension (1.0 = chain-like, 3.0 = compact/dense)
                 </p>
               </div>
 
@@ -1359,7 +1389,7 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                   // Inert above the gate: the payload sends `dimers` whether the
                   // reader changes it or not, so letting the control move would
                   // only make it disagree with the request.
-                  disabled={highDfNeedsDimers}
+                  disabled={gateNeedsDimers}
                   onChange={(e) => updateParam('seed_type', e.target.value as SeedType)}
                   options={seedTypeOptions}
                   // Always, not only when something was overridden: a held control
@@ -1383,7 +1413,7 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 >
                   {/* Two sentences, one per state the gate can leave the control
                       in: a change claims a change, a hold claims a hold. */}
-                  {dimersForced ? DIMERS_ADVICE : highDfNeedsDimers ? DIMERS_HELD : null}
+                  {dimersNote}
                 </p>
               </div>
 

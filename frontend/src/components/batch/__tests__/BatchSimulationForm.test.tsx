@@ -1380,3 +1380,69 @@ describe('BatchSimulationForm — R10.8 seed_type is offered only where it is re
     expect(parameterOptions()).toContain('seed_type')
   })
 })
+
+describe('the sweep reaches below Df 1.4 (#513)', () => {
+  function addSeedTypeVariation() {
+    fireEvent.click(screen.getByRole('button', { name: /add variation/i }))
+    const selects = screen.getAllByRole('combobox')
+    fireEvent.change(selects[selects.length - 1], { target: { value: 'seed_type' } })
+  }
+  function addScalarVariationTo(parameter: string, values: string) {
+    fireEvent.click(screen.getByRole('button', { name: /add variation/i }))
+    const selects = screen.getAllByRole('combobox')
+    fireEvent.change(selects[selects.length - 1], { target: { value: parameter } })
+    const cards = screen.getAllByRole('button', { name: /remove variation/i })
+    const card = cards[cards.length - 1].closest('.border-line') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: /discrete/i }))
+    fireEvent.change(within(card).getByPlaceholderText(/e\.g\., 100/i), {
+      target: { value: values },
+    })
+  }
+  function renderTunableCc() {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.change(screen.getAllByRole('combobox')[0], {
+      target: { value: 'tunable_cc' },
+    })
+    return { onSubmit }
+  }
+
+  it('sweeps dimers when the lowest target is below 1.4', () => {
+    const { onSubmit } = renderTunableCc()
+    addSeedTypeVariation()
+    addScalarVariationTo('target_df', '1.2, 1.8')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual([
+      'monomers',
+      'dimers',
+    ])
+    expect(document.getElementById('seed-type-note')?.textContent).toMatch(
+      /changed to dimers for Df below 1\.4/i,
+    )
+  })
+
+  it('leaves the sweep on monomers from 1.4 up', () => {
+    const { onSubmit } = renderTunableCc()
+    addSeedTypeVariation()
+    addScalarVariationTo('target_df', '1.4, 2.0')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual(['monomers'])
+  })
+
+  it('runs dimers when the low sweep never varies the seed type', () => {
+    const { onSubmit } = renderTunableCc()
+    addScalarVariationTo('target_df', '1.1, 1.3')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual(['dimers'])
+    const note = document.getElementById('seed-type-note')?.textContent ?? ''
+    expect(note).toMatch(/will run dimers for Df below 1\.4/i)
+    expect(note).not.toMatch(/changed/i)
+  })
+})

@@ -62,3 +62,38 @@ export const DIMERS_RUNS =
 export function needsDimers(targetDf: number, targetKf: number): boolean {
   return targetDf >= HIGH_DF_NEEDS_DIMERS && targetKf >= HIGH_DF_KF_FLOOR
 }
+
+/**
+ * #513 — the low end. Below this target Df, `tunable_cc` with dimers lands on
+ * the target and monomers does not, measured with tip-to-tip placement on
+ * (576 runs, kf 1.0–1.8, N 100–1000):
+ *
+ *     target            1.1      1.2      1.3      (kf 1.3, N=500, mean error)
+ *     monomers        −0.082   −0.146   −0.104
+ *     dimers          −0.014   −0.022   −0.027
+ *
+ * Dimers matched or beat monomers at every kf measured, so this gate has no kf
+ * condition, unlike the high one. Same mechanics as #341/#342: below it both
+ * forms set `dimers`, and the sentences say so with the numbers.
+ */
+export const LOW_DF_NEEDS_DIMERS = 1.4
+
+/** Whether a `tunable_cc` run at this target needs dimers to land near it (#513). */
+export function needsLowDfDimers(targetDf: number): boolean {
+  return targetDf < LOW_DF_NEEDS_DIMERS
+}
+
+const LOW_DF_NUMBERS =
+  'measured, monomers lands at Df ≈ 1.05 where dimers reaches 1.18 (N=500, kf 1.3, target 1.2).'
+
+/** The low-Df counterpart of DIMERS_ADVICE: the gate changed the selection. */
+export const LOW_DF_DIMERS_ADVICE =
+  'The seed type was changed to dimers for Df below 1.4: ' + LOW_DF_NUMBERS
+
+/** The low-Df counterpart of DIMERS_HELD: the stored value already was dimers. */
+export const LOW_DF_DIMERS_HELD =
+  'The seed type is held at dimers for Df below 1.4: ' + LOW_DF_NUMBERS
+
+/** The low-Df counterpart of DIMERS_RUNS: a study with no seed-type control. */
+export const LOW_DF_DIMERS_RUNS =
+  'The study will run dimers for Df below 1.4: ' + LOW_DF_NUMBERS
