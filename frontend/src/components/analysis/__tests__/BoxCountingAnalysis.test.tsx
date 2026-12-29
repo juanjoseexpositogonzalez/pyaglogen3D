@@ -76,3 +76,25 @@ describe('BoxCountingAnalysis fit-window attribution', () => {
     expect(screen.getByText('Fit window: [12, 15] · manual')).toBeTruthy()
   })
 })
+
+describe('BoxCountingAnalysis toolbar selects (#498)', () => {
+  beforeEach(() => {
+    getBoxCounting.mockReset()
+    getBoxCounting.mockResolvedValue(result)
+  })
+
+  it('names the Background and Legend selects, renders them compact, and wraps the toolbar', async () => {
+    render(<BoxCountingAnalysis projectId="project-1" simulationId="sim-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /run box-counting analysis/i }))
+
+    const background = await screen.findByRole('combobox', { name: 'Background' })
+    const legend = screen.getByRole('combobox', { name: 'Legend' })
+    for (const select of [background, legend]) {
+      expect(select.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-8', 'w-auto']))
+      expect(select.className).not.toMatch(/\b(h-7|w-28)\b/)
+    }
+    expect(screen.getByRole('option', { name: 'Light Gray' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Bottom Right' })).toBeTruthy()
+    expect(screen.getByTestId('box-counting-toolbar').className.split(/\s+/)).toContain('flex-wrap')
+  })
+})

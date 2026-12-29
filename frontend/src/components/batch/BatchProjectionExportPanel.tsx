@@ -11,6 +11,12 @@ import { Progress } from '@/components/ui/progress'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Download, Loader2, AlertTriangle } from 'lucide-react'
 import { triggerBatchProjectionExport, pollProjectionsStatus } from '@/lib/api'
+import {
+  GRID_CAP_MESSAGE,
+  GRID_MAX_AZ,
+  GRID_MAX_EL,
+  validatePointsGrid,
+} from '@/lib/projection-grid'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,14 +42,26 @@ interface ProgressInfo {
 // Helpers — pure functions for mode config → backend body shape
 // ---------------------------------------------------------------------------
 
+export type GridDefinition = 'points' | 'steps'
+
 export function buildBatchExportConfig(
   mode: ProjectionMode,
   gridAzStep: number,
   gridElStep: number,
-  fibN: number
+  fibN: number,
+  gridBy: GridDefinition = 'steps',
+  nAz = 10,
+  nEl = 5
 ): Record<string, number> {
   switch (mode) {
     case 'grid':
+      // #497: count form (R1, poles deduplicated) or angle-step form. The
+      // counts are rounded here, as the backend takes integers only and its
+      // int() would truncate what the form forwarded verbatim.
+      if (gridBy === 'points') {
+        const points = validatePointsGrid(nAz, nEl)
+        return { n_az: points.n_az, n_el: points.n_el }
+      }
       return { az_step: gridAzStep, el_step: gridElStep }
     case 'fibonacci':
       return { n: fibN }
@@ -69,6 +87,9 @@ export function BatchProjectionExportPanel({
   const [mode, setMode] = useState<ProjectionMode>('grid')
   const [gridAzStep, setGridAzStep] = useState(30)
   const [gridElStep, setGridElStep] = useState(30)
+  const [gridBy, setGridBy] = useState<GridDefinition>('steps')
+  const [nAz, setNAz] = useState(10)
+  const [nEl, setNEl] = useState(5)
   const [fibN, setFibN] = useState(50)
 
   // Job state
@@ -108,6 +129,11 @@ export function BatchProjectionExportPanel({
   // Submit handler
   const handleGenerateExport = useCallback(async () => {
     if (selectedCount === 0 || jobState !== 'idle') return
+    // #497: the same bound the button enforces, so a programmatic call cannot
+    // slip an unbounded point grid past it.
+    if (mode === 'grid' && gridBy === 'points' && validatePointsGrid(nAz, nEl).invalid) {
+      return
+    }
 
     setJobState('queued')
     setError(null)
@@ -115,7 +141,15 @@ export function BatchProjectionExportPanel({
     setProgress({ current: 0, total: selectedCount })
 
     try {
-      const config = buildBatchExportConfig(mode, gridAzStep, gridElStep, fibN)
+      const config = buildBatchExportConfig(
+        mode,
+        gridAzStep,
+        gridElStep,
+        fibN,
+        gridBy,
+        nAz,
+        nEl
+      )
       const body = {
         simulation_ids: Array.from(selectedSimIds),
         mode,
@@ -162,9 +196,20 @@ export function BatchProjectionExportPanel({
       setJobState('failed')
       setError(err instanceof Error ? err.message : 'Export failed')
     }
-  }, [selectedCount, jobState, mode, gridAzStep, gridElStep, fibN, selectedSimIds, projectId, studyId, onExportComplete])
+  }, [selectedCount, jobState, mode, gridAzStep, gridElStep, gridBy, nAz, nEl, fibN, selectedSimIds, projectId, studyId, onExportComplete])
 
-  const canGenerate = selectedCount > 0 && jobState === 'idle'
+  // #497: the point grid is bounded exactly like the backend bounds it, so a
+  // 999999-azimuth request is refused in the form instead of becoming a 400
+  // (or, before the caps existed, hundreds of thousands of renders).
+  const points = validatePointsGrid(nAz, nEl)
+  const pointsInvalid = mode === 'grid' && gridBy === 'points' && points.invalid
+  const pointsRangeError =
+    mode === 'grid' && gridBy === 'points' && points.overCap
+      ? GRID_CAP_MESSAGE
+      : null
+
+  const canGenerate =
+    selectedCount > 0 && jobState === 'idle' && !pointsInvalid
 
   return (
     <Card>
@@ -236,35 +281,108 @@ export function BatchProjectionExportPanel({
 
         {/* Mode-specific config */}
         {(mode === 'grid' || mode === 'legacy') && (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label htmlFor="batch-az-step" className="text-xs">
-                Az step (°)
-              </Label>
-              <Input
-                id="batch-az-step"
-                type="number"
-                min={1}
-                max={360}
-                value={gridAzStep}
-                onChange={(e) => setGridAzStep(Number(e.target.value))}
-                className="h-8"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="batch-el-step" className="text-xs">
-                El step (°)
-              </Label>
-              <Input
-                id="batch-el-step"
-                type="number"
-                min={1}
-                max={180}
-                value={gridElStep}
-                onChange={(e) => setGridElStep(Number(e.target.value))}
-                className="h-8"
-              />
-            </div>
+          <div className="space-y-2">
+            {mode === 'grid' && (
+              <div className="space-y-1">
+                <Label htmlFor="batch-grid-by" className="text-xs">
+                  Grid definition
+                </Label>
+                <Select
+                  id="batch-grid-by"
+                  aria-label="Grid definition"
+                  value={gridBy}
+                  onChange={(e) => setGridBy(e.target.value as GridDefinition)}
+                  options={[
+                    { value: 'steps', label: 'Angle step (az_step / el_step)' },
+                    { value: 'points', label: 'Number of points (n_az × n_el)' },
+                  ]}
+                />
+              </div>
+            )}
+            {mode === 'grid' && gridBy === 'points' ? (
+              <>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="batch-n-az" className="text-xs">
+                    Azimuth samples (n_az)
+                  </Label>
+                  <Input
+                    id="batch-n-az"
+                    type="number"
+                    min={1}
+                    max={GRID_MAX_AZ}
+                    value={nAz}
+                    onChange={(e) => setNAz(Number(e.target.value))}
+                    className="h-8"
+                    aria-invalid={points.invalid}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="batch-n-el" className="text-xs">
+                    Elevation samples (n_el)
+                  </Label>
+                  <Input
+                    id="batch-n-el"
+                    type="number"
+                    min={2}
+                    max={GRID_MAX_EL}
+                    value={nEl}
+                    onChange={(e) => setNEl(Number(e.target.value))}
+                    className="h-8"
+                    aria-invalid={points.invalid}
+                  />
+                </div>
+              </div>
+              {pointsRangeError && (
+                <p
+                  className="text-xs text-destructive"
+                  data-testid="batch-grid-points-error"
+                >
+                  {pointsRangeError}
+                </p>
+              )}
+              {points.tooFewRings && (
+                <p
+                  className="text-xs text-destructive"
+                  data-testid="batch-grid-n-el-error"
+                >
+                  n_az must be at least 1 and n_el at least 2 (both poles
+                  required)
+                </p>
+              )}
+              </>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="batch-az-step" className="text-xs">
+                    Az step (°)
+                  </Label>
+                  <Input
+                    id="batch-az-step"
+                    type="number"
+                    min={1}
+                    max={360}
+                    value={gridAzStep}
+                    onChange={(e) => setGridAzStep(Number(e.target.value))}
+                    className="h-8"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="batch-el-step" className="text-xs">
+                    El step (°)
+                  </Label>
+                  <Input
+                    id="batch-el-step"
+                    type="number"
+                    min={1}
+                    max={180}
+                    value={gridElStep}
+                    onChange={(e) => setGridElStep(Number(e.target.value))}
+                    className="h-8"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

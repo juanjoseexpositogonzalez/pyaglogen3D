@@ -106,6 +106,60 @@ class TestBatchProjectionExportRequestSerializer:
         )
         assert s.is_valid(), s.errors
 
+    # #497 — grid by number of points (R1) as an alternative to steps
+    def test_grid_points_config_accepted(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "grid",
+                "config": {"n_az": 10, "n_el": 5},
+            }
+        )
+        assert s.is_valid(), s.errors
+
+    def test_grid_points_partial_pair_rejected(self) -> None:
+        for config, missing in (({"n_az": 10}, "n_el"), ({"n_el": 5}, "n_az")):
+            s = BatchProjectionExportRequestSerializer(
+                data={
+                    "simulation_ids": [str(uuid.uuid4())],
+                    "mode": "grid",
+                    "config": config,
+                }
+            )
+            assert not s.is_valid()
+            assert missing in str(s.errors)
+
+    def test_grid_points_below_minimum_rejected(self) -> None:
+        for config in ({"n_az": 0, "n_el": 5}, {"n_az": 5, "n_el": 1}):
+            s = BatchProjectionExportRequestSerializer(
+                data={
+                    "simulation_ids": [str(uuid.uuid4())],
+                    "mode": "grid",
+                    "config": config,
+                }
+            )
+            assert not s.is_valid(), config
+
+    def test_grid_mixed_points_and_steps_rejected(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "grid",
+                "config": {"n_az": 10, "n_el": 5, "az_step": 30, "el_step": 30},
+            }
+        )
+        assert not s.is_valid()
+
+    def test_legacy_does_not_accept_points(self) -> None:
+        s = BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": "legacy",
+                "config": {"n_az": 10, "n_el": 5},
+            }
+        )
+        assert not s.is_valid()
+
     # Happy paths
     def test_valid_grid_config_accepted(self) -> None:
         s = BatchProjectionExportRequestSerializer(
@@ -143,3 +197,35 @@ class TestBatchProjectionExportRequestSerializer:
             data={"simulation_ids": ids, "mode": "grid", "config": {"az_step": 30, "el_step": 30}}
         )
         assert s.is_valid(), s.errors
+
+
+class TestGridFormBounds497:
+    """#497 JD findings: shared bounds, strict ints, step caps."""
+
+    def _ser(
+        self, mode: str, config: dict[str, object]
+    ) -> BatchProjectionExportRequestSerializer:
+        return BatchProjectionExportRequestSerializer(
+            data={
+                "simulation_ids": [str(uuid.uuid4())],
+                "mode": mode,
+                "config": config,
+            }
+        )
+
+    def test_points_above_caps_rejected(self) -> None:
+        for config in ({"n_az": 361, "n_el": 5}, {"n_az": 10, "n_el": 182}):
+            s = self._ser("grid", config)
+            assert not s.is_valid(), config
+
+    def test_fractional_points_rejected(self) -> None:
+        s = self._ser("grid", {"n_az": 10.6, "n_el": 5})
+        assert not s.is_valid()
+        assert "integers" in str(s.errors)
+
+    def test_batch_steps_must_be_in_1_360(self) -> None:
+        s = self._ser("grid", {"az_step": 0.1, "el_step": 30})
+        assert not s.is_valid()
+        assert "[1, 360]" in str(s.errors)
+        s = self._ser("legacy", {"az_step": 30, "el_step": 0.01})
+        assert not s.is_valid()

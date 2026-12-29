@@ -1170,6 +1170,26 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
     - ``simulation_ids``: non-empty UUID list, max 50
     - ``mode``: ``"grid"`` | ``"fibonacci"`` | ``"legacy"``
     - ``config``: mode-specific parameters (extra keys silently ignored)
+
+    #497 — ``grid`` takes either of two forms, never both and never half of
+    one:
+
+    - Count form ``{n_az, n_el}``: the engine's R1 grid,
+      ``n_az·(n_el−2)+2`` directions with both poles emitted once. Strict
+      integers bounded by ``GRID_MAX_AZ`` / ``GRID_MAX_EL`` (360 × 181), which
+      is one direction per whole degree — projection filenames round to whole
+      degrees, so a finer grid collides on names. Validation is delegated to
+      ``parse_points_grid`` so this serializer, the analyses endpoint and the
+      single-simulation export cannot drift apart.
+    - Step form ``{az_step, el_step}``: the pre-existing sweep over
+      ``az ∈ [0, 360)`` and ``el ∈ [-90, 90]``, no pole dedup, steps in
+      ``[GRID_STEP_MIN, GRID_STEP_MAX]``.
+
+    ``legacy`` keeps the step form only: count keys there are ordinary
+    ignored extra keys and must not switch the sweep to the R1 grid. The two
+    grids are not interchangeable (30°/30° is 84 directions with repeated
+    poles; ``n_az=12, n_el=7`` is 62), so a ``grid`` config carrying keys from
+    both forms is a 400 rather than a precedence rule.
     """
 
     simulation_ids = serializers.ListField(
@@ -1180,33 +1200,75 @@ class BatchProjectionExportRequestSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=["grid", "fibonacci", "legacy"])
     config = serializers.DictField(default=dict)
 
+    def _validate_steps(self, config: dict[str, Any], mode: str) -> None:
+        """Step form validation shared by grid and legacy (#497).
+
+        The 1..360 bounds match _parse_config and the single-simulation
+        export: a sub-degree step would hang the worker materialising
+        thousands of rings (JD-A-003).
+        """
+        from apps.simulations.services.projection import (
+            GRID_STEP_MAX,
+            GRID_STEP_MIN,
+        )
+
+        az_step = config.get("az_step")
+        el_step = config.get("el_step")
+        if az_step is None:
+            raise serializers.ValidationError(
+                {"config": f"Mode '{mode}' requires 'az_step' in config"}
+            )
+        if el_step is None:
+            raise serializers.ValidationError(
+                {"config": f"Mode '{mode}' requires 'el_step' in config"}
+            )
+        try:
+            az_step = float(az_step)
+            el_step = float(el_step)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError(
+                {"config": "az_step and el_step must be numeric"}
+            )
+        if not (
+            GRID_STEP_MIN <= az_step <= GRID_STEP_MAX
+            and GRID_STEP_MIN <= el_step <= GRID_STEP_MAX
+        ):
+            raise serializers.ValidationError(
+                {"config": "az_step and el_step must be in [1, 360]"}
+            )
+
     def validate(self, data: dict) -> dict:
         """Cross-field validation: mode-specific config rules."""
         mode = data.get("mode")
         config = data.get("config", {})
 
-        if mode in ("grid", "legacy"):
-            az_step = config.get("az_step")
-            el_step = config.get("el_step")
-            if az_step is None:
+        if mode == "grid":
+            # #497: grid accepts either the count form (n_az/n_el, R1 with
+            # deduplicated poles) or the angle-step form (az_step/el_step).
+            has_points = "n_az" in config or "n_el" in config
+            has_steps = "az_step" in config or "el_step" in config
+            if has_points and has_steps:
                 raise serializers.ValidationError(
-                    {"config": f"Mode '{mode}' requires 'az_step' in config"}
+                    {
+                        "config": (
+                            "Mode 'grid' accepts either n_az/n_el or "
+                            "az_step/el_step, not both"
+                        )
+                    }
                 )
-            if el_step is None:
-                raise serializers.ValidationError(
-                    {"config": f"Mode '{mode}' requires 'el_step' in config"}
-                )
-            try:
-                az_step = float(az_step)
-                el_step = float(el_step)
-            except (TypeError, ValueError):
-                raise serializers.ValidationError(
-                    {"config": "az_step and el_step must be numeric"}
-                )
-            if az_step <= 0 or el_step <= 0:
-                raise serializers.ValidationError(
-                    {"config": "az_step and el_step must be > 0"}
-                )
+            if has_points:
+                from apps.simulations.services.projection import parse_points_grid
+
+                pair, err = parse_points_grid(config)
+                if err is not None or pair is None:
+                    raise serializers.ValidationError(
+                        {"config": err or "Invalid grid config"}
+                    )
+            else:
+                self._validate_steps(config, mode)
+
+        elif mode == "legacy":
+            self._validate_steps(config, mode)
 
         elif mode == "fibonacci":
             n = config.get("n")

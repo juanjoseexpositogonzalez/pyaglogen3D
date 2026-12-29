@@ -24,6 +24,7 @@ import {
   type AnalyzeSimulationsOutcome,
   type FraktalBatchAlgorithm,
 } from '@/lib/api'
+import { GRID_MAX_AZ, GRID_MAX_EL } from '@/lib/projection-grid'
 
 export interface AnalyzeSimulationProjectionsPanelProps {
   projectId: string
@@ -42,6 +43,10 @@ export function AnalyzeSimulationProjectionsPanel({
   const [mode, setMode] = useState<'grid' | 'fibonacci'>('grid')
   const [azStep, setAzStep] = useState(30)
   const [elStep, setElStep] = useState(30)
+  // #497: grid by angle step (default, unchanged) or by number of points.
+  const [gridBy, setGridBy] = useState<'points' | 'steps'>('steps')
+  const [nAz, setNAz] = useState(10)
+  const [nEl, setNEl] = useState(5)
   const [fibN, setFibN] = useState(50)
   const [imgSize, setImgSize] = useState(512)
   const [algorithm, setAlgorithm] = useState<FraktalBatchAlgorithm>('granulated_2012')
@@ -74,11 +79,20 @@ export function AnalyzeSimulationProjectionsPanel({
       const config =
         mode === 'fibonacci'
           ? { img_size: safeInt(imgSize, 512, 64, 2048), n: safeInt(fibN, 50, 1, 200) }
-          : {
-              img_size: safeInt(imgSize, 512, 64, 2048),
-              az_step: safeInt(azStep, 30, 1, 360),
-              el_step: safeInt(elStep, 30, 1, 360),
-            }
+          : gridBy === 'points'
+            ? {
+                // #497: bounded like the backend's parse_points_grid — 181
+                // elevations is one point per whole degree over [-90, 90],
+                // and finer grids collide on whole-degree filenames.
+                img_size: safeInt(imgSize, 512, 64, 2048),
+                n_az: safeInt(nAz, 10, 1, GRID_MAX_AZ),
+                n_el: safeInt(nEl, 5, 2, GRID_MAX_EL),
+              }
+            : {
+                img_size: safeInt(imgSize, 512, 64, 2048),
+                az_step: safeInt(azStep, 30, 1, 360),
+                el_step: safeInt(elStep, 30, 1, 360),
+              }
       const res = await triggerAnalyzeSimulationProjections(projectId, simulationId, {
         mode,
         config,
@@ -109,7 +123,7 @@ export function AnalyzeSimulationProjectionsPanel({
     } finally {
       if (!controller.signal.aborted) setRunning(false)
     }
-  }, [algorithm, azStep, elStep, fibN, imgSize, mode, projectId, running, simulationId])
+  }, [algorithm, azStep, elStep, gridBy, nAz, nEl, fibN, imgSize, mode, projectId, running, simulationId])
 
   return (
     <div id="analyze-projections-panel" className="space-y-4" data-testid="analyze-simulation-projections-panel">
@@ -128,17 +142,48 @@ export function AnalyzeSimulationProjectionsPanel({
       </div>
 
       {mode === 'grid' ? (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-2">
+          {/* #497: choose how the grid is specified */}
           <div className="space-y-1">
-            <Label htmlFor="sp-az" className="text-xs">Az step (°)</Label>
-            <Input id="sp-az" type="number" min={1} max={360} value={azStep}
-              onChange={(e) => setAzStep(Number(e.target.value))} className="h-8" />
+            <Label htmlFor="sp-grid-by" className="text-xs">Grid definition</Label>
+            <Select
+              id="sp-grid-by"
+              aria-label="Grid definition"
+              value={gridBy}
+              onChange={(e) => setGridBy(e.target.value as 'points' | 'steps')}
+              options={[
+                { value: 'steps', label: 'Angle step (az_step / el_step)' },
+                { value: 'points', label: 'Number of points (n_az × n_el)' },
+              ]}
+            />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="sp-el" className="text-xs">El step (°)</Label>
-            <Input id="sp-el" type="number" min={1} max={360} value={elStep}
-              onChange={(e) => setElStep(Number(e.target.value))} className="h-8" />
-          </div>
+          {gridBy === 'points' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="sp-n-az" className="text-xs">Azimuth samples (n_az)</Label>
+                <Input id="sp-n-az" type="number" min={1} max={GRID_MAX_AZ} value={nAz}
+                  onChange={(e) => setNAz(Number(e.target.value))} className="h-8" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="sp-n-el" className="text-xs">Elevation samples (n_el)</Label>
+                <Input id="sp-n-el" type="number" min={2} max={GRID_MAX_EL} value={nEl}
+                  onChange={(e) => setNEl(Number(e.target.value))} className="h-8" />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="sp-az" className="text-xs">Az step (°)</Label>
+                <Input id="sp-az" type="number" min={1} max={360} value={azStep}
+                  onChange={(e) => setAzStep(Number(e.target.value))} className="h-8" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="sp-el" className="text-xs">El step (°)</Label>
+                <Input id="sp-el" type="number" min={1} max={360} value={elStep}
+                  onChange={(e) => setElStep(Number(e.target.value))} className="h-8" />
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-1">
