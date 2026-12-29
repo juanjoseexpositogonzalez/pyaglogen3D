@@ -157,3 +157,29 @@ def compute_estimators(
         "defaults": parameters == DEFAULTS,
         "n_centers": int(centers.shape[0]),
     }
+
+
+# ── #510: the estimators a batch study computes after each simulation ──────
+
+#: The names a study may list in `fractal_estimators`, in storage order.
+ESTIMATOR_NAMES: tuple[str, ...] = ("ph0", "ahlfors", "sandbox", "correlation", "lacunarity")
+
+
+def validate_estimator_names(value: Any) -> list[str]:
+    """A list of distinct known names; every error names the offending value."""
+    if not isinstance(value, list):
+        raise ValueError(
+            f"fractal_estimators must be a list of names, got {type(value).__name__}"
+        )
+    seen: set[str] = set()
+    for name in value:
+        if name not in ESTIMATOR_NAMES:
+            raise ValueError(
+                f"unknown fractal estimator {name!r}; expected any of "
+                + ", ".join(ESTIMATOR_NAMES)
+            )
+        if name in seen:
+            raise ValueError(f"fractal estimator {name!r} is listed twice")
+        seen.add(name)
+    return list(value)
+
