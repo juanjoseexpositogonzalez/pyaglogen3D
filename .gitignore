@@ -90,3 +90,7 @@ docs/design/fierce-fractal-logic-lab/
 
 # CodeGraph local index
 .codegraph/
+
+# Phase 0 instruments live unversioned by design (docs/fraktal-matlab-parity.md §7)
+backend/scripts/phase0_*.py
+backend/scripts/probe_*.py
