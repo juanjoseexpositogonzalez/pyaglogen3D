@@ -2519,6 +2519,68 @@ fn find_first_contact_distance_budgeted(
 /// Returns `Some((cluster1_clone, positioned_cluster2, actual_distance))` on
 /// success, `None` if all directions failed (caller should fall back to
 /// pure ballistic).
+// ── Phase 0 prototype (low-Df convergence): tip-to-tip placement ──────────
+//
+// Off by default: only `CC_TUNABLE_PROTO_TIP_TO_TIP=1` turns it on, so every
+// pinned output is unchanged. When on, half of the `march_inward_merge`
+// attempts align both clusters' long axes with the merge direction instead of
+// rotating at random; the existing best-of selection keeps whichever attempt
+// lands closest to the required distance.
+fn proto_tip_to_tip_enabled() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        matches!(
+            std::env::var("CC_TUNABLE_PROTO_TIP_TO_TIP").as_deref(),
+            Ok("1") | Ok("true")
+        )
+    })
+}
+
+/// Long axis of a centred point set: dominant eigenvector of its covariance,
+/// by power iteration. `None` for a set with no spread (a single sphere).
+fn proto_long_axis(points: &[Vector3]) -> Option<Vector3> {
+    if points.len() < 2 {
+        return None;
+    }
+    let mut c = [[0.0f64; 3]; 3];
+    for p in points {
+        let v = [p.x, p.y, p.z];
+        for i in 0..3 {
+            for j in 0..3 {
+                c[i][j] += v[i] * v[j];
+            }
+        }
+    }
+    let mut a = Vector3::new(1.0, 0.7, 0.3).normalize();
+    for _ in 0..50 {
+        let next = Vector3::new(
+            c[0][0] * a.x + c[0][1] * a.y + c[0][2] * a.z,
+            c[1][0] * a.x + c[1][1] * a.y + c[1][2] * a.z,
+            c[2][0] * a.x + c[2][1] * a.y + c[2][2] * a.z,
+        );
+        if next.length() < 1e-12 {
+            return None;
+        }
+        a = next.normalize();
+    }
+    Some(a)
+}
+
+/// Rotation (axis, angle) taking unit vector `from` onto unit vector `to`.
+fn proto_align_rotation(from: &Vector3, to: &Vector3) -> (Vector3, f64) {
+    let cross = from.cross(to);
+    let dot = from.dot(to).clamp(-1.0, 1.0);
+    if cross.length() < 1e-12 {
+        if dot > 0.0 {
+            return (Vector3::new(1.0, 0.0, 0.0), 0.0);
+        }
+        // Antiparallel: any axis perpendicular to `from`.
+        let helper = if from.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+        return (from.cross(&helper).normalize(), PI);
+    }
+    (cross.normalize(), dot.acos())
+}
+
 fn march_inward_merge<R: Rng>(
     cluster1: &TunableCluster,
     cluster2: &TunableCluster,
@@ -2554,24 +2616,68 @@ fn march_inward_merge<R: Rng>(
     let n_attempts = 20;
     let mut best_result: Option<(Vec<Sphere>, Vector3, f64)> = None;
 
-    for _ in 0..n_attempts {
-        // Random rotation of cluster B around its centroid
-        let (rx, ry, rz) = sample_merge_direction(rng);
-        let rot_axis = Vector3::new(rx, ry, rz);
-        let rot_angle: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
-
-        let spheres_b_centered: Vec<Sphere> = cluster2
+    let proto = proto_tip_to_tip_enabled();
+    let proto_axes = if proto {
+        let a: Vec<Vector3> = spheres_a_centered.iter().map(|s| s.center).collect();
+        let b: Vec<Vector3> = cluster2
             .particles
             .iter()
-            .map(|s| {
-                let rel = s.center - cluster2.center_of_mass;
-                let rotated = rotate_vector(&rel, &rot_axis.normalize(), rot_angle);
-                Sphere::new(rotated, s.radius)
-            })
+            .map(|s| s.center - cluster2.center_of_mass)
             .collect();
+        proto_long_axis(&a).zip(proto_long_axis(&b))
+    } else {
+        None
+    };
 
-        let (dx, dy, dz) = sample_merge_direction(rng);
-        let direction = Vector3::new(dx, dy, dz);
+    for attempt in 0..n_attempts {
+        let aligned = attempt % 2 == 0 && proto_axes.is_some();
+        let (spheres_b_centered, direction): (Vec<Sphere>, Vector3) = if aligned {
+            let (axis_a, axis_b) = proto_axes.unwrap();
+            // Merge along A's long axis (random sign), B's long axis along it,
+            // then a random spin of B about the merge direction.
+            let base = if rng.gen_bool(0.5) { axis_a } else { axis_a * -1.0 };
+            // Tilt the merge direction away from A's long axis by a growing
+            // angle (0°, 9°, …, 81° over the aligned attempts) so the best-of
+            // selection can pick intermediate COM distances, not only the
+            // maximal tip-to-tip one.
+            let tilt = (attempt / 2) as f64 * 9.0_f64.to_radians();
+            let helper = if base.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+            let perp0 = base.cross(&helper).normalize();
+            let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+            let perp = rotate_vector(&perp0, &base, phi);
+            let direction = (base * tilt.cos() + perp * tilt.sin()).normalize();
+            let axis_b = if rng.gen_bool(0.5) { axis_b } else { axis_b * -1.0 };
+            let (rot_axis, rot_angle) = proto_align_rotation(&axis_b, &direction);
+            let spin: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+            let spheres = cluster2
+                .particles
+                .iter()
+                .map(|s| {
+                    let rel = s.center - cluster2.center_of_mass;
+                    let aligned_rel = rotate_vector(&rel, &rot_axis, rot_angle);
+                    Sphere::new(rotate_vector(&aligned_rel, &direction, spin), s.radius)
+                })
+                .collect();
+            (spheres, direction)
+        } else {
+            // Random rotation of cluster B around its centroid
+            let (rx, ry, rz) = sample_merge_direction(rng);
+            let rot_axis = Vector3::new(rx, ry, rz);
+            let rot_angle: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+
+            let spheres: Vec<Sphere> = cluster2
+                .particles
+                .iter()
+                .map(|s| {
+                    let rel = s.center - cluster2.center_of_mass;
+                    let rotated = rotate_vector(&rel, &rot_axis.normalize(), rot_angle);
+                    Sphere::new(rotated, s.radius)
+                })
+                .collect();
+
+            let (dx, dy, dz) = sample_merge_direction(rng);
+            (spheres, Vector3::new(dx, dy, dz))
+        };
 
         let march = find_first_contact_distance_budgeted(
             &spheres_a_centered,
