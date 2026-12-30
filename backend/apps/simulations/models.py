@@ -187,6 +187,34 @@ class ParametricStudy(models.Model):
         editable=False,
         help_text="Internal publisher lease timestamp for async box-counting",
     )
+    # #511: the deferred fractal-estimators run keeps its own claim, so it
+    # and a box-counting run can be in flight at once without sharing state.
+    fractal_estimators_task_id = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        editable=False,
+        help_text="Internal task id for a deferred fractal-estimators run",
+    )
+    fractal_estimators_task_state = models.CharField(
+        max_length=20,
+        default="",
+        blank=True,
+        editable=False,
+        help_text="Internal deferred fractal-estimators run state",
+    )
+    fractal_estimators_task_payload = models.JSONField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Internal payload of the deferred fractal-estimators run",
+    )
+    fractal_estimators_task_reserved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Internal lease timestamp of the deferred fractal-estimators run",
+    )
     simulations = models.ManyToManyField(
         Simulation,
         related_name="studies",

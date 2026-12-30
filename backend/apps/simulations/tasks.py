@@ -22,6 +22,7 @@ from apps.simulations.services.params import (
 )
 
 from .param_policy import rotation_attempts
+from .services.fractal_estimators import compute_selected_estimators
 
 logger = logging.getLogger(__name__)
 
@@ -1229,8 +1230,7 @@ def run_box_counting_for_study(
                 )
 
                 # Update metrics (legacy block byte-identical to pre-change)
-                metrics = sim.metrics or {}
-                metrics["box_counting"] = {
+                legacy_block = {
                     "dimension": float(bc_result.dimension),
                     "r_squared": float(bc_result.r_squared),
                     "std_error": float(bc_result.std_error),
@@ -1251,6 +1251,7 @@ def run_box_counting_for_study(
                         "precision": precision,
                     },
                 }
+                block = None
                 if windowed:
                     block = run_windowed_bc(
                         coords,
@@ -1260,11 +1261,20 @@ def run_box_counting_for_study(
                         bc_result.effective_levels,
                         bc_params,
                     )
-                    metrics["box_counting_windowed"] = block
                     if block["status"] == "insufficient_levels":
                         results["windowed_insufficient_levels"] += 1
                     elif block["status"] == "error":
                         results["windowed_errors"] += 1
+                # #511: re-read just before writing. The queryset was loaded
+                # when the loop started, and a deferred fractal-estimators
+                # run may have stored its blocks since; writing the stale
+                # dict back would erase them. Only the box-counting keys
+                # change here.
+                sim.refresh_from_db(fields=["metrics"])
+                metrics = sim.metrics or {}
+                metrics["box_counting"] = legacy_block
+                if block is not None:
+                    metrics["box_counting_windowed"] = block
                 elif force:
                     # JD-A-004: a forced legacy-only re-run must not leave a
                     # stale windowed block computed under earlier parameters
@@ -1596,6 +1606,87 @@ def _bury_box_counting_claim_on_revoked(
 
 
 task_revoked.connect(_bury_box_counting_claim_on_revoked)
+
+
+# ── #511: the study's fractal estimators, after the fact ───────────────
+#
+# A lightweight claim of its own (`fractal_estimators_task_*`): admission
+# in the view takes it under `select_for_update` as `dispatched`, the
+# worker moves it to `running` only when the delivery is the one the row
+# names, the end writes `finished` fenced on a live state, and a failure
+# or a revocation buries it as `failed`. An expired claim is superseded by
+# admission (lease in the view); no legacy adoption — these fields are new.
+
+
+def run_fractal_estimators_for_study(
+    study_id: str,
+    names: list[str],
+    force: bool,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    """Compute the asked estimators over a study's completed simulations.
+
+    The work set is the box-counting one: completed simulations with
+    geometry. A simulation is skipped when every asked estimator already
+    has a stored block (a stored refusal included), unless `force`. Only
+    the missing names are computed, with #510's function, and merged into
+    `metrics["fractal_estimators"]` so the blocks it does not recompute
+    survive.
+    """
+    from .models import ParametricStudy
+    from .services.fractal_estimators import ESTIMATOR_NAMES, geometry_centers
+
+    asked = [name for name in ESTIMATOR_NAMES if name in names]
+    study = ParametricStudy.objects.get(id=study_id)
+    simulations = study.simulations.filter(
+        status="completed",
+        geometry__isnull=False,
+    ).order_by("created_at")
+
+    total = simulations.count()
+    results: dict[str, Any] = {
+        "total": total,
+        "processed": 0,
+        "skipped": 0,
+        "failed": 0,
+        "errors": [],
+        "estimators": asked,
+    }
+
+    for current, sim in enumerate(simulations, start=1):
+        stored = (sim.metrics or {}).get("fractal_estimators") or {}
+        missing = asked if force else [name for name in asked if name not in stored]
+        if not missing:
+            results["skipped"] += 1
+        else:
+            try:
+                blocks = compute_selected_estimators(
+                    geometry_centers(bytes(sim.geometry or b"")), missing
+                )
+                # Re-read just before writing so a box-counting save made
+                # meanwhile survives, then merge name by name.
+                sim.refresh_from_db(fields=["metrics"])
+                metrics = sim.metrics or {}
+                merged = dict(metrics.get("fractal_estimators") or {})
+                merged.update(blocks)
+                metrics["fractal_estimators"] = {
+                    name: merged[name] for name in ESTIMATOR_NAMES if name in merged
+                }
+                sim.metrics = metrics
+                sim.save(update_fields=["metrics"])
+                results["processed"] += 1
+            except (KeyboardInterrupt, SystemExit, SoftTimeLimitExceeded):
+                raise
+            except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(f"Fractal estimators failed for simulation {sim.id}: {exc}")
+                results["failed"] += 1
+                results["errors"].append({"simulation_id": str(sim.id), "error": str(exc)})
+        if progress_cb is not None:
+            progress_cb(current, total)
+
+    return results
+
+
 
 
 def fit_power_law_rg(
