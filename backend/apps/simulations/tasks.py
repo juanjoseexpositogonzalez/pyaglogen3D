@@ -1035,6 +1035,7 @@ def run_fractal_estimators_if_configured(
     """
     from .models import Simulation
     from .services.fractal_estimators import (
+        ESTIMATOR_NAMES,
         compute_selected_estimators,
         geometry_centers,
     )
@@ -1045,11 +1046,15 @@ def run_fractal_estimators_if_configured(
         logger.warning(f"Simulation not found for fractal estimators: {simulation_id}")
         return None
 
-    names: list[str] = []
-    for study in simulation.studies.all():
-        if study.fractal_estimators:
-            names = list(study.fractal_estimators)
-            break
+    # A simulation can sit in several studies: it computes what any of them
+    # asks for, in the fixed storage order, so the result never depends on
+    # which study the database happens to list first.
+    asked = {
+        name
+        for study in simulation.studies.all()
+        for name in (study.fractal_estimators or [])
+    }
+    names = [name for name in ESTIMATOR_NAMES if name in asked]
     if not names:
         return None
     if simulation.geometry is None:

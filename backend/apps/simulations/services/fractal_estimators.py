@@ -15,6 +15,8 @@ comparable with the §7 validation (D7); saying so is the caller's job, and
 from __future__ import annotations
 
 import io
+import logging
+import math
 from typing import Any
 
 import numpy as np
@@ -71,13 +73,12 @@ def geometry_centers(geometry: bytes) -> np.ndarray:
     return np.ascontiguousarray(np.asarray(array, dtype=float)[:, :3])
 
 
-def compute_estimators(
-    centers: np.ndarray, parameters: dict[str, Any], seed: int | None = None
+def _ph0_block(
+    centers: np.ndarray, parameters: dict[str, Any], seed: int | None
 ) -> dict[str, Any]:
-    """Run both estimators, each reporting its own refusal (D4)."""
+    """PH₀ with the endpoint's arguments; a refusal is an answer (D4)."""
     import aglogen_core
 
-    ph0: dict[str, Any]
     try:
         r = aglogen_core.ph0_dimension(
             centers,
@@ -89,18 +90,10 @@ def compute_estimators(
             10,
             seed,
         )
-        ph0 = {
-            "measured": True,
-            "dimension": r["dimension"],
-            "dimension_stderr": r["dimension_stderr"],
-            "r2": r["r2"],
-            "warnings": list(r.get("warnings", [])),
-            "error": None,
-        }
     except ValueError as exc:
         # The engine's sentence reaches the reader verbatim: "no measurement"
         # with its reason is the answer, not a failure to answer.
-        ph0 = {
+        return {
             "measured": False,
             "dimension": None,
             "dimension_stderr": None,
@@ -108,8 +101,25 @@ def compute_estimators(
             "warnings": [],
             "error": str(exc),
         }
+    return {
+        "measured": True,
+        "dimension": r["dimension"],
+        "dimension_stderr": r["dimension_stderr"],
+        "r2": r["r2"],
+        "warnings": list(r.get("warnings", [])),
+        "error": None,
+    }
 
-    ahlfors: dict[str, Any]
+
+def _ahlfors_block(
+    centers: np.ndarray,
+    parameters: dict[str, Any],
+    ph0_dimension: float | None,
+    seed: int | None,
+) -> dict[str, Any]:
+    """Ahlfors with the endpoint's arguments; a refusal is an answer (D4)."""
+    import aglogen_core
+
     try:
         a = aglogen_core.ahlfors_regularity(
             centers,
@@ -119,25 +129,11 @@ def compute_estimators(
             float(parameters["r_max_factor"]),
             True,
             500,
-            ph0["dimension"] if ph0["measured"] else None,
+            ph0_dimension,
             seed,
         )
-        ahlfors = {
-            "measured": True,
-            "Q": a["Q"],
-            "slope_mean": a["slope_mean"],
-            "slope_std": a["slope_std"],
-            "c": a["c"],
-            "C": a["C"],
-            # The number that decides whether to trust PH₀ — it travels with
-            # the rest instead of being recomputed in the client.
-            "regularity_ratio": a["regularity_ratio"],
-            "n_centers_dropped": a.get("n_centers_dropped"),
-            "warnings": list(a.get("warnings", [])),
-            "error": None,
-        }
     except ValueError as exc:
-        ahlfors = {
+        return {
             "measured": False,
             "Q": None,
             "slope_mean": None,
@@ -149,7 +145,30 @@ def compute_estimators(
             "warnings": [],
             "error": str(exc),
         }
+    return {
+        "measured": True,
+        "Q": a["Q"],
+        "slope_mean": a["slope_mean"],
+        "slope_std": a["slope_std"],
+        "c": a["c"],
+        "C": a["C"],
+        # The number that decides whether to trust PH₀ — it travels with
+        # the rest instead of being recomputed in the client.
+        "regularity_ratio": a["regularity_ratio"],
+        "n_centers_dropped": a.get("n_centers_dropped"),
+        "warnings": list(a.get("warnings", [])),
+        "error": None,
+    }
 
+
+def compute_estimators(
+    centers: np.ndarray, parameters: dict[str, Any], seed: int | None = None
+) -> dict[str, Any]:
+    """Run both estimators, each reporting its own refusal (D4)."""
+    ph0 = _ph0_block(centers, parameters, seed)
+    ahlfors = _ahlfors_block(
+        centers, parameters, ph0["dimension"] if ph0["measured"] else None, seed
+    )
     return {
         "ph0": ph0,
         "ahlfors": ahlfors,
@@ -198,60 +217,75 @@ def _scalar_block(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _finite(value: Any) -> Any:
+    """JSON-safe copy: a non-finite float becomes None (PostgreSQL jsonb
+    rejects NaN, and one NaN would lose every block of the simulation)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
+
+
 def compute_selected_estimators(
     centers: np.ndarray, names: list[str]
 ) -> dict[str, dict[str, Any]]:
     """Compute the listed estimators on the monomer centres.
 
-    PH₀ and Ahlfors use exactly the single-simulation endpoint's call
-    (`compute_estimators(centers, DEFAULTS, seed=42)`), so the batch and the
-    simulation page give the same number for the same agglomerate. The other
+    PH₀ and Ahlfors use the single-simulation endpoint's arguments
+    (`DEFAULTS`, seed 42, Ahlfors fed PH₀'s dimension), so the batch and the
+    simulation page give the same number for the same agglomerate; PH₀ also
+    runs when only Ahlfors is asked for, because Ahlfors reads it. The other
     three use the binding defaults. Each estimator answers on its own: a
     refusal (`ValueError`) or any unexpected error — a Rust panic included —
-    becomes `{"measured": False, "error": ...}` for that estimator only.
+    becomes `{"measured": False, "error": ...}` for that estimator only. A
+    Celery soft time limit is never swallowed. Non-finite floats are stored
+    as None.
     """
-    import logging
-
     import aglogen_core
+    from celery.exceptions import SoftTimeLimitExceeded
 
     log = logging.getLogger(__name__)
     out: dict[str, dict[str, Any]] = {}
 
-    if "ph0" in names or "ahlfors" in names:
+    def guarded(name: str, run: Any) -> dict[str, Any]:
         try:
-            pair = compute_estimators(centers, DEFAULTS, seed=42)
-            for name in ("ph0", "ahlfors"):
-                if name in names:
-                    out[name] = pair[name]
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
-            log.warning("PH0/Ahlfors failed: %s", exc)
-            for name in ("ph0", "ahlfors"):
-                if name in names:
-                    out[name] = _refused(exc)
-
-    def guarded(name: str, run: Any) -> None:
-        if name not in names:
-            return
-        try:
-            out[name] = run()
-        except (KeyboardInterrupt, SystemExit):
+            block: dict[str, Any] = run()
+        except (KeyboardInterrupt, SystemExit, SoftTimeLimitExceeded):
             raise
         except ValueError as exc:
-            out[name] = _refused(exc)
+            block = _refused(exc)
         except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
             log.warning("%s failed: %s", name, exc)
-            out[name] = _refused(exc)
+            block = _refused(exc)
+        return block
 
-    guarded("sandbox", lambda: _scalar_block(aglogen_core.sandbox_dimension(centers)))
-    guarded(
-        "correlation", lambda: _scalar_block(aglogen_core.correlation_dimension(centers))
-    )
+    if "ph0" in names or "ahlfors" in names:
+        ph0 = guarded("ph0", lambda: _ph0_block(centers, DEFAULTS, 42))
+        if "ph0" in names:
+            out["ph0"] = ph0
+        if "ahlfors" in names:
+            hint = ph0.get("dimension") if ph0.get("measured") else None
+            out["ahlfors"] = guarded(
+                "ahlfors", lambda: _ahlfors_block(centers, DEFAULTS, hint, 42)
+            )
+
+    if "sandbox" in names:
+        out["sandbox"] = guarded(
+            "sandbox", lambda: _scalar_block(aglogen_core.sandbox_dimension(centers))
+        )
+    if "correlation" in names:
+        out["correlation"] = guarded(
+            "correlation",
+            lambda: _scalar_block(aglogen_core.correlation_dimension(centers)),
+        )
 
     def lacunarity() -> dict[str, Any]:
         r = aglogen_core.lacunarity(centers)
         values = [float(v) for v in r["lacunarity"]]
+        finite = [v for v in values if math.isfinite(v)]
         return {
             "measured": True,
             "box_sizes": [float(v) for v in r["box_sizes"]],
@@ -259,10 +293,11 @@ def compute_selected_estimators(
             "occupied_boxes": [int(v) for v in r["occupied_boxes"]],
             # The scalar tables and the CSV read (#510): mean Λ over the
             # measured scales.
-            "lacunarity_mean": float(np.mean(values)) if values else None,
+            "lacunarity_mean": float(np.mean(finite)) if finite else None,
             "error": None,
         }
 
-    guarded("lacunarity", lacunarity)
+    if "lacunarity" in names:
+        out["lacunarity"] = guarded("lacunarity", lacunarity)
 
-    return {name: out[name] for name in ESTIMATOR_NAMES if name in out}
+    return {name: _finite(out[name]) for name in ESTIMATOR_NAMES if name in out}

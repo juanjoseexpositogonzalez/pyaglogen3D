@@ -172,14 +172,17 @@ def test_stores_only_the_chosen_blocks(project: Project) -> None:
     assert blocks["sandbox"]["measured"] is True
     assert set(blocks["sandbox"]) >= {"dimension", "stderr", "r2"}
     assert set(blocks["ph0"]) >= {"dimension", "dimension_stderr", "r2", "warnings"}
+    assert blocks["ph0"]["measured"] is True
+    assert blocks["ph0"]["dimension"] is not None
     # What was already there survives.
     assert _metrics(sim)["radius_of_gyration"] == 1.0
     assert sim.status == "completed"
 
 
 def test_every_estimator_stores_its_fields(project: Project) -> None:
+    # Large enough for Ahlfors too (Phase 0: it refuses below ~300 centres).
     sim = _sim_in_study(
-        project, ["ph0", "ahlfors", "sandbox", "correlation", "lacunarity"]
+        project, ["ph0", "ahlfors", "sandbox", "correlation", "lacunarity"], n=1500
     )
 
     run_fractal_estimators_if_configured(str(sim.id))
@@ -191,6 +194,7 @@ def test_every_estimator_stores_its_fields(project: Project) -> None:
         "regularity_ratio", "n_centers_dropped", "warnings",
     }
     assert set(blocks["correlation"]) >= {"dimension", "stderr", "r2"}
+    assert all(block["measured"] is True for block in blocks.values()), blocks
     lac = blocks["lacunarity"]
     assert lac["measured"] is True
     assert len(lac["box_sizes"]) == len(lac["lacunarity"]) == len(lac["occupied_boxes"])
@@ -212,6 +216,7 @@ def test_ph0_matches_the_single_simulation_endpoint(project: Project) -> None:
 
     single = compute_estimators(geometry_centers(bytes(sim.geometry or b"")), DEFAULTS, seed=42)
     assert _metrics(sim)["fractal_estimators"]["ph0"]["dimension"] == single["ph0"]["dimension"]
+    assert single["ph0"]["measured"] is True
 
 
 def test_a_refusal_is_stored_and_the_simulation_stays_completed(project: Project) -> None:
@@ -319,3 +324,78 @@ def test_a_panic_in_the_estimators_does_not_fail_the_simulation(project: Project
 
     sim.refresh_from_db()
     assert sim.status == "completed"
+
+
+# ── Judgment-day fixes (#510) ──────────────────────────────────────────
+
+
+def test_ph0_alone_does_not_run_ahlfors(project: Project) -> None:
+    sim = _sim_in_study(project, ["ph0"])
+
+    with patch.object(aglogen_core, "ahlfors_regularity") as ahlfors:
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    ahlfors.assert_not_called()
+    assert set(_metrics(sim.__class__.objects.get(id=sim.id))["fractal_estimators"]) == {"ph0"}
+
+
+def test_an_ahlfors_panic_keeps_the_measured_ph0(project: Project) -> None:
+    sim = _sim_in_study(project, ["ph0", "ahlfors"])
+
+    with patch.object(
+        aglogen_core, "ahlfors_regularity", side_effect=BaseException("PanicException")
+    ):
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    blocks = _metrics(sim)["fractal_estimators"]
+    assert blocks["ph0"]["measured"] is True
+    assert blocks["ahlfors"] == {"measured": False, "error": "PanicException"}
+
+
+def test_a_non_finite_value_is_stored_as_null(project: Project) -> None:
+    sim = _sim_in_study(project, ["sandbox"])
+
+    with patch.object(
+        aglogen_core,
+        "sandbox_dimension",
+        return_value={"dimension": 1.7, "stderr": float("nan"), "r2": float("inf")},
+    ):
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    block = _metrics(sim)["fractal_estimators"]["sandbox"]
+    assert block["dimension"] == 1.7
+    assert block["stderr"] is None and block["r2"] is None
+
+
+def test_a_soft_time_limit_is_not_swallowed(project: Project) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from apps.simulations.services.fractal_estimators import (
+        compute_selected_estimators,
+    )
+
+    centers = np.zeros((10, 3))
+    with patch.object(
+        aglogen_core, "sandbox_dimension", side_effect=SoftTimeLimitExceeded()
+    ), pytest.raises(SoftTimeLimitExceeded):
+        compute_selected_estimators(centers, ["sandbox"])
+
+
+def test_a_simulation_in_two_studies_computes_what_either_asks(project: Project) -> None:
+    sim = _sim_in_study(project, ["sandbox"])
+    other = ParametricStudy.objects.create(
+        project=project,
+        name="other",
+        base_algorithm="tunable_cc",
+        base_parameters={"n_particles": 400},
+        parameter_grid={"n_particles": [400]},
+        fractal_estimators=["lacunarity", "ph0"],
+    )
+    other.simulations.add(sim)
+
+    run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    assert list(_metrics(sim)["fractal_estimators"]) == ["ph0", "sandbox", "lacunarity"]
