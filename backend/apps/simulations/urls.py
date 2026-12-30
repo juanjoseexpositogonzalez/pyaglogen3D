@@ -92,11 +92,21 @@ urlpatterns = [
         ParametricStudyViewSet.as_view({"post": "cancel_box_counting"}),
         name="project-studies-bc-cancel",
     ),
-    # #511: deferred fractal estimators.
+    # #511: the static `status/` and `cancel/` segments carry no task id.
     path(
         "projects/<uuid:project_pk>/studies/<uuid:pk>/run-fractal-estimators/",
         ParametricStudyViewSet.as_view({"post": "run_fractal_estimators"}),
         name="project-studies-run-fractal-estimators",
+    ),
+    path(
+        "projects/<uuid:project_pk>/studies/<uuid:pk>/run-fractal-estimators/status/",
+        ParametricStudyViewSet.as_view({"get": "fractal_estimators_job_status"}),
+        name="project-studies-fe-status",
+    ),
+    path(
+        "projects/<uuid:project_pk>/studies/<uuid:pk>/run-fractal-estimators/cancel/",
+        ParametricStudyViewSet.as_view({"post": "cancel_fractal_estimators"}),
+        name="project-studies-fe-cancel",
     ),
     path(
         "projects/<uuid:project_pk>/studies/<uuid:pk>/run-box-counting/<str:task_id>/",

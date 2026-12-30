@@ -3417,6 +3417,102 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
             status=status.HTTP_202_ACCEPTED,
         )
 
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["get"], url_path="run-fractal-estimators/status"
+    )
+    def fractal_estimators_job_status(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Status of the study's deferred fractal-estimators run (#511).
+
+        Same payload as the box-counting status — `{status, progress,
+        current, total, error?}` — plus `task_id`; `status` is one of
+        `processing`, `done`, `failed`, `cancelled`. `?task_id=` names the
+        run asked about; a run the row no longer names is a 404.
+        """
+        study = self.get_object()
+        task_id = study.fractal_estimators_task_id
+        asked = request.query_params.get("task_id")
+        if not task_id or (asked and asked != task_id):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        state = study.fractal_estimators_task_state
+        total = int((study.fractal_estimators_task_payload or {}).get("total", 0))
+        payload: dict[str, Any] = {
+            "task_id": task_id,
+            "status": "processing",
+            "progress": 0.0,
+            "current": 0,
+            "total": total,
+        }
+        result = AsyncResult(task_id)
+
+        if state in _FE_LIVE_STATES and not _fe_claim_is_live(study, timezone.now()):
+            payload.update(status="failed", error="The run did not finish within its lease")
+        elif state == "running":
+            meta = result.info if result.state == "PROGRESS" and isinstance(result.info, dict) else {}
+            payload.update(
+                progress=float(meta.get("progress", 0.0)),
+                current=int(meta.get("current", 0)),
+                total=int(meta.get("total", total)),
+            )
+        elif state == "finished":
+            data = result.result if result.state == "SUCCESS" and isinstance(result.result, dict) else {}
+            total = int(data.get("total", total))
+            payload.update(status="done", progress=1.0, current=total, total=total)
+            for key in ("processed", "skipped", "failed"):
+                if key in data:
+                    payload[key] = data[key]
+        elif state == "cancelled":
+            payload.update(status="cancelled")
+        elif state == "failed":
+            error = str(result.info) if result.state == "FAILURE" and result.info else "The run failed"
+            payload.update(status="failed", error=error)
+        return Response(payload)
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-fractal-estimators/cancel"
+    )
+    def cancel_fractal_estimators(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Cancel the study's in-flight fractal-estimators run (#511).
+
+        A live claim is retired as `cancelled` under the row lock; the task
+        is revoked after the commit (`terminate` only when it is running).
+        The worker's claim gate ignores a retired delivery and its finish
+        is fenced on a live state, so the tombstone wins. No live claim is
+        a 409.
+        """
+        study = self.get_object()
+        with transaction.atomic():
+            locked = ParametricStudy.objects.select_for_update().get(pk=study.pk)
+            if not _fe_claim_is_live(locked, timezone.now()):
+                return Response(
+                    {"detail": "No fractal-estimators run is in flight for this study"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            task_id = locked.fractal_estimators_task_id
+            terminate = locked.fractal_estimators_task_state == "running"
+            locked.fractal_estimators_task_state = "cancelled"
+            locked.fractal_estimators_task_reserved_at = None
+            locked.save(update_fields=_FE_CLAIM_FIELDS)
+
+            def _revoke() -> None:
+                try:
+                    AsyncResult(task_id).revoke(terminate=terminate)
+                except Exception:  # noqa: BLE001 - the tombstone already released the study
+                    logger.warning("fractal-estimators revoke failed", exc_info=True)
+
+            transaction.on_commit(_revoke)
+        return Response({"status": "cancelled", "task_id": task_id})
+
     @action(detail=True, methods=["post"], url_path="export-projections")
     def export_projections(self, request: Request, pk=None, **kwargs) -> Response:
         """Batch export projections for multiple simulations in a study.

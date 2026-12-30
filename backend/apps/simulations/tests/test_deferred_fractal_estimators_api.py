@@ -1,4 +1,4 @@
-"""#511: `run-fractal-estimators/` (its `status/` and `cancel/` come next).
+"""#511: `run-fractal-estimators/`, its `status/` and its `cancel/`.
 
 Same execution boundary as `run-box-counting` (≤ 30 synchronous, > 30 a
 Celery task) with a claim of its own in `fractal_estimators_task_*`.
@@ -9,20 +9,23 @@ from __future__ import annotations
 import io
 from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from django.test import TestCase as DjangoTestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.projects.models import Project
-from apps.simulations import tasks
+from apps.simulations import tasks, views
 from apps.simulations.models import ParametricStudy, Simulation
 
 pytestmark = pytest.mark.django_db
+
+_capture_on_commit = DjangoTestCase.captureOnCommitCallbacks
 
 
 def _geometry() -> bytes:
@@ -83,6 +86,8 @@ def _add_sims(study: ParametricStudy, count: int, metrics: dict[str, Any] | None
 def _url(study: ParametricStudy, suffix: str = "") -> str:
     name = {
         "": "project-studies-run-fractal-estimators",
+        "status": "project-studies-fe-status",
+        "cancel": "project-studies-fe-cancel",
     }[suffix]
     return reverse(name, kwargs={"project_pk": study.project_id, "pk": study.id})
 
@@ -189,6 +194,39 @@ def test_31_simulations_dispatch_a_task_and_answer_202(
     }
 
 
+@pytest.mark.parametrize("state", ["dispatched", "running"])
+def test_a_live_claim_answers_409_on_both_paths(
+    client: APIClient, study: ParametricStudy, state: str
+) -> None:
+    _add_sims(study, 2)
+    _claim(study, "fe-live", state)
+
+    response = client.post(_url(study), {"estimators": ["sandbox"]}, format="json")
+
+    assert response.status_code == 409
+    assert response.json()["task_id"] == "fe-live"
+    assert _row(study) == ("fe-live", state)
+
+
+@pytest.mark.parametrize(
+    ("state", "age_s"),
+    [("dispatched", 3600 + 301), ("running", 3600 + 301), ("finished", 0), ("cancelled", 0), ("failed", 0)],
+    ids=["expired-dispatched", "expired-running", "finished", "cancelled", "failed"],
+)
+def test_an_expired_or_ended_claim_is_superseded(
+    client: APIClient, study: ParametricStudy, state: str, age_s: float
+) -> None:
+    _add_sims(study, 31)
+    _claim(study, "fe-old", state, age_s=age_s)
+
+    with patch.object(tasks.run_fractal_estimators_async, "apply_async"):
+        response = client.post(_url(study), {"estimators": ["sandbox"]}, format="json")
+
+    assert response.status_code == 202
+    new_id = response.json()["task_id"]
+    assert new_id != "fe-old" and _row(study) == (new_id, "dispatched")
+
+
 def test_a_failed_publish_is_a_503_and_buries_the_claim(
     client: APIClient, study: ParametricStudy
 ) -> None:
@@ -201,6 +239,128 @@ def test_a_failed_publish_is_a_503_and_buries_the_claim(
 
     assert response.status_code == 503
     assert _row(study)[1] == "failed"
+
+
+# ── Status (S4) ────────────────────────────────────────────────────────
+
+
+def _result(state: str, info: Any = None, result: Any = None) -> MagicMock:
+    fake = MagicMock()
+    fake.state = state
+    fake.info = info
+    fake.result = result
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("row_state", "celery", "expected"),
+    [
+        ("dispatched", _result("PENDING"), {"status": "processing", "progress": 0.0, "current": 0, "total": 31}),
+        (
+            "running",
+            _result("PROGRESS", info={"current": 10, "total": 31, "progress": 10 / 31}),
+            {"status": "processing", "progress": 10 / 31, "current": 10, "total": 31},
+        ),
+        (
+            "finished",
+            _result("SUCCESS", result={"total": 31, "processed": 30, "skipped": 0, "failed": 1}),
+            {"status": "done", "progress": 1.0, "current": 31, "total": 31, "processed": 30, "skipped": 0, "failed": 1},
+        ),
+        ("cancelled", _result("REVOKED"), {"status": "cancelled", "progress": 0.0, "current": 0, "total": 31}),
+    ],
+    ids=["queued", "running", "done", "cancelled"],
+)
+def test_status_reports_the_claim(
+    client: APIClient,
+    study: ParametricStudy,
+    row_state: str,
+    celery: MagicMock,
+    expected: dict[str, Any],
+) -> None:
+    _claim(study, "fe-1", row_state)
+
+    with patch.object(views, "AsyncResult", return_value=celery):
+        response = client.get(_url(study, "status"), {"task_id": "fe-1"})
+
+    assert response.status_code == 200
+    assert response.json() == {"task_id": "fe-1", **expected}
+
+
+def test_status_of_a_failed_claim_carries_an_error(
+    client: APIClient, study: ParametricStudy
+) -> None:
+    _claim(study, "fe-1", "failed")
+
+    with patch.object(views, "AsyncResult", return_value=_result("FAILURE", info=RuntimeError("boom"))):
+        body = client.get(_url(study, "status")).json()
+
+    assert body["status"] == "failed" and body["error"] == "boom"
+
+
+def test_status_of_an_expired_live_claim_is_failed(
+    client: APIClient, study: ParametricStudy
+) -> None:
+    _claim(study, "fe-1", "running", age_s=3600 + 301)
+
+    with patch.object(views, "AsyncResult", return_value=_result("PROGRESS", info={})):
+        body = client.get(_url(study, "status")).json()
+
+    assert body["status"] == "failed" and "lease" in body["error"]
+
+
+@pytest.mark.parametrize("task_id", [None, "someone-else"], ids=["no-claim", "other-id"])
+def test_status_of_an_unknown_run_is_a_404(
+    client: APIClient, study: ParametricStudy, task_id: str | None
+) -> None:
+    if task_id:
+        _claim(study, "fe-1", "running")
+
+    response = client.get(_url(study, "status"), {"task_id": task_id} if task_id else {})
+
+    assert response.status_code == 404
+
+
+def test_status_of_another_users_study_is_refused(study: ParametricStudy) -> None:
+    _claim(study, "fe-1", "running")
+    stranger = APIClient()
+    stranger.force_authenticate(User.objects.create_user(email="other@example.com", password="x"))
+
+    # The project permission gate answers first, as for every study action.
+    response = stranger.get(_url(study, "status"))
+
+    assert response.status_code == 403
+    assert "task_id" not in response.json()
+
+
+# ── Cancel (S4) ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("state", "terminate"), [("dispatched", False), ("running", True)])
+def test_cancel_retires_a_live_claim_and_revokes_after_commit(
+    client: APIClient, study: ParametricStudy, state: str, terminate: bool
+) -> None:
+    _claim(study, "fe-1", state)
+    revoked = MagicMock()
+
+    with patch.object(views, "AsyncResult", return_value=revoked), _capture_on_commit(execute=True):
+        response = client.post(_url(study, "cancel"))
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "cancelled", "task_id": "fe-1"}
+    assert _row(study) == ("fe-1", "cancelled")
+    revoked.revoke.assert_called_once_with(terminate=terminate)
+
+
+@pytest.mark.parametrize("state", ["", "finished", "cancelled", "failed"])
+def test_cancel_without_a_live_claim_is_a_409(
+    client: APIClient, study: ParametricStudy, state: str
+) -> None:
+    _claim(study, "fe-1" if state else "", state)
+
+    response = client.post(_url(study, "cancel"))
+
+    assert response.status_code == 409
+    assert _row(study)[1] == state
 
 
 # ── Coexistence with box counting (S5, S11) ────────────────────────────
