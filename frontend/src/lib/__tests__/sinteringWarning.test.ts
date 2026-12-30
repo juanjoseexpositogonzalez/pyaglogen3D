@@ -25,6 +25,7 @@ import {
   studyChildrenRanWithoutSintering,
   studyMayHaveRunWithoutSintering,
 } from '../sinteringWarning'
+import type { FractalEstimatorName } from '../fractalEstimators'
 
 const child = (parameters: Record<string, unknown>) => ({ parameters })
 
@@ -285,6 +286,7 @@ describe('the payload a relaunch sends', () => {
     box_counting_params: { precision: 4 },
     include_limiting_cases: true,
     limiting_cases_config: { foo: 1 },
+    fractal_estimators: ['ph0', 'lacunarity'] as FractalEstimatorName[],
     created_at: '2026-10-20T10:00:00Z',
   }
 
@@ -301,6 +303,8 @@ describe('the payload a relaunch sends', () => {
       box_counting_params: { precision: 4 },
       include_limiting_cases: true,
       limiting_cases_config: { foo: 1 },
+      // #510: the estimators are part of what the study measures too.
+      fractal_estimators: ['ph0', 'lacunarity'],
     })
   })
 

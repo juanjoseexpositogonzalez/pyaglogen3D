@@ -1,3 +1,4 @@
+import type { FractalEstimatorName } from './fractalEstimators'
 /**
  * TypeScript types for pyAgloGen3D frontend.
  */
@@ -493,6 +494,8 @@ export interface ParametricStudy {
    */
   include_box_counting?: boolean
   box_counting_params?: BatchBoxCountingParams
+  /** #510: estimators computed after each simulation; `[]` runs none. */
+  fractal_estimators?: FractalEstimatorName[]
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   status: SimulationStatus
@@ -518,6 +521,8 @@ export interface CreateParametricStudyInput {
   seeds_per_combination?: number
   include_box_counting?: boolean
   box_counting_params?: BatchBoxCountingParams
+  /** #510: estimators computed after each simulation; `[]` runs none. */
+  fractal_estimators?: FractalEstimatorName[]
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   sintering_config?: unknown
