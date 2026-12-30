@@ -35,6 +35,12 @@ import {
   orderedEstimators,
   type FractalEstimatorName,
 } from '@/lib/fractalEstimators'
+import {
+  buildFraktalStudyConfig,
+  DEFAULT_FRAKTAL_FIELDS,
+  type FraktalFieldsState,
+} from '@/lib/fraktalStudyConfig'
+import { FraktalConfigFields } from './FraktalConfigFields'
 
 const limitingGeometryOptions = [
   { value: 'chain', label: 'Linear Chain (Df=1)' },
@@ -456,6 +462,9 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
   const [estimators, setEstimators] = useState<ReadonlySet<FractalEstimatorName>>(
     () => new Set(),
   )
+  // #512: FRAKTAL queued after each simulation (off by default).
+  const [fraktalOn, setFraktalOn] = useState(false)
+  const [fraktalFields, setFraktalFields] = useState<FraktalFieldsState>(DEFAULT_FRAKTAL_FIELDS)
   const [boxCountingPointsPerSphere, setBoxCountingPointsPerSphere] = useState(
     String(DEFAULT_POINTS_PER_SPHERE),
   )
@@ -765,6 +774,8 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
       } : undefined,
       // #510: always sent, `[]` when nothing is picked.
       fractal_estimators: orderedEstimators(estimators),
+      // #512: sent only when on; the backend default is null (none queued).
+      ...(fraktalOn ? { fraktal_config: buildFraktalStudyConfig(fraktalFields) } : {}),
     }
 
     onSubmit(data)
@@ -1314,6 +1325,31 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
           <p className="hint mt-1">
             Stored per simulation; an estimator that refuses to measure is recorded
             as not measured and never fails the run.
+          </p>
+        </fieldset>
+      </Panel>
+
+      {/* #512: FRAKTAL queued after each simulation, never awaited */}
+      <Panel title="FRAKTAL Analysis" bodyClassName="space-y-2">
+        <fieldset>
+          <legend className="text-sm font-medium">FRAKTAL analysis (queued after each simulation)</legend>
+          <label className="mt-2 flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fraktalOn}
+              onChange={(e) => setFraktalOn(e.target.checked)}
+              className="h-4 w-4 rounded border-line-strong"
+            />
+            Queue a FRAKTAL analysis after each simulation
+          </label>
+          {fraktalOn && (
+            <div className="mt-3">
+              <FraktalConfigFields value={fraktalFields} onChange={setFraktalFields} />
+            </div>
+          )}
+          <p className="hint mt-1">
+            Renders the projections server-side and creates one FRAKTAL batch per
+            simulation; the simulation completes without waiting for it.
           </p>
         </fieldset>
       </Panel>
