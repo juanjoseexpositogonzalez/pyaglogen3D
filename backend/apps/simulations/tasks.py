@@ -1687,6 +1687,138 @@ def run_fractal_estimators_for_study(
     return results
 
 
+def _bury_fractal_estimators_claim(
+    task_id: Any,
+    args: Any,
+    *,
+    expected_states: tuple[str, ...] = ("running",),
+) -> None:
+    """Write `failed` on this delivery's own claim only (pk + task id + state)."""
+    if not task_id or not args:
+        return
+    from .models import ParametricStudy
+
+    ParametricStudy.objects.filter(
+        pk=str(args[0]),
+        fractal_estimators_task_id=str(task_id),
+        fractal_estimators_task_state__in=expected_states,
+    ).update(
+        fractal_estimators_task_state="failed",
+        fractal_estimators_task_reserved_at=None,
+    )
+
+
+def _finish_fractal_estimators_claim(study_id: str, task_id: str) -> None:
+    """Write `finished`, fenced on a live state so a cancel's tombstone wins."""
+    from .models import ParametricStudy
+
+    ParametricStudy.objects.filter(
+        pk=study_id,
+        fractal_estimators_task_id=task_id,
+        fractal_estimators_task_state__in=("dispatched", "running"),
+    ).update(
+        fractal_estimators_task_state="finished",
+        fractal_estimators_task_reserved_at=None,
+    )
+
+
+class _FractalEstimatorsClaimBurialTask(Task):  # type: ignore[misc]
+    """Task base for `run_fractal_estimators_async`: bury the claim on failure."""
+
+    def on_failure(
+        self,
+        exc: BaseException,
+        task_id: str,
+        args: Any,
+        kwargs: Any,
+        einfo: Any,
+    ) -> None:
+        try:
+            _bury_fractal_estimators_claim(task_id, args)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "fractal-estimators claim burial failed for task %s",
+                task_id,
+                exc_info=True,
+            )
+
+
+@shared_task(  # type: ignore[untyped-decorator]
+    bind=True,
+    base=_FractalEstimatorsClaimBurialTask,
+    name="apps.simulations.tasks.run_fractal_estimators_async",
+)
+def run_fractal_estimators_async(
+    self: Any,
+    study_id: str,
+    names: list[str],
+    force: bool,
+) -> dict[str, Any]:
+    """Deferred fractal estimators for work sets above BC_ASYNC_THRESHOLD.
+
+    Progress goes to the Celery result backend as PROGRESS
+    `{current, total, progress}`; the final return value lands under
+    SUCCESS.
+    """
+
+    def _report(current: int, total: int) -> None:
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "current": current,
+                "total": total,
+                "progress": (current / total) if total else 1.0,
+            },
+        )
+
+    from .models import ParametricStudy
+
+    task_id = str(self.request.id or "")
+    with transaction.atomic():
+        locked = ParametricStudy.objects.select_for_update().get(pk=study_id)
+        if (
+            not task_id
+            or locked.fractal_estimators_task_id != task_id
+            or locked.fractal_estimators_task_state != "dispatched"
+        ):
+            raise Ignore()
+        locked.fractal_estimators_task_state = "running"
+        locked.fractal_estimators_task_reserved_at = timezone.now()
+        locked.save(
+            update_fields=[
+                "fractal_estimators_task_state",
+                "fractal_estimators_task_reserved_at",
+            ]
+        )
+
+    result = run_fractal_estimators_for_study(study_id, names, force, progress_cb=_report)
+    _finish_fractal_estimators_claim(study_id, task_id)
+    return result
+
+
+def _bury_fractal_estimators_claim_on_revoked(
+    sender: Any = None,
+    request: Any = None,
+    terminated: bool = False,
+    signum: Any = None,
+    expired: bool = False,
+    **kwargs: Any,
+) -> None:
+    """A revoke of a queued or running delivery buries its claim, scoped by task name."""
+    if getattr(sender, "name", None) != run_fractal_estimators_async.name:
+        return
+    try:
+        context = request or {}
+        _bury_fractal_estimators_claim(
+            context.get("id"),
+            context.get("args") or (),
+            expected_states=("dispatched", "running"),
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("fractal-estimators revocation burial failed", exc_info=True)
+
+
+task_revoked.connect(_bury_fractal_estimators_claim_on_revoked)
 
 
 def fit_power_law_rg(

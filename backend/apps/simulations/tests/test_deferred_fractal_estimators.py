@@ -1,19 +1,22 @@
 """#511: a study's fractal estimators run after the fact.
 
-The loop (`run_fractal_estimators_for_study`); the Celery task and its own
-claim arrive in the next slice.
+The loop (`run_fractal_estimators_for_study`), the Celery task's own claim
+(`fractal_estimators_task_*`, never the box-counting fields) and its
+burial on failure or revocation.
 """
 
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
 import aglogen_core
 import numpy as np
 import pytest
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Ignore, SoftTimeLimitExceeded
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.projects.models import Project
@@ -23,7 +26,10 @@ from apps.simulations.services.fractal_estimators import (
     compute_selected_estimators,
     geometry_centers,
 )
-from apps.simulations.tasks import run_fractal_estimators_for_study
+from apps.simulations.tasks import (
+    run_fractal_estimators_async,
+    run_fractal_estimators_for_study,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -181,6 +187,131 @@ def test_progress_is_reported_after_each_simulation(study: ParametricStudy) -> N
     )
 
     assert seen == [(1, 2), (2, 2)]
+
+
+# ── Worker claim (S5) ──────────────────────────────────────────────────
+
+
+def _claim(study: ParametricStudy, task_id: str, state: str) -> None:
+    ParametricStudy.objects.filter(pk=study.pk).update(
+        fractal_estimators_task_id=task_id,
+        fractal_estimators_task_state=state,
+        fractal_estimators_task_payload={"estimators": ["sandbox"], "force": False},
+        fractal_estimators_task_reserved_at=timezone.now(),
+    )
+
+
+def _run_worker(study: ParametricStudy, task_id: str) -> Any:
+    run_fractal_estimators_async.push_request(id=task_id)
+    try:
+        with patch.object(run_fractal_estimators_async, "update_state"):
+            return run_fractal_estimators_async.run(str(study.id), ["sandbox"], False)
+    finally:
+        run_fractal_estimators_async.pop_request()
+
+
+def test_the_worker_runs_its_own_dispatched_claim_and_finishes_it(
+    study: ParametricStudy,
+) -> None:
+    sim = _add_sim(study)
+    _claim(study, "fe-1", "dispatched")
+
+    result = _run_worker(study, "fe-1")
+
+    study.refresh_from_db()
+    assert result["processed"] == 1
+    assert study.fractal_estimators_task_state == "finished"
+    assert study.fractal_estimators_task_reserved_at is None
+    assert "sandbox" in _metrics(sim)["fractal_estimators"]
+
+
+@pytest.mark.parametrize(
+    ("row_id", "row_state"),
+    [("other", "dispatched"), ("fe-1", "cancelled"), ("fe-1", "running"), ("", "")],
+    ids=["superseded", "cancelled", "already-running", "no-claim"],
+)
+def test_the_worker_ignores_a_delivery_it_does_not_own(
+    study: ParametricStudy, row_id: str, row_state: str
+) -> None:
+    sim = _add_sim(study)
+    _claim(study, row_id, row_state)
+
+    with pytest.raises(Ignore):
+        _run_worker(study, "fe-1")
+
+    assert "fractal_estimators" not in _metrics(sim)
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == row_state
+
+
+def test_a_finish_never_resurrects_a_cancelled_claim(study: ParametricStudy) -> None:
+    _claim(study, "fe-1", "cancelled")
+
+    tasks._finish_fractal_estimators_claim(str(study.id), "fe-1")
+
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == "cancelled"
+
+
+def test_a_failure_buries_only_its_own_running_claim(study: ParametricStudy) -> None:
+    _claim(study, "fe-1", "running")
+    run_fractal_estimators_async.on_failure(
+        RuntimeError("boom"), "fe-1", (str(study.id), ["sandbox"], False), {}, None
+    )
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == "failed"
+
+    _claim(study, "fe-2", "running")
+    run_fractal_estimators_async.on_failure(
+        RuntimeError("boom"), "fe-1", (str(study.id), ["sandbox"], False), {}, None
+    )
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == "running"
+
+
+@pytest.mark.parametrize("state", ["dispatched", "running"])
+def test_a_revocation_buries_the_claim(study: ParametricStudy, state: str) -> None:
+    _claim(study, "fe-1", state)
+
+    tasks._bury_fractal_estimators_claim_on_revoked(
+        sender=run_fractal_estimators_async,
+        request={"id": "fe-1", "args": (str(study.id), ["sandbox"], False)},
+    )
+
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == "failed"
+
+
+def test_a_box_counting_revocation_leaves_the_estimators_claim(
+    study: ParametricStudy,
+) -> None:
+    _claim(study, "fe-1", "running")
+
+    tasks._bury_fractal_estimators_claim_on_revoked(
+        sender=tasks.run_box_counting_async,
+        request={"id": "fe-1", "args": (str(study.id), 100, 18, False, False)},
+    )
+
+    study.refresh_from_db()
+    assert study.fractal_estimators_task_state == "running"
+
+
+def test_the_estimators_claim_never_touches_the_box_counting_claim(
+    study: ParametricStudy,
+) -> None:
+    _add_sim(study)
+    ParametricStudy.objects.filter(pk=study.pk).update(
+        box_counting_task_id="bc-1",
+        box_counting_task_state="running",
+        box_counting_task_reserved_at=timezone.now() - timedelta(seconds=5),
+    )
+    _claim(study, "fe-1", "dispatched")
+
+    _run_worker(study, "fe-1")
+
+    study.refresh_from_db()
+    assert (study.box_counting_task_id, study.box_counting_task_state) == ("bc-1", "running")
+    assert study.fractal_estimators_task_state == "finished"
 
 
 # ── Judgment day (#511): box counting no longer erases the estimators ──
