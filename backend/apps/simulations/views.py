@@ -3297,6 +3297,126 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    # ── #511: deferred fractal estimators ──────────────────────────────
+    #
+    # A lightweight claim of its own (`fractal_estimators_task_*`), never
+    # the box-counting one, so both runs can be in flight at once. The row
+    # is the only authority: admission and cancel decide under
+    # `select_for_update`; a claim past its lease is superseded.
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-fractal-estimators"
+    )
+    def run_fractal_estimators(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Compute the study's 3D estimators after the fact (#511).
+
+        Body: `{"estimators": [...], "force": false}`. Names are validated
+        as the study field's (#510). A simulation is skipped when every
+        asked estimator is already stored, unless `force`. Work set ≤ 30 →
+        200 with the summary; > 30 → 202 with a Celery task id.
+        """
+        from .services.fractal_estimators import (
+            ESTIMATOR_NAMES,
+            validate_estimator_names,
+        )
+        from .tasks import (
+            BC_ASYNC_THRESHOLD,
+            run_fractal_estimators_async,
+            run_fractal_estimators_for_study,
+        )
+
+        study = self.get_object()
+        body = request.data if isinstance(request.data, dict) else {}
+
+        raw_force = body.get("force", False)
+        if raw_force is not None and not isinstance(raw_force, bool):
+            return Response(
+                {"error": "force must be a boolean"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        force = bool(raw_force)
+        try:
+            names = validate_estimator_names(body.get("estimators", []))
+        except ValueError as exc:
+            # The shared validator names the study field; this body calls it
+            # `estimators`.
+            message = str(exc).replace("fractal_estimators must", "estimators must")
+            return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+        # Storage order, whatever order the request used.
+        names = [name for name in ESTIMATOR_NAMES if name in names]
+        if not names:
+            return Response(
+                {"error": "estimators must name at least one fractal estimator"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        total = study.simulations.filter(
+            status="completed", geometry__isnull=False
+        ).count()
+        task_id = ""
+        with transaction.atomic():
+            locked = ParametricStudy.objects.select_for_update().get(pk=study.pk)
+            if _fe_claim_is_live(locked, timezone.now()):
+                return Response(
+                    {
+                        "detail": "A fractal-estimators run is already in flight for this study",
+                        "task_id": locked.fractal_estimators_task_id,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if total > BC_ASYNC_THRESHOLD:
+                task_id = str(uuid.uuid4())
+                locked.fractal_estimators_task_id = task_id
+                locked.fractal_estimators_task_state = "dispatched"
+                locked.fractal_estimators_task_payload = {
+                    "estimators": names,
+                    "force": force,
+                    "total": total,
+                }
+                locked.fractal_estimators_task_reserved_at = timezone.now()
+                locked.save(update_fields=_FE_CLAIM_FIELDS)
+
+        if not task_id:
+            results = run_fractal_estimators_for_study(str(study.id), names, force)
+            return Response(
+                {
+                    "status": "completed",
+                    "message": f"Fractal estimators completed: {results['processed']} processed, "
+                    f"{results['skipped']} skipped (already done), {results['failed']} failed",
+                    "results": results,
+                }
+            )
+
+        try:
+            run_fractal_estimators_async.apply_async(
+                args=(str(study.id), names, force),
+                task_id=task_id,
+                expires=_FE_QUEUE_MAX_AGE_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - any broker error must release the study
+            logger.warning("fractal-estimators dispatch failed", exc_info=True)
+            ParametricStudy.objects.filter(
+                pk=study.pk,
+                fractal_estimators_task_id=task_id,
+                fractal_estimators_task_state="dispatched",
+            ).update(
+                fractal_estimators_task_state="failed",
+                fractal_estimators_task_reserved_at=None,
+            )
+            return Response(
+                {"error": "Could not dispatch the fractal-estimators run"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(
+            {"task_id": task_id, "total": total},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
     @action(detail=True, methods=["post"], url_path="export-projections")
     def export_projections(self, request: Request, pk=None, **kwargs) -> Response:
         """Batch export projections for multiple simulations in a study.
@@ -3367,6 +3487,35 @@ from rest_framework.decorators import api_view, permission_classes  # noqa: E402
 #: sole remaining marker read, for the pre-T18 deploy-window bridge) and is
 #: never written by a new dispatch; `_BC_OWNER_PREFIX` is the preserved
 #: status-ownership record read by `_bc_task_belongs_to_study` (R7).
+_FE_LIVE_STATES = ("dispatched", "running")
+_FE_QUEUE_MAX_AGE_SECONDS = 60 * 60
+_FE_GRACE_SECONDS = 5 * 60
+_FE_CLAIM_FIELDS = [
+    "fractal_estimators_task_id",
+    "fractal_estimators_task_state",
+    "fractal_estimators_task_payload",
+    "fractal_estimators_task_reserved_at",
+]
+
+
+def _fe_claim_is_live(study: ParametricStudy, now: Any) -> bool:
+    """A `dispatched` or `running` claim inside its lease (#511).
+
+    Queued: the message's own expiry plus a grace; running: the Celery hard
+    limit plus a grace. Past it, admission supersedes the claim.
+    """
+    if study.fractal_estimators_task_state not in _FE_LIVE_STATES:
+        return False
+    reserved = study.fractal_estimators_task_reserved_at
+    if reserved is None:
+        return False
+    if study.fractal_estimators_task_state == "dispatched":
+        lease = _FE_QUEUE_MAX_AGE_SECONDS + _FE_GRACE_SECONDS
+    else:
+        lease = int(settings.CELERY_TASK_TIME_LIMIT) + _FE_GRACE_SECONDS
+    return bool((now - reserved).total_seconds() < lease)
+
+
 _BC_INFLIGHT_PREFIX = "bc-inflight-"
 _BC_OWNER_PREFIX = "bc-owner-"
 _BC_QUEUE_MAX_AGE_SECONDS = 60 * 60
