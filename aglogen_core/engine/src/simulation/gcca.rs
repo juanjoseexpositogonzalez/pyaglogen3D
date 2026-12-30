@@ -636,6 +636,7 @@ pub fn run_gcca_internal(
         max_retries_per_merge: 0,
         dpo_used: None,
         target_kf_used: None,
+        target_df_used: None,
         // Operation budget applies only to Tunable CC.
         budget_exhausted: false,
         operations_used: 0,
