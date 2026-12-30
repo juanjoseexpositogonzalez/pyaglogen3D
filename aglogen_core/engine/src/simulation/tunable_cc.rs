@@ -193,7 +193,7 @@ const PC_SEED_RNG_SALT: u64 = 0x5a7d_3f1e_8b2c_9604;
 use crate::common::geometry::{Sphere, Vector3};
 use crate::common::rng::{create_rng, random_point_on_sphere};
 
-use super::dpo_distribution::{DpoDistribution, TargetKfDistribution};
+use super::dpo_distribution::{DpoDistribution, TargetDfDistribution, TargetKfDistribution};
 use super::metrics::{
     calculate_coordination, calculate_inertia_tensor, calculate_porosity,
     calculate_radius_of_gyration,
@@ -281,6 +281,15 @@ pub struct TunableCcParams {
     /// Default: `Fixed(1.3)` — matches legacy scalar `target_kf`.
     /// See R11 in the parametric-values-dpo-and-kf delta spec.
     pub target_kf_distribution: TargetKfDistribution,
+    /// #517: distribution for the target fractal dimension (`target_df`).
+    ///
+    /// `None` means `Fixed { value: target_df }` — the scalar stays the single
+    /// source of a deterministic Df, so a caller that only sets `target_df` keeps
+    /// today's behavior. Sampled once per run, after `target_kf`; the sampled
+    /// value replaces `target_df` for the whole run (the #513 tip-to-tip gate and
+    /// the low-Df and high-Df corrections included) and is reported as
+    /// `target_df_used`.
+    pub target_df_distribution: Option<TargetDfDistribution>,
     /// #460: per-primary size distribution (engine units, radius ~1.0).
     /// `None` = legacy path (radius_min/max, or the PYA-15 per-run
     /// `dpo_distribution` override). `Some` = per-primary sampling (real
@@ -309,6 +318,7 @@ impl Default for TunableCcParams {
             sintering: SinteringDistribution::default(),
             dpo_distribution: DpoDistribution::default(),
             target_kf_distribution: TargetKfDistribution::default(),
+            target_df_distribution: None,
             primary_size: None,
         }
     }
@@ -1460,6 +1470,9 @@ pub fn run_tunable_cc_internal(
     // this, so the sampler's empty ranges use it instead of crashing.
     params.dpo_distribution.validate()?;
     params.target_kf_distribution.validate()?;
+    if let Some(dist) = &params.target_df_distribution {
+        dist.validate()?;
+    }
     // #460 (JD460-A-004): same convention as the PYA-15 distributions —
     // a Rust-side caller gets a readable Err, not a deep gen_range panic
     // (#292 class). The Python surface validates in parse_primary_size.
@@ -1479,6 +1492,12 @@ pub fn run_tunable_cc_internal(
         None => params.dpo_distribution.sample(&mut rng),
     };
     let target_kf_used = params.target_kf_distribution.sample(&mut rng);
+    // #517: Df is sampled after kf, so adding a Df distribution never moves the
+    // kf sample of a seed. `None` (= Fixed) draws nothing.
+    let target_df_used = match &params.target_df_distribution {
+        Some(dist) => dist.sample(&mut rng),
+        None => params.target_df,
+    };
 
     // Build effective params: override radius_min/radius_max (monodisperse
     // per run — both set to sampled dpo) and target_kf with sampled values.
@@ -1487,6 +1506,7 @@ pub fn run_tunable_cc_internal(
     let params = if params.primary_size.is_some() {
         TunableCcParams {
             target_kf: target_kf_used,
+            target_df: target_df_used,
             ..params
         }
     } else {
@@ -1494,6 +1514,7 @@ pub fn run_tunable_cc_internal(
             radius_min: dpo_used,
             radius_max: dpo_used, // monodisperse per run
             target_kf: target_kf_used,
+            target_df: target_df_used,
             ..params
         }
     };
@@ -2244,6 +2265,7 @@ pub fn run_tunable_cc_internal(
         max_retries_per_merge,
         dpo_used: Some(dpo_used),
         target_kf_used: Some(target_kf_used),
+        target_df_used: Some(target_df_used),
         merge_trace,
         primary_size_input: params
             .primary_size
@@ -5140,6 +5162,168 @@ mod tests {
             }
             _ => panic!("Expected Uniform variant"),
         }
+    }
+
+    // ---------------------------------------------------------------
+    // #517: target_df_distribution (S1)
+    // ---------------------------------------------------------------
+
+    /// #517 S1 — the default is `None`, read as `Fixed { value: target_df }`.
+    #[test]
+    fn test_517_default_target_df_distribution_is_fixed_at_target_df() {
+        let params = TunableCcParams::default();
+        assert!(params.target_df_distribution.is_none());
+        let result = run_tunable_cc_internal(
+            TunableCcParams {
+                n_particles: 10,
+                target_df: 2.1,
+                ..Default::default()
+            },
+            42,
+            None,
+        )
+        .expect("tunable_cc should run for a valid payload");
+        assert_eq!(result.target_df_used, Some(2.1));
+    }
+
+    /// #517 S1 — `Fixed` consumes no random numbers: an explicit `Fixed` at
+    /// `target_df` gives byte-identical output to the run without the field.
+    #[test]
+    fn test_517_fixed_df_is_byte_identical_to_the_run_without_the_field() {
+        use crate::simulation::dpo_distribution::{TargetDfDistribution, TargetKfDistribution};
+        for (target_df, kf_dist) in [
+            (1.8, TargetKfDistribution::default()),
+            (1.4, TargetKfDistribution::Uniform { min: 1.1, max: 1.5 }),
+            (
+                2.7,
+                TargetKfDistribution::Normal {
+                    mean: 1.3,
+                    std: 0.05,
+                },
+            ),
+        ] {
+            let without = TunableCcParams {
+                n_particles: 20,
+                target_df,
+                target_kf_distribution: kf_dist,
+                ..Default::default()
+            };
+            let with = TunableCcParams {
+                target_df_distribution: Some(TargetDfDistribution::Fixed { value: target_df }),
+                ..without.clone()
+            };
+            let r0 = run_tunable_cc_internal(without, 7, None).expect("valid payload");
+            let r1 = run_tunable_cc_internal(with, 7, None).expect("valid payload");
+            assert_eq!(
+                r0.coordinates, r1.coordinates,
+                "Df {target_df}: coordinates differ"
+            );
+            assert_eq!(r0.radii, r1.radii);
+            assert_eq!(
+                r0.fractal_dimension.to_bits(),
+                r1.fractal_dimension.to_bits(),
+                "Df {target_df}: fractal_dimension differs"
+            );
+            assert_eq!(r0.prefactor.to_bits(), r1.prefactor.to_bits());
+            assert_eq!(r0.target_kf_used, r1.target_kf_used);
+            assert_eq!(r0.target_df_used, Some(target_df));
+            assert_eq!(r1.target_df_used, Some(target_df));
+        }
+    }
+
+    /// #517 S1 «lee el valor muestreado» — when the scalar `target_df` and the
+    /// distribution disagree, the run follows the distribution: a `Fixed` at 1.2
+    /// beside a scalar 2.9 is byte-identical to a plain scalar 1.2 run.
+    #[test]
+    fn test_517_run_reads_the_sampled_df_not_the_scalar() {
+        use crate::simulation::dpo_distribution::TargetDfDistribution;
+        let scalar_only = TunableCcParams {
+            n_particles: 20,
+            target_df: 1.2,
+            ..Default::default()
+        };
+        let disagreeing = TunableCcParams {
+            target_df: 2.9,
+            target_df_distribution: Some(TargetDfDistribution::Fixed { value: 1.2 }),
+            ..scalar_only.clone()
+        };
+        let r0 = run_tunable_cc_internal(scalar_only, 7, None).expect("valid payload");
+        let r1 = run_tunable_cc_internal(disagreeing, 7, None).expect("valid payload");
+        assert_eq!(r0.coordinates, r1.coordinates, "coordinates differ");
+        assert_eq!(r0.radii, r1.radii);
+        assert_eq!(
+            r0.fractal_dimension.to_bits(),
+            r1.fractal_dimension.to_bits()
+        );
+        assert_eq!(r0.prefactor.to_bits(), r1.prefactor.to_bits());
+        assert_eq!(r1.target_df_used, Some(1.2));
+    }
+
+    /// #517 S1 — `Uniform{1.1, 1.3}` yields `target_df_used` inside the range,
+    /// and reproducible per seed.
+    #[test]
+    fn test_517_uniform_df_is_in_range_and_reproducible_per_seed() {
+        use crate::simulation::dpo_distribution::TargetDfDistribution;
+        let make = || TunableCcParams {
+            n_particles: 10,
+            target_df: 1.8,
+            target_df_distribution: Some(TargetDfDistribution::Uniform { min: 1.1, max: 1.3 }),
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        for seed in 0..10 {
+            let r1 = run_tunable_cc_internal(make(), seed, None).expect("valid payload");
+            let r2 = run_tunable_cc_internal(make(), seed, None).expect("valid payload");
+            let df = r1
+                .target_df_used
+                .expect("tunable_cc reports target_df_used");
+            assert!(
+                (1.1..=1.3).contains(&df),
+                "seed {seed}: target_df_used={df}"
+            );
+            assert_eq!(r1.target_df_used, r2.target_df_used, "seed {seed}");
+            assert_eq!(r1.coordinates, r2.coordinates, "seed {seed}");
+            seen.push(df);
+        }
+        assert!(
+            seen.windows(2).any(|w| w[0] != w[1]),
+            "Uniform must actually sample: {seen:?}"
+        );
+    }
+
+    /// #517 S1 — Df is sampled after kf: adding a Df distribution leaves the
+    /// kf sample of the same seed untouched.
+    #[test]
+    fn test_517_df_is_sampled_after_kf() {
+        use crate::simulation::dpo_distribution::{TargetDfDistribution, TargetKfDistribution};
+        let base = TunableCcParams {
+            n_particles: 10,
+            target_kf_distribution: TargetKfDistribution::Uniform { min: 1.1, max: 1.5 },
+            ..Default::default()
+        };
+        let with_df = TunableCcParams {
+            target_df_distribution: Some(TargetDfDistribution::Uniform { min: 1.6, max: 2.0 }),
+            ..base.clone()
+        };
+        let r0 = run_tunable_cc_internal(base, 3, None).expect("valid payload");
+        let r1 = run_tunable_cc_internal(with_df, 3, None).expect("valid payload");
+        assert_eq!(r0.target_kf_used, r1.target_kf_used);
+    }
+
+    /// #517 S1 — an invalid distribution is rejected with an error naming it.
+    #[test]
+    fn test_517_invalid_df_distribution_is_rejected() {
+        use crate::simulation::dpo_distribution::TargetDfDistribution;
+        let params = TunableCcParams {
+            n_particles: 10,
+            target_df_distribution: Some(TargetDfDistribution::Uniform { min: 2.0, max: 1.5 }),
+            ..Default::default()
+        };
+        let err = match run_tunable_cc_internal(params, 1, None) {
+            Ok(_) => panic!("empty range must fail"),
+            Err(e) => e,
+        };
+        assert!(err.contains("target_df_distribution"), "{err}");
     }
 
     /// T2.3 — End-to-end smoke: moderate Df with sintering produces valid

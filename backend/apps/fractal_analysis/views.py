@@ -659,6 +659,8 @@ def _run_batch_sync(
     scientific_png_list: list[bytes | None] | None = None,
     input_variants: list[str] | None = None,
     origin: str = "external",
+    projection_mode: str = "",
+    projection_config: dict[str, object] | None = None,
 ) -> dict:
     """Sync execution of a FRAKTAL batch (N ≤ 30).
 
@@ -708,6 +710,8 @@ def _run_batch_sync(
             sim_id=sim_id,
             original_zip_filename=zip_filename,
             origin=origin,
+            projection_mode=projection_mode,
+            projection_config=projection_config,
         )
         png_list = _images_to_png_bytes(images)
         persist_batch_results(

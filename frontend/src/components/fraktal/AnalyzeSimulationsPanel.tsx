@@ -69,6 +69,9 @@ export function AnalyzeSimulationsPanel({
   const [progress, setProgress] = useState({ current: 0, total: 0 })
   const [outcome, setOutcome] = useState<AnalyzeSimulationsOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // #512: the whole study ("all"), skipping what is analyzed unless forced.
+  const [wholeStudy, setWholeStudy] = useState(false)
+  const [force, setForce] = useState(false)
 
   // JD-A-001: selection must never survive a study change or a pruned list —
   // a stale id would make the POST fail with "do not belong to study".
@@ -165,29 +168,34 @@ export function AnalyzeSimulationsPanel({
     return azimuths * rings
   }, [mode, gridBy, nAz, nEl, azStep, elStep, fibN, safeInt])
   const totalImages = viewCount * selectedCount
-  const capError =
-    selectedCount > 50
+  // With the whole study the backend resolves and caps the work itself.
+  const capError = wholeStudy
+    ? null
+    : selectedCount > 50
       ? 'Maximum 50 simulations per job'
       : totalImages > 2000
         ? `Too many projections requested (${totalImages} > 2000)`
         : null
 
   const handleRun = useCallback(async () => {
-    if (selectedCount === 0 || running) return
+    if ((!wholeStudy && selectedCount === 0) || running) return
     setRunning(true)
     setError(null)
     setOutcome(null)
-    setProgress({ current: 0, total: selectedCount })
+    setProgress({ current: 0, total: wholeStudy ? 0 : selectedCount })
     const controller = new AbortController()
     abortRef.current = controller
 
     try {
       const response = await triggerAnalyzeSimulations(projectId, studyId, {
-        simulation_ids: Array.from(selected),
+        simulation_ids: wholeStudy ? 'all' : Array.from(selected),
         mode,
         config: buildConfig(),
         algorithm,
+        ...(wholeStudy && force ? { force: true } : {}),
       })
+      const knownTotal = wholeStudy ? response.total_sims ?? 0 : selectedCount
+      setProgress({ current: 0, total: knownTotal })
 
       if (response.job_id) {
         const result = await pollAnalyzeSimulationsStatus(
@@ -195,12 +203,12 @@ export function AnalyzeSimulationsPanel({
           (_p, current, total) =>
             // The status endpoint reports total 0 while the task is PENDING;
             // keep the client-known total so the UI never reads "0 of 0".
-            setProgress({ current, total: total > 0 ? total : selectedCount }),
+            setProgress({ current, total: total > 0 ? total : knownTotal }),
           2000,
           60 * 60 * 1000,
           controller.signal
         )
-        setOutcome(result)
+        setOutcome({ ...result, skipped: response.skipped })
       } else {
         // 200 synchronous fallback (broker down, small payload)
         setOutcome({ ...(response as AnalyzeSimulationsOutcome), status: 'done' })
@@ -211,7 +219,7 @@ export function AnalyzeSimulationsPanel({
     } finally {
       if (!controller.signal.aborted) setRunning(false)
     }
-  }, [algorithm, buildConfig, mode, projectId, running, selected, selectedCount, studyId])
+  }, [algorithm, buildConfig, force, mode, projectId, running, selected, selectedCount, studyId, wholeStudy])
 
   return (
     <Panel
@@ -244,6 +252,25 @@ export function AnalyzeSimulationsPanel({
           <p className="text-xs text-ink-muted">
             {selectedCount} of {simulations.length} selected
           </p>
+          {/* #512: the whole study, resolved by the backend */}
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={wholeStudy}
+              onCheckedChange={(checked) => setWholeStudy(checked === true)}
+              aria-label="Every completed simulation of the study"
+            />
+            Every completed simulation of the study
+          </label>
+          {wholeStudy && (
+            <label className="flex items-center gap-2 pl-6 text-sm">
+              <Checkbox
+                checked={force}
+                onCheckedChange={(checked) => setForce(checked === true)}
+                aria-label="Re-analyze simulations already analyzed with this configuration"
+              />
+              Re-analyze simulations already analyzed with this configuration
+            </label>
+          )}
         </div>
 
         <div className="space-y-1">
@@ -413,6 +440,11 @@ export function AnalyzeSimulationsPanel({
               tone={outcome.failed_sims && outcome.failed_sims.length > 0 ? 'warning' : 'success'}
               title={`${outcome.batches?.length ?? 0} batch${(outcome.batches?.length ?? 0) === 1 ? '' : 'es'} created`}
             />
+            {outcome.skipped !== undefined && (
+              <p className="text-sm text-muted-foreground">
+                {outcome.skipped} skipped (already analyzed)
+              </p>
+            )}
             <ul className="space-y-1 text-sm">
               {(outcome.batches ?? []).map((b) =>
                 b.batch_id ? (
@@ -446,7 +478,7 @@ export function AnalyzeSimulationsPanel({
 
         <Button
           onClick={handleRun}
-          disabled={selectedCount === 0 || running || capError !== null}
+          disabled={(!wholeStudy && selectedCount === 0) || running || capError !== null}
           className="w-full"
         >
           {running ? (

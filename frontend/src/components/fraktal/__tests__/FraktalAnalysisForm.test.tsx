@@ -311,7 +311,7 @@ describe('<FraktalAnalysisForm /> — behaviour that the migration must not chan
     expect(payload.m_exponent).toBe(1)
   })
 
-  it('falls back to 512 when the resolution field is left empty', async () => {
+  it('refuses the submit when the resolution field is left empty (#517)', () => {
     const onSubmit = vi.fn()
     render(
       <FraktalAnalysisForm
@@ -333,19 +333,16 @@ describe('<FraktalAnalysisForm /> — behaviour that the migration must not chan
     fireEvent.change(screen.getByRole('combobox', { name: 'Select Simulation' }), {
       target: { value: 'sim-1' },
     })
-    // An empty box parses to NaN, and `parseInt(x) || 512` is what turns that
-    // into a resolution the engine accepts instead of a NaN on the wire.
+    // An empty box used to become 512 through `parseInt(x) || 512`. #517 (S4):
+    // it stays empty and blocks the submit instead, so neither a NaN nor a
+    // number nobody typed reaches the wire.
     fireEvent.change(screen.getByLabelText('Resolution (px)'), {
       target: { value: '' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Run FRAKTAL Analysis' }))
 
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(onSubmit.mock.calls[0][0].projection_params).toEqual({
-      azimuth: 0,
-      elevation: 0,
-      resolution: 512,
-    })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(document.getElementById('resolution-error')?.textContent).toMatch(/required/i)
   })
 
   it('sends no simulation id when the source returns to an upload', async () => {

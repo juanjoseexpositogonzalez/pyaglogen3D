@@ -161,6 +161,16 @@ class ParametricStudy(models.Model):
             "'ph0', 'ahlfors', 'sandbox', 'correlation', 'lacunarity'"
         ),
     )
+    # #512: FRAKTAL queued after each simulation completes.
+    fraktal_config = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "FRAKTAL analysis queued after each simulation: "
+            "{algorithm, mode, config}, or null for none"
+        ),
+    )
     box_counting_task_id = models.CharField(
         max_length=255,
         default="",
@@ -186,6 +196,34 @@ class ParametricStudy(models.Model):
         blank=True,
         editable=False,
         help_text="Internal publisher lease timestamp for async box-counting",
+    )
+    # #511: the deferred fractal-estimators run keeps its own claim, so it
+    # and a box-counting run can be in flight at once without sharing state.
+    fractal_estimators_task_id = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        editable=False,
+        help_text="Internal task id for a deferred fractal-estimators run",
+    )
+    fractal_estimators_task_state = models.CharField(
+        max_length=20,
+        default="",
+        blank=True,
+        editable=False,
+        help_text="Internal deferred fractal-estimators run state",
+    )
+    fractal_estimators_task_payload = models.JSONField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Internal payload of the deferred fractal-estimators run",
+    )
+    fractal_estimators_task_reserved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Internal lease timestamp of the deferred fractal-estimators run",
     )
     simulations = models.ManyToManyField(
         Simulation,

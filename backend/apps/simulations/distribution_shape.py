@@ -222,3 +222,35 @@ def check_algorithm_scope(
         f"{', '.join(declared)} is only consumed by {permitted}; "
         f"{algorithm!r} ignores it, so the simulation would run at the engine default"
     )
+
+
+#: The Df window `tunable_cc` accepts for its scalar `target_df` (#232). A Df
+#: distribution (#517) is held to the same window, so a distribution cannot
+#: send the engine a Df the scalar would have refused.
+DF_RANGE: tuple[float, float] = (1.0, 3.0)
+
+
+def validate_df_support(config: Mapping[str, Any]) -> None:
+    """Raise `ValueError` unless every Df the distribution can draw is in `DF_RANGE`.
+
+    Call after `validate_shape`, which guarantees the fields are finite numbers.
+    The engine truncates a normal at mean ± 3σ, so that whole support must fit:
+    the same truncation the form's dimer gates read (#517).
+    """
+    low, high = DF_RANGE
+    mode = config["mode"]
+    if mode == "fixed":
+        support = (float(config["value"]), float(config["value"]))
+    elif mode == "uniform":
+        support = (float(config["min"]), float(config["max"]))
+    else:
+        mean, std = float(config["mean"]), float(config["std"])
+        support = (mean - 3.0 * std, mean + 3.0 * std)
+    if support[0] < low or support[1] > high:
+        if mode == "normal":
+            detail = f"mean ± 3·std spans [{support[0]:g}, {support[1]:g}]"
+        elif mode == "uniform":
+            detail = f"got [{support[0]:g}, {support[1]:g}]"
+        else:
+            detail = f"got {support[0]:g}"
+        raise ValueError(f"Df must stay between {low:g} and {high:g}; {detail}")

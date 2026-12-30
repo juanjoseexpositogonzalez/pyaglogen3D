@@ -174,6 +174,11 @@ pub struct SimulationResult {
     /// `Some(v)` for CC-tunable (sampled from `target_kf_distribution`);
     /// `None` for algorithms without kf distribution support.
     pub target_kf_used: Option<f64>,
+    /// Effective target fractal dimension used in this run (#517).
+    /// `Some(v)` for CC-tunable (sampled from `target_df_distribution`, or
+    /// `target_df` itself when the distribution is absent); `None` for
+    /// algorithms without Df distribution support.
+    pub target_df_used: Option<f64>,
     // Per-merge diagnostic trace (R16 — cc-tunable-merge-trace / PYA-14)
     /// Per-step merge diagnostic records. One entry per successful merge
     /// (tunable OR ballistic fallback). Non-CC algorithms emit `Vec::new()`.
@@ -241,6 +246,7 @@ mod tests {
             max_retries_per_merge: 0,
             dpo_used: None,
             target_kf_used: None,
+            target_df_used: None,
             merge_trace: Vec::new(),
             primary_size_input: None,
             dpo_input: None,
@@ -358,6 +364,7 @@ mod tests {
             max_retries_per_merge: 10,
             dpo_used: None,
             target_kf_used: None,
+            target_df_used: None,
             merge_trace: Vec::new(),
             primary_size_input: None,
             dpo_input: None,

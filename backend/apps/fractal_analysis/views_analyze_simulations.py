@@ -148,30 +148,44 @@ def analyze_simulations_view(
         return Response({"detail": "Study not found"}, status=status.HTTP_404_NOT_FOUND)
 
     raw_ids = request.data.get("simulation_ids")
-    if not isinstance(raw_ids, list) or not raw_ids:
+    # #512: "all" = every completed simulation of the study, resolved below.
+    whole_study = raw_ids == "all"
+    if not whole_study and (not isinstance(raw_ids, list) or not raw_ids):
         return Response(
             {"detail": "simulation_ids must be a non-empty list"},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    # #512: `force: false` skips simulations already analyzed with the same
+    # configuration. It is the default for "all"; an explicit list keeps the
+    # #456 behaviour unless `force` is sent.
+    raw_force = request.data.get("force")
+    if raw_force is not None and not isinstance(raw_force, bool):
+        return Response(
+            {"detail": "force must be a boolean"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    skip_done = raw_force is False or (raw_force is None and whole_study)
     # Preserve order, drop duplicates.
     sim_ids: list[str] = []
-    for sid in raw_ids:
-        text = str(sid)
-        if text not in sim_ids:
-            sim_ids.append(text)
-    if len(sim_ids) > MAX_SIMULATIONS:
-        return Response(
-            {"detail": f"Maximum {MAX_SIMULATIONS} simulations per job"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    if not whole_study:
+        assert isinstance(raw_ids, list)
+        for sid in raw_ids:
+            text = str(sid)
+            if text not in sim_ids:
+                sim_ids.append(text)
+        if len(sim_ids) > MAX_SIMULATIONS:
+            return Response(
+                {"detail": f"Maximum {MAX_SIMULATIONS} simulations per job"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-    study_sim_ids = {str(s) for s in study.simulations.values_list("id", flat=True)}
-    foreign = [sid for sid in sim_ids if sid not in study_sim_ids]
-    if foreign:
-        return Response(
-            {"detail": f"Some simulation_ids do not belong to study {study.id}"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+        study_sim_ids = {str(s) for s in study.simulations.values_list("id", flat=True)}
+        foreign = [sid for sid in sim_ids if sid not in study_sim_ids]
+        if foreign:
+            return Response(
+                {"detail": f"Some simulation_ids do not belong to study {study.id}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
     mode = str(request.data.get("mode", "grid")).strip().lower()
     if mode not in VALID_MODES:
@@ -193,8 +207,59 @@ def analyze_simulations_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    total_images = _view_count(mode, config) * len(sim_ids)
-    if total_images > MAX_TOTAL_IMAGES:
+    if whole_study:
+        sim_ids = [
+            str(sid)
+            for sid in study.simulations.filter(
+                status=SimulationStatus.COMPLETED, geometry__isnull=False
+            )
+            .order_by("created_at")
+            .values_list("id", flat=True)
+        ]
+    skipped = 0
+    if skip_done:
+        from .services.simulation_batches import latest_finished_batches
+
+        done = {
+            str(sid)
+            for sid in latest_finished_batches(
+                sim_ids, algorithm=algorithm, mode=mode, config=config
+            )
+        }
+        skipped = sum(1 for sid in sim_ids if sid in done)
+        sim_ids = [sid for sid in sim_ids if sid not in done]
+    # The new key only appears in the new request shapes (S7: #456 unchanged).
+    new_shape = whole_study or raw_force is not None
+    extra: dict[str, Any] = {"skipped": skipped} if new_shape else {}
+    if not sim_ids:
+        return Response(
+            {
+                "status": "done",
+                "batches": [],
+                "failed_sims": [],
+                "total_sims": 0,
+                "successful_sims": 0,
+                "total_images": 0,
+                **extra,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    views = _view_count(mode, config)
+    total_images = views * len(sim_ids)
+    # #512: "all" is capped per simulation, like a study's fraktal_config;
+    # the task works through it in tandas.
+    if whole_study and views > MAX_TOTAL_IMAGES:
+        return Response(
+            {
+                "detail": (
+                    f"Too many projections per simulation ({views} > "
+                    f"{MAX_TOTAL_IMAGES})"
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not whole_study and total_images > MAX_TOTAL_IMAGES:
         return Response(
             {
                 "detail": (
@@ -205,14 +270,19 @@ def analyze_simulations_view(
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    sims = {str(s.id): s for s in Simulation.objects.filter(id__in=sim_ids)}
-    not_ready = [
-        sid
-        for sid in sim_ids
-        if sid not in sims
-        or sims[sid].status != SimulationStatus.COMPLETED
-        or sims[sid].geometry is None
-    ]
+    # "all" already holds only completed simulations with geometry; an
+    # explicit list is checked without loading the geometry blobs.
+    ready = (
+        set(sim_ids)
+        if whole_study
+        else {
+            str(sid)
+            for sid in Simulation.objects.filter(
+                id__in=sim_ids, status=SimulationStatus.COMPLETED, geometry__isnull=False
+            ).values_list("id", flat=True)
+        }
+    )
+    not_ready = [sid for sid in sim_ids if sid not in ready]
     if not_ready:
         return Response(
             {
@@ -247,6 +317,7 @@ def analyze_simulations_view(
                 "status": "queued",
                 "total_sims": len(sim_ids),
                 "total_images": total_images,
+                **extra,
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -282,4 +353,4 @@ def analyze_simulations_view(
                 {"detail": f"Batch analysis failed: {exc!s}"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response({"status": "done", **result}, status=status.HTTP_200_OK)
+        return Response({"status": "done", **result, **extra}, status=status.HTTP_200_OK)

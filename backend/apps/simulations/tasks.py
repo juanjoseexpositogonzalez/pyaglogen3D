@@ -22,6 +22,7 @@ from apps.simulations.services.params import (
 )
 
 from .param_policy import rotation_attempts
+from .services.fractal_estimators import compute_selected_estimators
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ def expand_distribution_kwargs(prefix: str, dist_config: dict | None) -> dict:
     """Expand a distribution config dict into engine keyword arguments.
 
     Args:
-        prefix: Parameter prefix — "dpo" or "kf"
+        prefix: Parameter prefix — "dpo", "kf" or "df"
         dist_config: Distribution config dict from parameters JSONField,
             or None for legacy scalar fallback.
 
@@ -1024,6 +1025,49 @@ def run_box_counting_if_configured(simulation_id: str) -> dict | None:
     return box_counting_results
 
 
+def run_fraktal_if_configured(simulation_id: str) -> int:
+    """#512: queue one FRAKTAL analysis per distinct study ``fraktal_config``.
+
+    Reuses the #472 single-simulation task, which renders the projections
+    and creates the simulation's ``FraktalBatch``. Nothing waits for it: the
+    simulation is already ``completed``, and a FRAKTAL failure stays with
+    its batch or its task. Returns the number of analyses queued; a broker
+    failure is logged and queues nothing.
+    """
+    from apps.fractal_analysis.tasks_analyze_simulations import (
+        analyze_projection_single_task,
+    )
+
+    from .models import Simulation
+
+    simulation = Simulation.objects.filter(id=simulation_id).first()
+    if simulation is None:
+        return 0
+    seen: list[dict[str, Any]] = []
+    queued = 0
+    for study in simulation.studies.filter(fraktal_config__isnull=False).select_related(
+        "project"
+    ).order_by("created_at"):
+        cfg = study.fraktal_config
+        if not isinstance(cfg, dict) or cfg in seen:
+            continue
+        seen.append(cfg)
+        try:
+            analyze_projection_single_task.delay(
+                str(simulation.id),
+                cfg["mode"],
+                cfg["config"],
+                cfg["algorithm"],
+                str(study.project_id),
+                str(study.project.owner_id),
+            )
+        except Exception as exc:  # noqa: BLE001 - a broker outage must not fail the run
+            logger.warning(f"Could not queue FRAKTAL for simulation {simulation_id}: {exc}")
+            continue
+        queued += 1
+    return queued
+
+
 def run_fractal_estimators_if_configured(
     simulation_id: str,
 ) -> dict[str, dict[str, Any]] | None:
@@ -1229,8 +1273,7 @@ def run_box_counting_for_study(
                 )
 
                 # Update metrics (legacy block byte-identical to pre-change)
-                metrics = sim.metrics or {}
-                metrics["box_counting"] = {
+                legacy_block = {
                     "dimension": float(bc_result.dimension),
                     "r_squared": float(bc_result.r_squared),
                     "std_error": float(bc_result.std_error),
@@ -1251,6 +1294,7 @@ def run_box_counting_for_study(
                         "precision": precision,
                     },
                 }
+                block = None
                 if windowed:
                     block = run_windowed_bc(
                         coords,
@@ -1260,11 +1304,20 @@ def run_box_counting_for_study(
                         bc_result.effective_levels,
                         bc_params,
                     )
-                    metrics["box_counting_windowed"] = block
                     if block["status"] == "insufficient_levels":
                         results["windowed_insufficient_levels"] += 1
                     elif block["status"] == "error":
                         results["windowed_errors"] += 1
+                # #511: re-read just before writing. The queryset was loaded
+                # when the loop started, and a deferred fractal-estimators
+                # run may have stored its blocks since; writing the stale
+                # dict back would erase them. Only the box-counting keys
+                # change here.
+                sim.refresh_from_db(fields=["metrics"])
+                metrics = sim.metrics or {}
+                metrics["box_counting"] = legacy_block
+                if block is not None:
+                    metrics["box_counting_windowed"] = block
                 elif force:
                     # JD-A-004: a forced legacy-only re-run must not leave a
                     # stale windowed block computed under earlier parameters
@@ -1596,6 +1649,219 @@ def _bury_box_counting_claim_on_revoked(
 
 
 task_revoked.connect(_bury_box_counting_claim_on_revoked)
+
+
+# ── #511: the study's fractal estimators, after the fact ───────────────
+#
+# A lightweight claim of its own (`fractal_estimators_task_*`): admission
+# in the view takes it under `select_for_update` as `dispatched`, the
+# worker moves it to `running` only when the delivery is the one the row
+# names, the end writes `finished` fenced on a live state, and a failure
+# or a revocation buries it as `failed`. An expired claim is superseded by
+# admission (lease in the view); no legacy adoption — these fields are new.
+
+
+def run_fractal_estimators_for_study(
+    study_id: str,
+    names: list[str],
+    force: bool,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    """Compute the asked estimators over a study's completed simulations.
+
+    The work set is the box-counting one: completed simulations with
+    geometry. A simulation is skipped when every asked estimator already
+    has a stored block (a stored refusal included), unless `force`. Only
+    the missing names are computed, with #510's function, and merged into
+    `metrics["fractal_estimators"]` so the blocks it does not recompute
+    survive.
+    """
+    from .models import ParametricStudy
+    from .services.fractal_estimators import ESTIMATOR_NAMES, geometry_centers
+
+    asked = [name for name in ESTIMATOR_NAMES if name in names]
+    study = ParametricStudy.objects.get(id=study_id)
+    simulations = study.simulations.filter(
+        status="completed",
+        geometry__isnull=False,
+    ).order_by("created_at")
+
+    total = simulations.count()
+    results: dict[str, Any] = {
+        "total": total,
+        "processed": 0,
+        "skipped": 0,
+        "failed": 0,
+        "errors": [],
+        "estimators": asked,
+    }
+
+    for current, sim in enumerate(simulations, start=1):
+        stored = (sim.metrics or {}).get("fractal_estimators") or {}
+        missing = asked if force else [name for name in asked if name not in stored]
+        if not missing:
+            results["skipped"] += 1
+        else:
+            try:
+                blocks = compute_selected_estimators(
+                    geometry_centers(bytes(sim.geometry or b"")), missing
+                )
+                # Re-read just before writing so a box-counting save made
+                # meanwhile survives, then merge name by name.
+                sim.refresh_from_db(fields=["metrics"])
+                metrics = sim.metrics or {}
+                merged = dict(metrics.get("fractal_estimators") or {})
+                merged.update(blocks)
+                metrics["fractal_estimators"] = {
+                    name: merged[name] for name in ESTIMATOR_NAMES if name in merged
+                }
+                sim.metrics = metrics
+                sim.save(update_fields=["metrics"])
+                results["processed"] += 1
+            except (KeyboardInterrupt, SystemExit, SoftTimeLimitExceeded):
+                raise
+            except BaseException as exc:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(f"Fractal estimators failed for simulation {sim.id}: {exc}")
+                results["failed"] += 1
+                results["errors"].append({"simulation_id": str(sim.id), "error": str(exc)})
+        if progress_cb is not None:
+            progress_cb(current, total)
+
+    return results
+
+
+def _bury_fractal_estimators_claim(
+    task_id: Any,
+    args: Any,
+    *,
+    expected_states: tuple[str, ...] = ("running",),
+) -> None:
+    """Write `failed` on this delivery's own claim only (pk + task id + state)."""
+    if not task_id or not args:
+        return
+    from .models import ParametricStudy
+
+    ParametricStudy.objects.filter(
+        pk=str(args[0]),
+        fractal_estimators_task_id=str(task_id),
+        fractal_estimators_task_state__in=expected_states,
+    ).update(
+        fractal_estimators_task_state="failed",
+        fractal_estimators_task_reserved_at=None,
+    )
+
+
+def _finish_fractal_estimators_claim(study_id: str, task_id: str) -> None:
+    """Write `finished`, fenced on a live state so a cancel's tombstone wins."""
+    from .models import ParametricStudy
+
+    ParametricStudy.objects.filter(
+        pk=study_id,
+        fractal_estimators_task_id=task_id,
+        fractal_estimators_task_state__in=("dispatched", "running"),
+    ).update(
+        fractal_estimators_task_state="finished",
+        fractal_estimators_task_reserved_at=None,
+    )
+
+
+class _FractalEstimatorsClaimBurialTask(Task):  # type: ignore[misc]
+    """Task base for `run_fractal_estimators_async`: bury the claim on failure."""
+
+    def on_failure(
+        self,
+        exc: BaseException,
+        task_id: str,
+        args: Any,
+        kwargs: Any,
+        einfo: Any,
+    ) -> None:
+        try:
+            _bury_fractal_estimators_claim(task_id, args)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "fractal-estimators claim burial failed for task %s",
+                task_id,
+                exc_info=True,
+            )
+
+
+@shared_task(  # type: ignore[untyped-decorator]
+    bind=True,
+    base=_FractalEstimatorsClaimBurialTask,
+    name="apps.simulations.tasks.run_fractal_estimators_async",
+)
+def run_fractal_estimators_async(
+    self: Any,
+    study_id: str,
+    names: list[str],
+    force: bool,
+) -> dict[str, Any]:
+    """Deferred fractal estimators for work sets above BC_ASYNC_THRESHOLD.
+
+    Progress goes to the Celery result backend as PROGRESS
+    `{current, total, progress}`; the final return value lands under
+    SUCCESS.
+    """
+
+    def _report(current: int, total: int) -> None:
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "current": current,
+                "total": total,
+                "progress": (current / total) if total else 1.0,
+            },
+        )
+
+    from .models import ParametricStudy
+
+    task_id = str(self.request.id or "")
+    with transaction.atomic():
+        locked = ParametricStudy.objects.select_for_update().get(pk=study_id)
+        if (
+            not task_id
+            or locked.fractal_estimators_task_id != task_id
+            or locked.fractal_estimators_task_state != "dispatched"
+        ):
+            raise Ignore()
+        locked.fractal_estimators_task_state = "running"
+        locked.fractal_estimators_task_reserved_at = timezone.now()
+        locked.save(
+            update_fields=[
+                "fractal_estimators_task_state",
+                "fractal_estimators_task_reserved_at",
+            ]
+        )
+
+    result = run_fractal_estimators_for_study(study_id, names, force, progress_cb=_report)
+    _finish_fractal_estimators_claim(study_id, task_id)
+    return result
+
+
+def _bury_fractal_estimators_claim_on_revoked(
+    sender: Any = None,
+    request: Any = None,
+    terminated: bool = False,
+    signum: Any = None,
+    expired: bool = False,
+    **kwargs: Any,
+) -> None:
+    """A revoke of a queued or running delivery buries its claim, scoped by task name."""
+    if getattr(sender, "name", None) != run_fractal_estimators_async.name:
+        return
+    try:
+        context = request or {}
+        _bury_fractal_estimators_claim(
+            context.get("id"),
+            context.get("args") or (),
+            expected_states=("dispatched", "running"),
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("fractal-estimators revocation burial failed", exc_info=True)
+
+
+task_revoked.connect(_bury_fractal_estimators_claim_on_revoked)
 
 
 def fit_power_law_rg(
@@ -2099,15 +2365,21 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             # `run_fracval` and `run_gcca` validate both.
             # `isinstance` first and bools refused: a list would raise inside the
             # comparison and `true` would pass as 1.0 (#231's class).
+            # #517: expanded first, like kf below. When a Df distribution is
+            # present the engine reads it, so the scalar check is skipped.
+            df_kwargs = expand_distribution_kwargs(
+                "df", params.get("target_df_distribution")
+            )
             target_df = params.get("target_df", 1.8)
-            if isinstance(target_df, bool) or not isinstance(
-                target_df, (int, float)
-            ):
-                raise ValueError(
-                    f"target_df must be a number, got {type(target_df).__name__}"
-                )
-            if not (1.0 <= target_df <= 3.0):
-                raise ValueError("target_df must be between 1.0 and 3.0")
+            if not df_kwargs:
+                if isinstance(target_df, bool) or not isinstance(
+                    target_df, (int, float)
+                ):
+                    raise ValueError(
+                        f"target_df must be a number, got {type(target_df).__name__}"
+                    )
+                if not (1.0 <= target_df <= 3.0):
+                    raise ValueError("target_df must be between 1.0 and 3.0")
 
             # PYA-15: expand distribution configs first. When a distribution is
             # present it is what the engine reads, so the scalar checks below have
@@ -2167,6 +2439,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 primary_size=primary_size_engine,
                 **dpo_kwargs,
                 **kf_kwargs,
+                **df_kwargs,
             )
         elif algorithm == "fracval":
             # FracVAL algorithm (Morán et al. 2019) - polydisperse cluster-cluster
@@ -2441,6 +2714,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                     f"Fractal estimators failed for limiting case {simulation_id}: {e}"
                 )
 
+            # #512: FRAKTAL is queued, never awaited; same never-fail contract.
+            try:
+                run_fraktal_if_configured(simulation_id)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(f"FRAKTAL enqueue failed for limiting case {simulation_id}: {e}")
+
             # Create notification for user
             create_simulation_notification(simulation, success=True)
 
@@ -2521,6 +2802,13 @@ def run_simulation_task(self, simulation_id: str) -> dict:
         merge_trace = getattr(result, "merge_trace", None)
         if merge_trace is not None:
             simulation.metrics["merge_trace"] = list(merge_trace)
+
+        # #517: the Df the run actually aimed at (sampled from
+        # `target_df_distribution`, or `target_df` itself). Read defensively: a
+        # wheel built before #517 has no such attribute.
+        target_df_used = getattr(result, "target_df_used", None)
+        if target_df_used is not None:
+            simulation.metrics["target_df_used"] = float(target_df_used)
 
         # #460 S3 — distribution audit: what was INTRODUCED (the nm
         # distribution, verbatim) and what the simulation GENERATED
@@ -2605,6 +2893,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             raise
         except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
             logger.warning(f"Fractal estimators failed for {simulation_id}: {e}")
+
+        # #512: FRAKTAL is queued, never awaited; same never-fail contract.
+        try:
+            run_fraktal_if_configured(simulation_id)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+            logger.warning(f"FRAKTAL enqueue failed for {simulation_id}: {e}")
 
         # A budget-exhausted tunable run is a valid, persisted partial result;
         # do not present it to the user as an ordinary full success.
