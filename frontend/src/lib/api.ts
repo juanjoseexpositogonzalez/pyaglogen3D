@@ -22,8 +22,10 @@ import type {
   BoxCountingCancelResponse,
   BatchBoxCountingRunResponse,
   StudyFractalAnalysisSummary,
+  FractalEstimatorsJobStatus,
   AnalysisStatus,
 } from './types'
+import type { FractalEstimatorName } from './fractalEstimators'
 import { tokenStorage } from './token-storage'
 import { authApi } from './auth-api'
 
@@ -1522,6 +1524,82 @@ export const studiesApi = {
     request<StudyFractalAnalysisSummary>(
       `/projects/${projectId}/studies/${id}/fractal-analysis/`,
     ),
+
+  /**
+   * #511: compute the study's fractal estimators after the fact. ≤ 30
+   * simulations answer 200 with the summary; more answer 202 with a task id.
+   */
+  runFractalEstimators: (
+    projectId: string,
+    id: string,
+    params: { estimators: FractalEstimatorName[]; force?: boolean },
+  ) =>
+    request<BatchBoxCountingRunResponse>(
+      `/projects/${projectId}/studies/${id}/run-fractal-estimators/`,
+      { method: 'POST', body: JSON.stringify(params) },
+    ),
+
+  /**
+   * #511: status of the study's deferred fractal-estimators run. Without a
+   * task id it reads whatever run the study names (404 when none).
+   */
+  fractalEstimatorsJobStatus: (projectId: string, id: string, taskId?: string) =>
+    request<FractalEstimatorsJobStatus>(
+      `/projects/${projectId}/studies/${id}/run-fractal-estimators/status/` +
+        (taskId ? `?task_id=${encodeURIComponent(taskId)}` : ''),
+    ),
+
+  /** #511: cancel the study's in-flight fractal-estimators run (409 when none). */
+  cancelFractalEstimators: (projectId: string, id: string) =>
+    request<BoxCountingCancelResponse>(
+      `/projects/${projectId}/studies/${id}/run-fractal-estimators/cancel/`,
+      { method: 'POST' },
+    ),
+}
+
+/**
+ * #511: poll a deferred fractal-estimators run until it ends. A 404 means the
+ * study no longer names this run (cancelled or superseded) and ends as
+ * `cancelled`, as the box-counting poller does on request.
+ */
+export async function pollFractalEstimatorsJobStatus(
+  projectId: string,
+  studyId: string,
+  taskId: string,
+  options: {
+    intervalMs?: number
+    timeoutMs?: number
+    onProgress?: (status: FractalEstimatorsJobStatus) => void
+    /** Stops the polling (e.g. on unmount); the promise then rejects. */
+    signal?: AbortSignal
+  } = {},
+): Promise<FractalEstimatorsJobStatus> {
+  const intervalMs = options.intervalMs ?? 2000
+  const deadline = Date.now() + (options.timeoutMs ?? 125 * 60 * 1000)
+
+  const aborted = () => new ApiError('Fractal-estimators job polling stopped', 499)
+
+  for (;;) {
+    if (options.signal?.aborted) throw aborted()
+    let status: FractalEstimatorsJobStatus
+    try {
+      status = await studiesApi.fractalEstimatorsJobStatus(projectId, studyId, taskId)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return { status: 'cancelled', progress: 0, current: 0, total: 0 }
+      }
+      throw err
+    }
+    options.onProgress?.(status)
+    if (status.status !== 'processing') {
+      return status
+    }
+    if (Date.now() + intervalMs > deadline) {
+      throw new ApiError('Fractal-estimators job polling timed out', 408)
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+    if (options.signal?.aborted) throw aborted()
+  }
 }
 
 // --- Box-counting async job polling (R3, design D5) ---
