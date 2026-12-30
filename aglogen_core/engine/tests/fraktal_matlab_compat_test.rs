@@ -7,8 +7,10 @@
 //! module `m`), not from the engine. There is no MATLAB/Octave available.
 
 use aglogen_engine::fractal::fraktal::matlab_compat::{
-    apply_3d_correction_granulated_matlab, correct_rg_granulated_matlab, matlab_m_exponent,
-    matlab_segment, Granulado, WARN_FACTOR_ABOVE_TWO, WARN_NEGATIVE_COEFFICIENT,
+    apply_3d_correction_granulated_matlab, buscafractal2012_matlab, correct_rg_granulated_matlab,
+    dimfrac2012_granulated_matlab, matlab_m_exponent, matlab_segment, Granulado,
+    FALLO_DF_OUT_OF_RANGE, FALLO_NONE, FALLO_NO_CONVERGENCE, FALLO_NPO_BELOW_LIMIT,
+    FALLO_RG_NOT_POSITIVE, NPO_START, WARN_FACTOR_ABOVE_TWO, WARN_NEGATIVE_COEFFICIENT,
 };
 use aglogen_engine::fractal::fraktal::result::FraktalStatus;
 use aglogen_engine::fractal::fraktal::{
@@ -153,6 +155,14 @@ fn granulated_rg_correction_matches_dimfrac2012_line_40() {
     }
 }
 
+#[test]
+fn negative_corrected_rg_is_a_controlled_failure_without_df_search() {
+    let r = dimfrac2012_granulated_matlab(100.0, 10_000.0, 25.0, 1.15, true);
+    assert_eq!(r.fallo, FALLO_RG_NOT_POSITIVE);
+    assert_eq!(r.calls, 0, "no buscafractal2012 call when Rg <= 0");
+    assert_eq!((r.df, r.kf, r.npo), (0.0, 0.0, 0.0));
+}
+
 // ---------------------------------------------------------------------------
 // §6.3 m table: dimfrac2012.m:38-62, the six branches
 // ---------------------------------------------------------------------------
@@ -222,5 +232,114 @@ fn warning_correction_factor_above_two() {
     assert_eq!(
         WARN_FACTOR_ABOVE_TWO,
         "fuera del intervalo en que la corrección empírica es fiable"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// D14 failure texts and the single start (dimfrac2012.m:66-82, :100-182)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn success_text_and_single_start_at_npo_1e6() {
+    // Phase 0 case c00_n10_df1.5 (az 0, el 0), δ = 1.10, correction off.
+    let r = dimfrac2012_granulated_matlab(42.225895, 3825.238537, 25.0, 1.10, false);
+    assert_eq!(r.fallo, FALLO_NONE);
+    assert_eq!(FALLO_NONE, "-");
+    assert_eq!(NPO_START, 1e6);
+    // The transcription started at npo = 50 ends at Df 1.2799987792968754:
+    // these pins only hold for the single start at 1e6.
+    assert!((r.df - 1.2799865722656252).abs() < 1e-9, "df={}", r.df);
+    assert!((r.kf - 1.9807439234136213).abs() < 1e-9, "kf={}", r.kf);
+    assert!((r.npo - 9.408434418084589).abs() < 1e-7, "npo={}", r.npo);
+    assert_eq!(r.calls, 5);
+}
+
+#[test]
+fn failure_text_df_fuera_rango() {
+    // δ = 1.10 with the correction: factor ≥ 2.19, no bracket, fminbnd lands
+    // outside (1.001, 2.999) -> dfc = 0 (buscafractal2012.m:88-96).
+    let r = dimfrac2012_granulated_matlab(212.780479, 27140.9738, 25.0, 1.10, true);
+    assert_eq!(r.fallo, FALLO_DF_OUT_OF_RANGE);
+    assert_eq!(FALLO_DF_OUT_OF_RANGE, "Df fuera rango");
+    assert_eq!(r.calls, 1);
+    let r = dimfrac2012_granulated_matlab(72.368894, 15920.986637, 25.0, 1.15, true);
+    assert_eq!(r.fallo, FALLO_DF_OUT_OF_RANGE);
+}
+
+#[test]
+fn failure_text_no_hay_convergencia_from_the_swapped_fallback() {
+    // buscafractal2012.m:92 swaps Azp/Bzp: an interior fminbnd point leaves
+    // fun_aprox != 0, so dimfrac2012.m:100 reports «No hay convergencia».
+    let r = dimfrac2012_granulated_matlab(65.556172, 9294.921926, 25.0, 1.15, true);
+    assert_eq!(r.fallo, FALLO_NO_CONVERGENCE);
+    assert_eq!(FALLO_NO_CONVERGENCE, "No hay convergencia");
+    assert_eq!((r.df, r.kf), (0.0, 0.0));
+}
+
+#[test]
+fn failure_text_npo_below_5_compares_unrounded() {
+    let r = dimfrac2012_granulated_matlab(14.0, 1000.0, 25.0, 1.10, false);
+    assert_eq!(r.fallo, FALLO_NPO_BELOW_LIMIT);
+    assert_eq!(FALLO_NPO_BELOW_LIMIT, "npo<5");
+    // npo2012 stays 0 (dimfrac2012.m:64); npo2 is kept as a diagnostic.
+    assert_eq!(r.npo, 0.0);
+    assert!(
+        (r.npo_last - 2.3017571091017466).abs() < 1e-7,
+        "npo2={}",
+        r.npo_last
+    );
+    // npo2 = 4.69 rounds to 5, but dimfrac2012.m:102 compares npo2>=5 unrounded.
+    let r = dimfrac2012_granulated_matlab(19.0, 1850.0, 25.0, 1.10, false);
+    assert_eq!(r.fallo, FALLO_NPO_BELOW_LIMIT);
+    assert!(
+        (r.npo_last - 4.692237177241536).abs() < 1e-7,
+        "npo2={}",
+        r.npo_last
+    );
+}
+
+// ---------------------------------------------------------------------------
+// §6.7 (S10: tolerance 1e-4) native vs matlab_compat, correction off, fixed
+// segmentation, same δ, fixed dpo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fallback_fun_aprox_uses_the_swapped_zpc_of_line_92() {
+    // First call of the «No hay convergencia» case above: no sign change,
+    // fminbnd lands inside (1.001, 2.999).
+    let (delta, dpo, npo, ap) = (1.15, 25.0, NPO_START, 9294.921926);
+    let dp = 2.0 * apply_3d_correction_granulated_matlab(65.556172, delta);
+    let m = 1.86 - 1.3 * (delta - 1.0);
+    let b = buscafractal2012_matlab(dp, dpo, npo, ap, m, delta);
+    assert!(!b.bracket_found && b.df > 1.001 && b.df < 2.999, "{b:?}");
+
+    // buscafractal2012.m:90-93, by hand, from the returned dfc and kfc.
+    let (dfc, kfc) = (b.df, b.kf);
+    let jfc = 2.0
+        + 1.5 * (delta - 1.0) * (dfc - 1.0)
+        + (1.85 + 0.0191 * kfc.powf(3.609) + 1.45 * npo.powf(-0.3901))
+            * 1e-8
+            * dfc.powf(17.0 + 6.2 * (delta - 1.0));
+    let ac = (1.0 / delta).acos();
+    let apoc = 0.25 * dpo * dpo * (std::f64::consts::PI - jfc * ac + jfc / delta * ac.sin());
+    let azp = npo.ln() / (0.8488 * npo + 0.1512).ln();
+    let bzp = 1.5 / (1.0 + 0.3005 / npo.ln());
+    let swapped = (bzp - 1.0) + (azp + 1.0 - bzp).powf(((dfc - 1.0) / 2.0).powf(m)); // :92
+    let unswapped = (azp - 1.0) + (bzp + 1.0 - azp).powf(((dfc - 1.0) / 2.0).powf(m)); // :85
+    let lhs = kfc * (dp / dpo).powf(dfc);
+    let expected = lhs - (ap / apoc).powf(swapped);
+    assert!(
+        (b.fun_aprox - expected).abs() < 1e-9 * expected.abs(),
+        "{} vs {expected}",
+        b.fun_aprox
+    );
+    let unswapped_value = lhs - (ap / apoc).powf(unswapped);
+    assert!(
+        (b.fun_aprox - unswapped_value).abs() > 1.0,
+        "the swap must be observable"
+    );
+    assert!(
+        (b.npodf - lhs).abs() < 1e-12 * lhs,
+        "npodf = kfc*(dp/dpo)^dfc (:100)"
     );
 }
