@@ -152,6 +152,15 @@ class ParametricStudy(models.Model):
         blank=True,
         help_text="Box-counting params: {'points_per_sphere': 100, 'precision': 18}",
     )
+    # #510: 3D estimators computed inline after each simulation completes.
+    fractal_estimators = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Estimators to compute after each simulation: any of "
+            "'ph0', 'ahlfors', 'sandbox', 'correlation', 'lacunarity'"
+        ),
+    )
     box_counting_task_id = models.CharField(
         max_length=255,
         default="",

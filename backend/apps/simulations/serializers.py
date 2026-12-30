@@ -518,6 +518,7 @@ class ParametricStudySerializer(serializers.ModelSerializer):
     sintering_config = serializers.JSONField(required=False, allow_null=True)
     include_box_counting = serializers.BooleanField(default=False)
     box_counting_params = serializers.JSONField(required=False, allow_null=True)
+    fractal_estimators = serializers.JSONField(required=False, default=list)
 
     class Meta:
         model = ParametricStudy
@@ -536,6 +537,7 @@ class ParametricStudySerializer(serializers.ModelSerializer):
             "sintering_config",
             "include_box_counting",
             "box_counting_params",
+            "fractal_estimators",
             # Status fields
             "status",
             "total_simulations",
@@ -581,6 +583,15 @@ class ParametricStudySerializer(serializers.ModelSerializer):
         validate_box_counting_params_dict(value)
 
         return value
+
+    def validate_fractal_estimators(self, value: Any) -> list[str]:
+        """#510: a list of distinct known estimator names; `[]` runs none."""
+        from .services.fractal_estimators import validate_estimator_names
+
+        try:
+            return validate_estimator_names(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_limiting_cases_config(self, value):
         """Validate limiting cases configuration."""
