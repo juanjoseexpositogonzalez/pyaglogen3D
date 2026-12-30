@@ -235,7 +235,9 @@ afterEach(() => {
 
 describe('FractalAnalysisTab — comparison table', () => {
   it('R7.1: legacy-only study shows Rg + legacy BC columns, no windowed columns, no error state', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84]))),
+    )
 
     renderTab(makeResults([makeRow('sim-1'), makeRow('sim-2')]))
 
@@ -256,7 +258,9 @@ describe('FractalAnalysisTab — comparison table', () => {
   })
 
   it('renders the windowed canonical applied window instead of the legacy one', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84]))),
+    )
     const windowed = {
       ...makeWindowedOk(),
       requested_window: [1, 3] as [number, number],
@@ -287,7 +291,9 @@ describe('FractalAnalysisTab — comparison table', () => {
   })
 
   it('renders windowed columns with values, Δ, and distinct statuses', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([1.8, 1.82, 1.83, 1.81, 1.84]))),
+    )
 
     renderTab(
       makeResults([
@@ -329,7 +335,9 @@ describe('FractalAnalysisTab — comparison table', () => {
 
 describe('FractalAnalysisTab — distributions', () => {
   it('n=0 (all refusals) renders the "No data available" state', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([]))),
+    )
 
     renderTab(
       makeResults([
@@ -346,7 +354,9 @@ describe('FractalAnalysisTab — distributions', () => {
   })
 
   it('1≤n<5 renders the inherited "Not enough data" panel', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.4, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.4, 2.5]))),
+    )
 
     renderTab(
       makeResults([
@@ -361,7 +371,9 @@ describe('FractalAnalysisTab — distributions', () => {
   })
 
   it('n≥5 buckets client-side; zero variance collapses to a single bar', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
 
     renderTab(
       makeResults([
@@ -377,8 +389,10 @@ describe('FractalAnalysisTab — distributions', () => {
   })
 
   it('n≥5 with spread values produces multiple bins (sturges clamp [3,30])', async () => {
-    fetchMock.mockResolvedValue(
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
       jsonResponse(200, oneConfig([2.3, 2.4, 2.5, 2.6, 2.7])),
+    ),
     )
 
     renderTab(
@@ -401,7 +415,9 @@ describe('FractalAnalysisTab — distributions', () => {
 
 describe('FractalAnalysisTab — CSV export', () => {
   it('delegates the export to the existing study CSV handler', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
     const onExportCsv = vi.fn()
 
     renderTab(makeResults([makeRow('sim-1')]), onExportCsv)
@@ -452,7 +468,9 @@ describe('FractalAnalysisTab — windowed run entry point (F3)', () => {
   })
 
   it('hides the control once the study HAS windowed data', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
 
     renderTab(
       makeResults([
@@ -471,7 +489,9 @@ describe('FractalAnalysisTab — windowed run entry point (F3)', () => {
 
 describe('FractalAnalysisTab — windowed panel gating (F6c)', () => {
   it('hides the bc_windowed distribution panel on a legacy-only study', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
 
     renderTab(makeResults([makeRow('sim-1')]))
 
@@ -482,7 +502,9 @@ describe('FractalAnalysisTab — windowed panel gating (F6c)', () => {
   })
 
   it('renders the bc_windowed panel when the study has windowed data', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
 
     renderTab(
       makeResults([
@@ -496,7 +518,9 @@ describe('FractalAnalysisTab — windowed panel gating (F6c)', () => {
 
 describe('FractalAnalysisTab — safe status badge (F6i)', () => {
   it('renders an unexpected windowed status without crashing', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5])))
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, oneConfig([2.5, 2.5, 2.5, 2.5, 2.5]))),
+    )
 
     const weird = makeWindowedOk()
     renderTab(
@@ -580,7 +604,8 @@ describe('FractalAnalysisTab — the config label carries the distribution value
 describe('FractalAnalysisTab — the per-config header carries the value', () => {
   it('renders a distribution config without a placeholder', async () => {
     const kf = { mode: 'fixed', value: 1.9 }
-    fetchMock.mockResolvedValue(
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
       jsonResponse(
         200,
         makeSummary([
@@ -594,6 +619,7 @@ describe('FractalAnalysisTab — the per-config header carries the value', () =>
           },
         ]),
       ),
+    ),
     )
 
     renderTab(makeResults([makeRow('sim-1')]))
@@ -606,7 +632,8 @@ describe('FractalAnalysisTab — the per-config header carries the value', () =>
 
 describe('FractalAnalysisTab — partial distributions', () => {
   it('warns when distributions include partial runs, but not for zero or absent counts', async () => {
-    fetchMock.mockResolvedValue(
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
       jsonResponse(
         200,
         makeSummary([
@@ -640,6 +667,7 @@ describe('FractalAnalysisTab — partial distributions', () => {
           },
         ]),
       ),
+    ),
     )
 
     renderTab(makeResults([makeRow('sim-1')]))

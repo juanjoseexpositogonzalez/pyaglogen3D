@@ -29,9 +29,11 @@ import { formatParameterValue } from '@/lib/formatParameterValue'
 import { sturgesBuckets } from '@/components/fraktal/FraktalBatchDistributions'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { RunFractalEstimatorsPanel } from './RunFractalEstimatorsPanel'
 import type {
   ParametricStudyResult,
   ParametricStudyResults,
+  StoredEstimatorKey,
   StudyEstimatorStats,
   WindowedBlockStatus,
 } from '@/lib/types'
@@ -63,6 +65,20 @@ const ESTIMATORS: Array<{ key: EstimatorKey; label: string }> = [
   { key: 'rg', label: 'Rg Df' },
   { key: 'bc_legacy', label: 'BC Df' },
   { key: 'bc_windowed', label: 'BC Win Df' },
+]
+
+/**
+ * #511: stored fractal estimators — a panel appears only for the keys the
+ * summary carries (some simulation of the study stores that estimator). No
+ * estimator is singled out as the right one.
+ */
+const STORED_ESTIMATORS: Array<{ key: StoredEstimatorKey; label: string }> = [
+  { key: 'ph0', label: 'PH₀ Df' },
+  { key: 'ahlfors_Q', label: 'Ahlfors Q' },
+  { key: 'ahlfors_regularity_ratio', label: 'Ahlfors ratio' },
+  { key: 'correlation', label: 'Correlation Df' },
+  { key: 'sandbox', label: 'Sandbox Df' },
+  { key: 'lacunarity_mean', label: 'Mean lacunarity' },
 ]
 
 const WIN_STATUS_META: Record<
@@ -252,6 +268,10 @@ export function FractalAnalysisTab({
           </div>
         </div>
 
+        <div className="mb-4">
+          <RunFractalEstimatorsPanel projectId={projectId} studyId={studyId} />
+        </div>
+
         {/* (a) Per-sim comparison table (R7a) */}
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -333,6 +353,17 @@ export function FractalAnalysisTab({
                     stats={cfg.estimators[est.key]}
                   />
                 ))}
+                {STORED_ESTIMATORS.map((est) => {
+                  const stats = cfg.estimators[est.key]
+                  return stats ? (
+                    <EstimatorPanel
+                      key={est.key}
+                      testId={`fa-dist-${configIndex}-${est.key}`}
+                      label={est.label}
+                      stats={stats}
+                    />
+                  ) : null
+                })}
               </div>
             </div>
           ))}
