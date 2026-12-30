@@ -1,20 +1,30 @@
 //! #523: the `matlab_compat` analysis mode — FRAKTAL (MATLAB) as written.
 //!
 //! Additive only. `analyze_granulated_2012` and `analyze_voxel_2018` are the
-//! `Native` mode and do not change.
+//! `Native` mode and do not change; the entry points here branch on
+//! [`AnalysisMode`] and only the `MatlabCompat` branch is new.
 //!
 //! Every formula cites the line of `matlab_reference/fraktal/*.m` it
 //! transcribes. Where MATLAB is wrong it is reproduced, not fixed (the
 //! swapped fallback at `buscafractal2012.m:92`, decision S10 of #523).
+//!
+//! Scope (#523 S9): the granulated 2012 model only. The voxel model is
+//! rejected in `MatlabCompat`, because FRAKTAL's voxel -> npo step
+//! (`dimfrac2012.m:119-173`) is not ported.
+
+use std::time::Instant;
 
 use ndarray::{Array2, ArrayView2, Zip};
 
 use super::bisection::BisectionSolver;
 use super::granulated_2012::{
-    calculate_apo, calculate_jf, calculate_kf, calculate_prefactor_coefficients,
-    calculate_zp_granulated,
+    analyze_granulated_2012, calculate_apo, calculate_jf, calculate_kf,
+    calculate_prefactor_coefficients, calculate_zp_granulated, classify_quality, SOOT_DENSITY,
 };
-use super::image_processing::color_segment;
+use super::image_processing::{calculate_geometry, color_segment, estimate_particles_and_dpo};
+use super::params::{AnalysisMode, Granulated2012Params, Voxel2018Params};
+use super::result::{AnalysisQuality, FailureReason, FraktalResult, FraktalStatus};
+use super::voxel_2018::analyze_voxel_2018;
 
 /// `fallo='-'`: no failure (`dimfrac2012.m:11`).
 pub const FALLO_NONE: &str = "-";
@@ -36,6 +46,7 @@ pub const WARN_VOXEL_CORRECTION: &str =
 /// #523 §2.6: correction factor Rg3D / Rg2D above 2.
 pub const WARN_FACTOR_ABOVE_TWO: &str =
     "fuera del intervalo en que la corrección empírica es fiable";
+
 /// Single start of the outer loop (`dimfrac2012.m:68`).
 pub const NPO_START: f64 = 1_000_000.0;
 /// Outer-loop stop on |ΔDf| (`incr=0.0001`, `dimfrac2012.m:12`).
@@ -327,4 +338,202 @@ pub fn dimfrac2012_granulated_matlab(
         out.fallo = FALLO_NPO_BELOW_LIMIT; // :180-181
     }
     out
+}
+
+/// Granulated 2012 analysis in the requested mode. `Native` is exactly
+/// [`analyze_granulated_2012`].
+pub fn analyze_granulated_2012_with_mode(
+    image: ArrayView2<u8>,
+    params: &Granulated2012Params,
+    mode: AnalysisMode,
+) -> FraktalResult {
+    match mode {
+        AnalysisMode::Native => analyze_granulated_2012(image, params),
+        AnalysisMode::MatlabCompat => analyze_granulated_2012_matlab(image, params),
+    }
+}
+
+/// Voxel 2018 analysis in the requested mode. `Native` is exactly
+/// [`analyze_voxel_2018`]; `MatlabCompat` is rejected (#523 S9).
+pub fn analyze_voxel_2018_with_mode(
+    image: ArrayView2<u8>,
+    params: &Voxel2018Params,
+    mode: AnalysisMode,
+) -> FraktalResult {
+    match mode {
+        AnalysisMode::Native => analyze_voxel_2018(image, params),
+        AnalysisMode::MatlabCompat => {
+            let warnings = if params.correction_3d {
+                vec![WARN_VOXEL_CORRECTION.to_string()]
+            } else {
+                Vec::new()
+            };
+            rejected(
+                "matlab_compat does not support the voxel model: FRAKTAL converts voxels \
+                 into npo by a bisection over J (dimfrac2012.m:119-173), which is not ported; \
+                 matlab_compat covers the granulated 2012 model only"
+                    .to_string(),
+                "voxel_2018",
+                warnings,
+                Instant::now(),
+            )
+        }
+    }
+}
+
+fn rejected(msg: String, model: &str, warnings: Vec<String>, start: Instant) -> FraktalResult {
+    FraktalResult {
+        status: FraktalStatus::Error(msg),
+        execution_time_ms: start.elapsed().as_millis() as u64,
+        model: model.to_string(),
+        quality: AnalysisQuality::Failed,
+        analysis_mode: AnalysisMode::MatlabCompat,
+        warnings,
+        ..Default::default()
+    }
+}
+
+/// Options FRAKTAL fixes; a different value is refused, never ignored.
+fn validate_matlab_params(p: &Granulated2012Params) -> Option<String> {
+    if p.auto_threshold {
+        return Some(
+            "matlab_compat: auto_threshold (Otsu) must be false; FRAKTAL segments at a fixed \
+             10-240 (dimfrac2012.m:8-9, :14)"
+                .to_string(),
+        );
+    }
+    if p.pixel_min != PIXEL_MIN {
+        return Some(format!(
+            "matlab_compat: pixel_min must be {PIXEL_MIN} (filmin, dimfrac2012.m:9), got {}",
+            p.pixel_min
+        ));
+    }
+    if p.pixel_max != PIXEL_MAX {
+        return Some(format!(
+            "matlab_compat: pixel_max must be {PIXEL_MAX} (filmax, dimfrac2012.m:8), got {}",
+            p.pixel_max
+        ));
+    }
+    if p.npo_limit != NPO_LIMIT as usize {
+        return Some(format!(
+            "matlab_compat: npo_limit must be 5 (npolim, dimfrac2012.m:10), got {}",
+            p.npo_limit
+        ));
+    }
+    if !(p.delta >= 1.0 && p.delta <= delta_max()) {
+        return Some(format!(
+            "matlab_compat: delta must be between 1 and 2/sqrt(3) = {:.6} (salida_build.m:1709, \
+             «El valor de delta debe de estar entre 1 y 1.15»), got {}",
+            delta_max(),
+            p.delta
+        ));
+    }
+    None
+}
+
+fn analyze_granulated_2012_matlab(
+    image: ArrayView2<u8>,
+    params: &Granulated2012Params,
+) -> FraktalResult {
+    let start = Instant::now();
+    if let Some(msg) = validate_matlab_params(params) {
+        return rejected(msg, "granulated_2012", Vec::new(), start);
+    }
+
+    let binary = matlab_segment(image);
+    let Some(geometry) = calculate_geometry(binary.view(), params.npix, params.escala) else {
+        return rejected(
+            "No object pixels found".to_string(),
+            "granulated_2012",
+            Vec::new(),
+            start,
+        );
+    };
+    // dimfrac2012.m:16-32 (centroid-relative, so 0- vs 1-based indices agree).
+    let rg2d = geometry.radius_of_gyration_nm;
+    let ap = geometry.projected_area_nm2;
+    // Not MATLAB: the visual count is kept as a diagnostic column only.
+    let (npo_visual, dpo_estimated, _) =
+        estimate_particles_and_dpo(binary.view(), geometry.length_per_pixel);
+
+    let core =
+        dimfrac2012_granulated_matlab(rg2d, ap, params.dpo, params.delta, params.correction_3d);
+    let searched = core.calls > 0;
+    let mut result = FraktalResult {
+        rg: core.rg,
+        rg2d,
+        ap,
+        npo_visual: npo_visual as u64,
+        dpo_estimated,
+        model: "granulated_2012".to_string(),
+        bisection_iterations: searched.then_some(core.last_iterations),
+        bisection_residual: searched.then_some(core.last_residual),
+        df_estimate: (core.df_last != 0.0).then_some(core.df_last),
+        analysis_mode: AnalysisMode::MatlabCompat,
+        m_exponent: Some(core.m),
+        warnings: core.warnings.clone(),
+        matlab_fallo: Some(core.fallo.to_string()),
+        ..Default::default()
+    };
+    let no_sign_change =
+        (searched && !core.last_bracket_found).then_some(FailureReason::NoSignChange);
+
+    match core.fallo {
+        FALLO_RG_NOT_POSITIVE => {
+            result.status = FraktalStatus::Error(format!(
+                "matlab_compat: corrected Rg = {} nm <= 0 (dimfrac2012.m:40, delta = {}); \
+                 the Df search was not run",
+                core.rg, params.delta
+            ));
+            result.quality = AnalysisQuality::Failed;
+        }
+        FALLO_DF_OUT_OF_RANGE | FALLO_NO_CONVERGENCE => {
+            result.status = if core.fallo == FALLO_DF_OUT_OF_RANGE {
+                FraktalStatus::DfOutOfRange
+            } else {
+                FraktalStatus::NoConvergence
+            };
+            result.failure_reason = no_sign_change;
+            result.quality = classify_quality(core.last_residual, no_sign_change);
+        }
+        FALLO_NPO_BELOW_LIMIT => {
+            result.status = FraktalStatus::NpoTooSmall;
+            result.quality = classify_quality(core.last_residual, None);
+        }
+        _ => {
+            // fallo == "-": dimfrac2012.m:112-118 with the unrounded npo2;
+            // the reported count is round(npo) (#523 §2.2).
+            let (df, kf, npo, delta, dpo) = (core.df, core.kf, core.npo, params.delta, params.dpo);
+            let jf = calculate_jf(df, kf, npo, delta); // :115
+            let zf = calculate_zp_granulated(npo, df, core.m); // :114
+            let vol = npo
+                * ((1.0 / 6.0 * std::f64::consts::PI * dpo.powi(3))
+                    * (1.0
+                        - jf * ((4.0 * delta.powi(3) - 6.0 * delta.powi(2) + 2.0)
+                            / (8.0 * delta.powi(3))))); // :116
+            let asup = npo
+                * ((std::f64::consts::PI * dpo.powi(2))
+                    * (1.0 - jf * ((delta - 1.0) / (2.0 * delta)))); // :118
+            let npo_rounded = npo.round() as u64;
+            let npo_ratio = if npo_visual > 0 {
+                npo_rounded as f64 / npo_visual as f64
+            } else {
+                0.0
+            };
+            result.df = df;
+            result.kf = kf;
+            result.npo = npo_rounded;
+            result.zf = zf;
+            result.jf = Some(jf);
+            result.volume = vol;
+            result.mass = SOOT_DENSITY * vol; // :117
+            result.surface_area = asup;
+            result.npo_ratio = npo_ratio;
+            result.npo_aligned = (0.5..=2.0).contains(&npo_ratio);
+            result.status = FraktalStatus::Success;
+            result.quality = classify_quality(core.last_residual, None);
+        }
+    }
+    result.execution_time_ms = start.elapsed().as_millis() as u64;
+    result
 }
