@@ -847,6 +847,8 @@ describe('<BatchSimulationForm /> — design-system kit', () => {
       'Box-Counting Analysis',
       // #510: the estimators panel sits right after box counting.
       'Fractal Estimators',
+      // #512: FRAKTAL queued after each simulation, after the estimators.
+      'FRAKTAL Analysis',
       'Total simulations',
     ])
     // A `Panel` is a <section>, not a div that only looks like a card.
@@ -1488,5 +1490,53 @@ describe('fractal estimators after each simulation (#510)', () => {
     const data = renderAndSubmit([/lacunarity/i])
     expect(data.include_box_counting).toBe(false)
     expect(data.box_counting_params).toBeUndefined()
+  })
+})
+
+describe('FRAKTAL queued after each simulation (#512)', () => {
+  function submit(onSubmit = vi.fn()) {
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    return onSubmit.mock.calls[0][0]
+  }
+
+  it('sends no fraktal_config while FRAKTAL is off', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    expect('fraktal_config' in submit(onSubmit)).toBe(false)
+  })
+
+  it('sends the default grid once FRAKTAL is on', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    expect(submit(onSubmit).fraktal_config).toEqual({
+      algorithm: 'granulated_2012',
+      mode: 'grid',
+      config: { img_size: 512, az_step: 30, el_step: 30 },
+    })
+  })
+
+  it('offers the point grid of #497 and the voxel algorithm', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    const group = screen.getByRole('group', { name: /fraktal analysis/i })
+    fireEvent.change(within(group).getByLabelText('FRAKTAL algorithm'), { target: { value: 'voxel_2018' } })
+    fireEvent.change(within(group).getByLabelText('FRAKTAL grid definition'), { target: { value: 'points' } })
+    fireEvent.change(within(group).getByLabelText(/azimuth samples/i), { target: { value: '8' } })
+    expect(submit(onSubmit).fraktal_config).toEqual({
+      algorithm: 'voxel_2018',
+      mode: 'grid',
+      config: { img_size: 512, n_az: 8, n_el: 5 },
+    })
+  })
+
+  it('warns when a simulation would render more than 2000 projections', () => {
+    render(<BatchSimulationForm onSubmit={vi.fn()} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    const group = screen.getByRole('group', { name: /fraktal analysis/i })
+    fireEvent.change(within(group).getByLabelText(/azimuth step/i), { target: { value: '1' } })
+    expect(within(group).getByRole('alert').textContent).toContain('2000')
   })
 })
