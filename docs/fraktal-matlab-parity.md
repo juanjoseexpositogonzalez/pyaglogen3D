@@ -199,15 +199,56 @@ antes de lockear nada** (Fase 0).
   históricos que fallaban convergen ahora **incluso sin** el barrido de
   rango completo que #433 añadió como salvaguarda. Evidencia completa en
   `docs/validation/493/`.
-- **#451 → PR #453 (rg geométrico)**: `apply_3d_correction_granulated`
-  aplicaba la proyección 3D→2D de rg sin el factor √(3/2). Corregido bajo el
-  flag `correction_3d` (default `False` en todas las capas; el batch no lo
-  consume). El campo `rg2d` (#449) fija la semántica del radio **pre**
-  -corrección para que ninguna corrección futura cambie el significado de
-  los features.
-
 Tras ambos fixes, la suite del engine (424 tests) y la paridad pineada están
 verdes en CI.
+
+**#451 → PR #453 no fue un bug del port; fue una divergencia deliberada.**
+Una versión anterior de este apartado decía que `apply_3d_correction_granulated`
+«aplicaba la proyección sin el factor √(3/2)». No es así. MATLAB nunca usó
+√(3/2). Su corrección del Rg granulado es un ajuste empírico que depende de δ:
+
+`Rg₃D = Rg₂D + (2.165 − 19.315(δ−1))·10⁻⁵·Rg₂D^(2.928 + 5.414(δ−1))`
+(`matlab_reference/fraktal/dimfrac2012.m:40`)
+
+pyAgloGen3D la **sustituyó** por `Rg₂D·√1.5` (factor constante 1,224745),
+validada en la Fase 0 de #451. La corrección sigue bajo el flag
+`correction_3d`, que vale `False` por defecto en todas las capas, y el lote no
+la consume. El campo `rg2d` (#449) guarda el radio **antes** de la corrección.
+
+Fase 0 de #523, medida con
+`aglogen_core/engine/examples/diagnostics/fraktal_matlab_parity_phase0.rs`
+(evidencia en `docs/validation/523/`):
+
+| Aspecto | MATLAB | pyAgloGen3D | Diferencia medida |
+| --- | --- | --- | --- |
+| Rg granulado (D4) | `dimfrac2012.m:40` | `Rg₂D·√1.5` | Con δ = 1 coinciden sólo en Rg₂D = 121,09 nm. Factor MATLAB ×1,041 en 50 nm, ×1,591 en 200 nm y ×3,250 en 400 nm |
+| Rg vóxel y no granulado (D6) | `dimfrac2012.m:44`, `:48` | `apply_3d_correction_voxel` | 0 en Rg₂D = 1..1000 nm |
+| Exponente `m` (D5) | `dimfrac2012.m:38-62` | `calculate_m_exponent` | 0 en las 6 ramas, con δ = 1, 1,1 y 1,15 |
+| Límite de npo (D14) | `npo2>=5` sin redondear (`dimfrac2012.m:102`, `:180`) | `round(npo)<5` | Difieren cuando npo está en [4,5; 5) |
+| Búsqueda de Df | barrido `dfmat=1:0.05:3` desde Df = 1 (`buscafractal2012.m:6`), sin corte previo | barrido completo [1, 3] (#433) | Mismo barrido. El corte previo de `precut_restaurado.patch` pone el piso siempre en 1,10 y no es de MATLAB |
+
+Cinco hechos que salen de la medición:
+
+- El coeficiente `2.165 − 19.315(δ−1)` se anula en δ = 1,112089. Con
+  δ = 1,15, el Rg₃D es ≤ 0 a partir de Rg₂D = 74,84 nm.
+- En el mini-corpus (992 casos, δ = 1,10, dpo = 25 nm) y con la corrección
+  activada, la fórmula de MATLAB lleva a 148 casos a `Df fuera rango`, todos
+  con factor ≥ 2,19. Con √1,5 los 992 convergen. En los casos que convergen
+  con las dos, |ΔDf| es de 0,211 de media y llega a 0,605.
+- Con δ = 1,15 sólo 124 de 992 casos dan resultado: 668 tienen Rg₃D ≤ 0.
+- El respaldo `fminbnd` de `buscafractal2012.m:92` calcula `zpc` con `Azp` y
+  `Bzp` intercambiados respecto a la línea 85. Por eso, cuando no hay cambio
+  de signo, `dimfrac2012.m:100` termina siempre en `No hay convergencia`.
+- En producción hay 20 imágenes con Df < 1,10, que convergen con el motor
+  actual (mínimo 1,0074). El barrido de MATLAB las encuentra; el corte previo
+  las perdería.
+
+**«Idéntico a MATLAB» vale hoy sólo con estas condiciones:** la corrección
+desactivada, la segmentación fija 10–240, el `dpo` fijo y el mismo δ. Aun
+así, el Df difiere hasta 1,2·10⁻⁵ (medido: máx. |ΔDf| = 1,221·10⁻⁵, media
+1,083·10⁻⁶). Esa diferencia viene sólo del punto de arranque. MATLAB arranca
+en npo = 10⁶ (`dimfrac2012.m:68`) y el motor prueba varios arranques. Los dos
+paran cuando |ΔDf| < 10⁻⁴, así que el resultado depende del punto de partida.
 
 ---
 
