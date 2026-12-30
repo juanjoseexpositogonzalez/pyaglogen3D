@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { simulationsApi } from '@/lib/api'
 import { formatNumber } from '@/lib/utils'
+import { useNumericFields, type NumericFieldSpec } from '@/lib/numericField'
 import { Loader2, Sun, Zap, Info } from 'lucide-react'
 
 interface OpticalPropertiesSectionProps {
@@ -48,6 +49,16 @@ const MATERIAL_PRESETS: Record<string, { n: number; k: number; label: string }> 
   custom: { n: 1.5, k: 0.01, label: 'Custom' },
 }
 
+/** Field error shown under a numeric box (#517 S4). */
+function FieldError({ id, message }: { id: string; message: string | null }) {
+  if (!message) return null
+  return (
+    <p id={`${id}-error`} className="text-xs text-destructive">
+      {message}
+    </p>
+  )
+}
+
 export function OpticalPropertiesSection({
   projectId,
   simulationId,
@@ -66,16 +77,38 @@ export function OpticalPropertiesSection({
   const [dipolesPerWl, setDipolesPerWl] = useState(DEFAULT_PARAMS.dipoles_per_wavelength)
   const [selectedPreset, setSelectedPreset] = useState<string>('soot')
 
+  // #517 (S4): the numeric boxes can be emptied while typing; an empty or
+  // out-of-range one blocks the calculation with a message next to it.
+  const numeric = useNumericFields()
+  const numericSpecs = {
+    wavelength: { key: 'wavelength', current: wavelength, rule: { min: 100, max: 2000 } },
+    medium: { key: 'medium', current: mediumIndex, rule: { min: 1.0, max: 2.0 } },
+    refractiveN: { key: 'refractiveN', current: refractiveN, rule: { min: 1.0, max: 4.0 } },
+    refractiveK: { key: 'refractiveK', current: refractiveK, rule: { min: 0, max: 5.0 } },
+    dipoles: { key: 'dipoles', current: dipolesPerWl, rule: { min: 5, max: 30 } },
+  } satisfies Record<string, NumericFieldSpec>
+  const activeNumericSpecs: NumericFieldSpec[] = [
+    numericSpecs.wavelength,
+    numericSpecs.medium,
+    numericSpecs.refractiveN,
+    numericSpecs.refractiveK,
+    ...(method === 'dda' ? [numericSpecs.dipoles] : []),
+  ]
+  const numbersValid = () => numeric.validate(activeNumericSpecs)
+
   const handlePresetChange = (presetKey: string) => {
     setSelectedPreset(presetKey)
     if (presetKey !== 'custom') {
       const preset = MATERIAL_PRESETS[presetKey]
+      numeric.discard('refractiveN', 'refractiveK')
       setRefractiveN(preset.n)
       setRefractiveK(preset.k)
     }
   }
 
-  const handleCalculate = useCallback(async () => {
+  // A plain function: it reads the numeric drafts, which change on every keystroke.
+  const handleCalculate = async () => {
+    if (!numbersValid()) return
     setIsLoading(true)
     setError(null)
     try {
@@ -93,7 +126,7 @@ export function OpticalPropertiesSection({
     } finally {
       setIsLoading(false)
     }
-  }, [projectId, simulationId, method, wavelength, refractiveN, refractiveK, mediumIndex, dipolesPerWl])
+  }
 
   return (
     <Card>
@@ -153,9 +186,9 @@ export function OpticalPropertiesSection({
                 type="number"
                 min={100}
                 max={2000}
-                value={wavelength}
-                onChange={(e) => setWavelength(parseFloat(e.target.value) || 550)}
+                {...numeric.inputProps(numericSpecs.wavelength, setWavelength)}
               />
+              <FieldError id="wavelength" message={numeric.error(numericSpecs.wavelength)} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="medium">Medium Index</Label>
@@ -165,9 +198,9 @@ export function OpticalPropertiesSection({
                 min={1.0}
                 max={2.0}
                 step={0.01}
-                value={mediumIndex}
-                onChange={(e) => setMediumIndex(parseFloat(e.target.value) || 1.0)}
+                {...numeric.inputProps(numericSpecs.medium, setMediumIndex)}
               />
+              <FieldError id="medium" message={numeric.error(numericSpecs.medium)} />
             </div>
           </div>
 
@@ -199,12 +232,12 @@ export function OpticalPropertiesSection({
                 min={1.0}
                 max={4.0}
                 step={0.01}
-                value={refractiveN}
-                onChange={(e) => {
-                  setRefractiveN(parseFloat(e.target.value) || 1.5)
+                {...numeric.inputProps(numericSpecs.refractiveN, (v) => {
+                  setRefractiveN(v)
                   setSelectedPreset('custom')
-                }}
+                })}
               />
+              <FieldError id="refractiveN" message={numeric.error(numericSpecs.refractiveN)} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="refractiveK">Absorption (k)</Label>
@@ -214,12 +247,12 @@ export function OpticalPropertiesSection({
                 min={0}
                 max={5.0}
                 step={0.01}
-                value={refractiveK}
-                onChange={(e) => {
-                  setRefractiveK(parseFloat(e.target.value) || 0)
+                {...numeric.inputProps(numericSpecs.refractiveK, (v) => {
+                  setRefractiveK(v)
                   setSelectedPreset('custom')
-                }}
+                })}
               />
+              <FieldError id="refractiveK" message={numeric.error(numericSpecs.refractiveK)} />
             </div>
           </div>
 
@@ -232,9 +265,9 @@ export function OpticalPropertiesSection({
                 type="number"
                 min={5}
                 max={30}
-                value={dipolesPerWl}
-                onChange={(e) => setDipolesPerWl(parseFloat(e.target.value) || 10)}
+                {...numeric.inputProps(numericSpecs.dipoles, setDipolesPerWl)}
               />
+              <FieldError id="dipoles" message={numeric.error(numericSpecs.dipoles)} />
               <p className="text-xs text-muted-foreground">
                 Higher values = more accurate but slower (10-20 typical)
               </p>
