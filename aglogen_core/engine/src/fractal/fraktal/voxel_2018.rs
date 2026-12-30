@@ -188,6 +188,7 @@ pub fn analyze_voxel_2018(image: ArrayView2<u8>, params: &Voxel2018Params) -> Fr
             failure_reason,
             df_estimate: last_df_estimate,
             quality,
+            m_exponent: Some(m),
             ..Default::default()
         };
     }
@@ -233,6 +234,7 @@ pub fn analyze_voxel_2018(image: ArrayView2<u8>, params: &Voxel2018Params) -> Fr
         failure_reason: None,
         df_estimate: Some(df_result),
         quality: AnalysisQuality::Converged,
+        m_exponent: Some(m),
         ..Default::default()
     }
 }

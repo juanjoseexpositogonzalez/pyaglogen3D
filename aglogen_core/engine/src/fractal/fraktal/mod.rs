@@ -11,6 +11,7 @@ pub mod batch;
 pub mod bisection;
 pub mod granulated_2012;
 pub mod image_processing;
+pub mod matlab_compat;
 pub mod npo_correction;
 pub mod params;
 pub mod result;
@@ -21,6 +22,6 @@ pub use batch::{
     BatchInput, BatchOutput, ImageInputVariant,
 };
 pub use granulated_2012::analyze_granulated_2012;
-pub use params::{Granulated2012Params, Voxel2018Params};
+pub use params::{AnalysisMode, Granulated2012Params, Voxel2018Params};
 pub use result::{AnalysisQuality, FailureReason, FraktalResult};
 pub use voxel_2018::analyze_voxel_2018;

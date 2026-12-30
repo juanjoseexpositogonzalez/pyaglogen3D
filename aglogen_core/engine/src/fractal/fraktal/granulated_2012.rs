@@ -446,6 +446,7 @@ pub fn analyze_granulated_2012(
             failure_reason,
             df_estimate,
             quality,
+            m_exponent: Some(m),
             ..Default::default()
         };
     }
@@ -480,6 +481,7 @@ pub fn analyze_granulated_2012(
             failure_reason: None,
             df_estimate: Some(df_result),
             quality: classify_quality(last_bisection_residual, None),
+            m_exponent: Some(m),
             ..Default::default()
         };
     }
@@ -537,6 +539,8 @@ pub fn analyze_granulated_2012(
         failure_reason: None,
         df_estimate: Some(df_result),
         quality,
+        m_exponent: Some(m),
+        ..Default::default()
     }
 }
 
