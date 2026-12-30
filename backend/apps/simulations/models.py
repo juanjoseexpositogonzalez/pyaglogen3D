@@ -161,6 +161,16 @@ class ParametricStudy(models.Model):
             "'ph0', 'ahlfors', 'sandbox', 'correlation', 'lacunarity'"
         ),
     )
+    # #512: FRAKTAL queued after each simulation completes.
+    fraktal_config = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "FRAKTAL analysis queued after each simulation: "
+            "{algorithm, mode, config}, or null for none"
+        ),
+    )
     box_counting_task_id = models.CharField(
         max_length=255,
         default="",

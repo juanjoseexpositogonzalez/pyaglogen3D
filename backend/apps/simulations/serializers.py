@@ -519,6 +519,7 @@ class ParametricStudySerializer(serializers.ModelSerializer):
     include_box_counting = serializers.BooleanField(default=False)
     box_counting_params = serializers.JSONField(required=False, allow_null=True)
     fractal_estimators = serializers.JSONField(required=False, default=list)
+    fraktal_config = serializers.JSONField(required=False, allow_null=True, default=None)
 
     class Meta:
         model = ParametricStudy
@@ -538,6 +539,7 @@ class ParametricStudySerializer(serializers.ModelSerializer):
             "include_box_counting",
             "box_counting_params",
             "fractal_estimators",
+            "fraktal_config",
             # Status fields
             "status",
             "total_simulations",
@@ -590,6 +592,17 @@ class ParametricStudySerializer(serializers.ModelSerializer):
 
         try:
             return validate_estimator_names(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate_fraktal_config(self, value: Any) -> dict[str, Any] | None:
+        """#512: the analyze-simulations rules (#456/#497); null runs none."""
+        from apps.fractal_analysis.services.simulation_batches import (
+            normalize_fraktal_config,
+        )
+
+        try:
+            return normalize_fraktal_config(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
 
