@@ -1,3 +1,4 @@
+import type { FraktalStudyConfig } from './fraktalStudyConfig'
 import type { FractalEstimatorName } from './fractalEstimators'
 /**
  * TypeScript types for pyAgloGen3D frontend.
@@ -498,6 +499,8 @@ export interface ParametricStudy {
   box_counting_params?: BatchBoxCountingParams
   /** #510: estimators computed after each simulation; `[]` runs none. */
   fractal_estimators?: FractalEstimatorName[]
+  /** #512: FRAKTAL queued after each simulation, or null for none. */
+  fraktal_config?: FraktalStudyConfig | null
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   status: SimulationStatus
@@ -525,6 +528,8 @@ export interface CreateParametricStudyInput {
   box_counting_params?: BatchBoxCountingParams
   /** #510: estimators computed after each simulation; `[]` runs none. */
   fractal_estimators?: FractalEstimatorName[]
+  /** #512: FRAKTAL queued after each simulation, or null for none. */
+  fraktal_config?: FraktalStudyConfig | null
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   sintering_config?: unknown
@@ -707,6 +712,9 @@ export type StoredEstimatorKey =
   | 'correlation'
   | 'sandbox'
   | 'lacunarity_mean'
+  // #512: FRAKTAL medians (Df, kf) of each simulation's latest batch.
+  | 'fraktal_df'
+  | 'fraktal_kf'
 
 /** GET .../run-fractal-estimators/status/ (#511): the BC payload plus the run id. */
 export interface FractalEstimatorsJobStatus extends BoxCountingJobStatus {
