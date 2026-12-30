@@ -244,3 +244,158 @@ def test_an_unexpected_error_is_stored_not_raised(project: Project) -> None:
     # One estimator failing says nothing about the other.
     assert blocks["correlation"]["measured"] is True
     assert sim.status == "completed"
+
+
+@pytest.mark.parametrize("estimators", [None, []], ids=["absent", "empty"])
+def test_a_study_without_estimators_writes_nothing(project: Project, estimators: list[str] | None) -> None:
+    sim = _sim_in_study(project, estimators)
+
+    assert run_fractal_estimators_if_configured(str(sim.id)) is None
+
+    sim.refresh_from_db()
+    assert "fractal_estimators" not in _metrics(sim)
+
+
+def test_the_single_simulation_endpoint_still_stores_nothing(project: Project) -> None:
+    sim = _sim_in_study(project, ["ph0"])
+    client = APIClient()
+    client.force_authenticate(user=project.owner)
+
+    response = client.post(
+        f"/api/v1/projects/{project.id}/simulations/{sim.id}/fractal-estimators/",
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    sim.refresh_from_db()
+    assert "fractal_estimators" not in _metrics(sim)
+
+
+# ── Wiring into run_simulation_task (S3, S4) ───────────────────────────
+
+
+def _study_with_queued_sim(project: Project, **study_kwargs: Any) -> Simulation:
+    study = ParametricStudy.objects.create(
+        project=project,
+        name="wired",
+        base_algorithm="tunable_cc",
+        base_parameters={"n_particles": 60},
+        parameter_grid={"n_particles": [60]},
+        **study_kwargs,
+    )
+    sim = Simulation.objects.create(
+        project=project,
+        name="wired sim",
+        algorithm="tunable_cc",
+        parameters={"n_particles": 60, "target_df": 1.8, "target_kf": 1.3},
+        seed=42,
+    )
+    study.simulations.add(sim)
+    return sim
+
+
+def test_the_task_runs_them_after_box_counting(project: Project) -> None:
+    from apps.simulations.tasks import run_simulation_task
+
+    sim = _study_with_queued_sim(
+        project, include_box_counting=True, fractal_estimators=["sandbox"]
+    )
+
+    run_simulation_task(str(sim.id))
+
+    sim.refresh_from_db()
+    assert sim.status == "completed"
+    # Both survive: the estimators' save re-reads what box counting wrote.
+    assert "box_counting" in _metrics(sim)
+    assert _metrics(sim)["fractal_estimators"]["sandbox"]["measured"] is True
+
+
+def test_a_panic_in_the_estimators_does_not_fail_the_simulation(project: Project) -> None:
+    from apps.simulations.tasks import run_simulation_task
+
+    sim = _study_with_queued_sim(project, fractal_estimators=["sandbox"])
+
+    with patch(
+        "apps.simulations.tasks.run_fractal_estimators_if_configured",
+        side_effect=BaseException("PanicException"),
+    ):
+        run_simulation_task(str(sim.id))
+
+    sim.refresh_from_db()
+    assert sim.status == "completed"
+
+
+# ── Judgment-day fixes (#510) ──────────────────────────────────────────
+
+
+def test_ph0_alone_does_not_run_ahlfors(project: Project) -> None:
+    sim = _sim_in_study(project, ["ph0"])
+
+    with patch.object(aglogen_core, "ahlfors_regularity") as ahlfors:
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    ahlfors.assert_not_called()
+    assert set(_metrics(sim.__class__.objects.get(id=sim.id))["fractal_estimators"]) == {"ph0"}
+
+
+def test_an_ahlfors_panic_keeps_the_measured_ph0(project: Project) -> None:
+    sim = _sim_in_study(project, ["ph0", "ahlfors"])
+
+    with patch.object(
+        aglogen_core, "ahlfors_regularity", side_effect=BaseException("PanicException")
+    ):
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    blocks = _metrics(sim)["fractal_estimators"]
+    assert blocks["ph0"]["measured"] is True
+    assert blocks["ahlfors"] == {"measured": False, "error": "PanicException"}
+
+
+def test_a_non_finite_value_is_stored_as_null(project: Project) -> None:
+    sim = _sim_in_study(project, ["sandbox"])
+
+    with patch.object(
+        aglogen_core,
+        "sandbox_dimension",
+        return_value={"dimension": 1.7, "stderr": float("nan"), "r2": float("inf")},
+    ):
+        run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    block = _metrics(sim)["fractal_estimators"]["sandbox"]
+    assert block["dimension"] == 1.7
+    assert block["stderr"] is None and block["r2"] is None
+
+
+def test_a_soft_time_limit_is_not_swallowed(project: Project) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from apps.simulations.services.fractal_estimators import (
+        compute_selected_estimators,
+    )
+
+    centers = np.zeros((10, 3))
+    with patch.object(
+        aglogen_core, "sandbox_dimension", side_effect=SoftTimeLimitExceeded()
+    ), pytest.raises(SoftTimeLimitExceeded):
+        compute_selected_estimators(centers, ["sandbox"])
+
+
+def test_a_simulation_in_two_studies_computes_what_either_asks(project: Project) -> None:
+    sim = _sim_in_study(project, ["sandbox"])
+    other = ParametricStudy.objects.create(
+        project=project,
+        name="other",
+        base_algorithm="tunable_cc",
+        base_parameters={"n_particles": 400},
+        parameter_grid={"n_particles": [400]},
+        fractal_estimators=["lacunarity", "ph0"],
+    )
+    other.simulations.add(sim)
+
+    run_fractal_estimators_if_configured(str(sim.id))
+
+    sim.refresh_from_db()
+    assert list(_metrics(sim)["fractal_estimators"]) == ["ph0", "sandbox", "lacunarity"]

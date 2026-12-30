@@ -2431,6 +2431,16 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 )
                 # Don't fail the whole simulation for box-counting error
 
+            # #510: the study's 3D estimators, same never-fail contract.
+            try:
+                run_fractal_estimators_if_configured(simulation_id)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(
+                    f"Fractal estimators failed for limiting case {simulation_id}: {e}"
+                )
+
             # Create notification for user
             create_simulation_notification(simulation, success=True)
 
@@ -2587,6 +2597,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             # can produce for an engine panic (measured by a judge on PR #255).
             logger.warning(f"Box-counting failed for {simulation_id}: {e}")
             # Don't fail the whole simulation for box-counting error
+
+        # #510: the study's 3D estimators, same never-fail contract.
+        try:
+            run_fractal_estimators_if_configured(simulation_id)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+            logger.warning(f"Fractal estimators failed for {simulation_id}: {e}")
 
         # A budget-exhausted tunable run is a valid, persisted partial result;
         # do not present it to the user as an ordinary full success.
