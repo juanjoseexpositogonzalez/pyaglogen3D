@@ -1,5 +1,36 @@
 //! FRAKTAL analysis parameters (pure Rust, no PyO3).
 
+/// #523: how a FRAKTAL analysis is computed.
+///
+/// `Native` is pyAgloGen3D's own behaviour and the default; nothing about it
+/// changes. `MatlabCompat` reproduces FRAKTAL (MATLAB) as written, to compare
+/// against the original program (see `matlab_compat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnalysisMode {
+    #[default]
+    Native,
+    MatlabCompat,
+}
+
+impl AnalysisMode {
+    /// Stable string tag for serialization / Python / JSON payloads.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::MatlabCompat => "matlab_compat",
+        }
+    }
+
+    /// Inverse of [`AnalysisMode::as_str`]; `None` for an unknown tag.
+    pub fn parse(tag: &str) -> Option<Self> {
+        match tag {
+            "native" => Some(Self::Native),
+            "matlab_compat" => Some(Self::MatlabCompat),
+            _ => None,
+        }
+    }
+}
+
 /// Parameters for the 2012 granulated particle model.
 ///
 /// This model is designed for soot/agglomerates with spherical primary particles.
@@ -48,6 +79,25 @@ impl Granulated2012Params {
             npo_limit,
             escala,
             auto_threshold,
+        }
+    }
+}
+
+impl Granulated2012Params {
+    /// #523: parameters as FRAKTAL fixes them for `AnalysisMode::MatlabCompat`:
+    /// segmentation 10-240 without Otsu (`dimfrac2012.m:8-9`) and
+    /// `npolim = 5` (`dimfrac2012.m:10`). MATLAB's initial δ is 1.
+    pub fn matlab_compat(npix: f64, dpo: f64, delta: f64, correction_3d: bool) -> Self {
+        Self {
+            npix,
+            dpo,
+            delta,
+            correction_3d,
+            pixel_min: 10,
+            pixel_max: 240,
+            npo_limit: 5,
+            escala: 100.0,
+            auto_threshold: false,
         }
     }
 }

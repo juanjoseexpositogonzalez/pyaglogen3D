@@ -1,5 +1,7 @@
 //! FRAKTAL analysis result types (pure Rust, no PyO3).
 
+use super::params::AnalysisMode;
+
 /// Reason why bisection analysis failed to produce a valid result.
 ///
 /// Used to classify the specific failure mode for user-facing diagnostics.
@@ -148,6 +150,16 @@ pub struct FraktalResult {
     pub df_estimate: Option<f64>,
     /// Quality classification of this analysis result.
     pub quality: AnalysisQuality,
+    // ── #523 FRAKTAL/MATLAB parity (additive) ──
+    /// Mode the analysis ran in (`Native` unless asked otherwise).
+    pub analysis_mode: AnalysisMode,
+    /// Exponent `m` of the overlap law used (None when no geometry was computed).
+    pub m_exponent: Option<f64>,
+    /// `matlab_compat` warnings (§2.6 of #523); always empty in `Native`.
+    pub warnings: Vec<String>,
+    /// FRAKTAL's failure text (`-`, `Df fuera rango`, `No hay convergencia`,
+    /// `npo<5`, plus the port's own `Rg<=0`); `None` in `Native`.
+    pub matlab_fallo: Option<String>,
 }
 
 impl Default for FraktalResult {
@@ -176,6 +188,10 @@ impl Default for FraktalResult {
             failure_reason: None,
             df_estimate: None,
             quality: AnalysisQuality::Converged,
+            analysis_mode: AnalysisMode::Native,
+            m_exponent: None,
+            warnings: Vec::new(),
+            matlab_fallo: None,
         }
     }
 }
