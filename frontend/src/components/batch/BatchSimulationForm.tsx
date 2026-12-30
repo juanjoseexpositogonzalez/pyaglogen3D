@@ -2,7 +2,14 @@
 
 import { useState, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
-import { DIMERS_ADVICE, DIMERS_RUNS, needsDimers } from '@/lib/seedTypeAdvice'
+import {
+  DIMERS_ADVICE,
+  DIMERS_RUNS,
+  LOW_DF_DIMERS_ADVICE,
+  LOW_DF_DIMERS_RUNS,
+  needsDimers,
+  needsLowDfDimers,
+} from '@/lib/seedTypeAdvice'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
@@ -23,6 +30,17 @@ import { firstDistributionError } from '@/lib/distributionShape'
 import { Callout } from '@/components/kit/Callout'
 import { Num } from '@/components/kit/Num'
 import { Panel } from '@/components/kit/Panel'
+import {
+  FRACTAL_ESTIMATORS,
+  orderedEstimators,
+  type FractalEstimatorName,
+} from '@/lib/fractalEstimators'
+import {
+  buildFraktalStudyConfig,
+  DEFAULT_FRAKTAL_FIELDS,
+  type FraktalFieldsState,
+} from '@/lib/fraktalStudyConfig'
+import { FraktalConfigFields } from './FraktalConfigFields'
 
 const limitingGeometryOptions = [
   { value: 'chain', label: 'Linear Chain (Df=1)' },
@@ -441,6 +459,12 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
 
   // Box-counting analysis option
   const [includeBoxCounting, setIncludeBoxCounting] = useState(false)
+  const [estimators, setEstimators] = useState<ReadonlySet<FractalEstimatorName>>(
+    () => new Set(),
+  )
+  // #512: FRAKTAL queued after each simulation (off by default).
+  const [fraktalOn, setFraktalOn] = useState(false)
+  const [fraktalFields, setFraktalFields] = useState<FraktalFieldsState>(DEFAULT_FRAKTAL_FIELDS)
   const [boxCountingPointsPerSphere, setBoxCountingPointsPerSphere] = useState(
     String(DEFAULT_POINTS_PER_SPHERE),
   )
@@ -627,7 +651,14 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
   // Only where the algorithm reads the key: on the ones that do not, the server
   // refuses a `seed_type` grid entry (#115) and the sentence would describe a
   // setting the study does not have.
-  const sweepNeedsDimers = !kfSweepIsOpen && needsDimers(highestDf, lowestKf)
+  const highDfSweepNeedsDimers = !kfSweepIsOpen && needsDimers(highestDf, lowestKf)
+  // #513: the low end reads the *lowest* Df the grid reaches (the engine
+  // default when target_df is not swept). No kf condition, so an open kf sweep
+  // does not make it abstain.
+  const sweptDfs = numbersOf('target_df')
+  const lowestDf = sweptDfs.length ? Math.min(...sweptDfs) : ENGINE_DEFAULT_TARGET_DF
+  const lowDfSweepNeedsDimers = needsLowDfDimers(lowestDf)
+  const sweepNeedsDimers = highDfSweepNeedsDimers || lowDfSweepNeedsDimers
   const dimersForced =
     sweepNeedsDimers && seedSweepLacksDimers && consumesSeedType(algorithm)
   // Review round 2 (F4): with no seed-type variation there is no control on
@@ -636,9 +667,13 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
   // note, because the group that would is not rendered either.
   const dimersSentence = !dimersForced
     ? null
-    : seedVariation
-      ? DIMERS_ADVICE
-      : DIMERS_RUNS
+    : lowDfSweepNeedsDimers
+      ? seedVariation
+        ? LOW_DF_DIMERS_ADVICE
+        : LOW_DF_DIMERS_RUNS
+      : seedVariation
+        ? DIMERS_ADVICE
+        : DIMERS_RUNS
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -737,6 +772,10 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
         points_per_sphere: resolvedNumber(readings.points_per_sphere),
         precision: resolvedNumber(readings.precision),
       } : undefined,
+      // #510: always sent, `[]` when nothing is picked.
+      fractal_estimators: orderedEstimators(estimators),
+      // #512: sent only when on; the backend default is null (none queued).
+      ...(fraktalOn ? { fraktal_config: buildFraktalStudyConfig(fraktalFields) } : {}),
     }
 
     onSubmit(data)
@@ -1257,6 +1296,62 @@ export function BatchSimulationForm({ onSubmit, isLoading }: BatchSimulationForm
             </div>
           </div>
         )}
+      </Panel>
+
+      {/* #510: 3D estimators computed inline after each simulation */}
+      <Panel title="Fractal Estimators" bodyClassName="space-y-2">
+        <fieldset>
+          <legend className="text-sm font-medium">
+            Fractal estimators (computed after each simulation)
+          </legend>
+          <div className="mt-2 flex flex-wrap gap-4">
+            {FRACTAL_ESTIMATORS.map(({ name, label }) => (
+              <label key={name} className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={estimators.has(name)}
+                  onChange={(e) => {
+                    const next = new Set(estimators)
+                    if (e.target.checked) next.add(name)
+                    else next.delete(name)
+                    setEstimators(next)
+                  }}
+                  className="h-4 w-4 rounded border-line-strong"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <p className="hint mt-1">
+            Stored per simulation; an estimator that refuses to measure is recorded
+            as not measured and never fails the run.
+          </p>
+        </fieldset>
+      </Panel>
+
+      {/* #512: FRAKTAL queued after each simulation, never awaited */}
+      <Panel title="FRAKTAL Analysis" bodyClassName="space-y-2">
+        <fieldset>
+          <legend className="text-sm font-medium">FRAKTAL analysis (queued after each simulation)</legend>
+          <label className="mt-2 flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fraktalOn}
+              onChange={(e) => setFraktalOn(e.target.checked)}
+              className="h-4 w-4 rounded border-line-strong"
+            />
+            Queue a FRAKTAL analysis after each simulation
+          </label>
+          {fraktalOn && (
+            <div className="mt-3">
+              <FraktalConfigFields value={fraktalFields} onChange={setFraktalFields} />
+            </div>
+          )}
+          <p className="hint mt-1">
+            Renders the projections server-side and creates one FRAKTAL batch per
+            simulation; the simulation completes without waiting for it.
+          </p>
+        </fieldset>
       </Panel>
 
       {/* Projected load */}

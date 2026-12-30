@@ -27,6 +27,10 @@ def _decode_png(png_bytes: bytes) -> Any:
     return np.array(_Image.open(_io.BytesIO(png_bytes)).convert("L"), dtype=np.uint8)
 
 
+# #512: "all" requests are worked through in tandas of this many simulations.
+TANDA_SIZE = 50
+
+
 def _analyze_one_simulation(
     simulation: Any,
     *,
@@ -85,6 +89,9 @@ def _analyze_one_simulation(
         scientific_png_list=list(projections.scientific_pngs),
         input_variants=input_variants,
         origin="simulation",
+        # #512: recorded so a later run can tell "same configuration".
+        projection_mode=mode,
+        projection_config=config,
     )
     return {
         "sim_id": str(simulation.id),
@@ -238,11 +245,28 @@ def analyze_simulations_task(
     failed_sims: list[dict[str, Any]] = []
 
     _progress(0)
+    # #512: work in tandas of TANDA_SIZE — one query loads a tanda's
+    # simulations; progress still counts single simulations.
+    loaded: dict[str, Any] = {}
+    load_error: str | None = None
     for idx, sim_id in enumerate(simulation_ids):
-        try:
+        if idx % TANDA_SIZE == 0:
+            tanda = simulation_ids[idx : idx + TANDA_SIZE]
             # Re-scope to the study the task was enqueued for (defence in
-            # depth: the view already validated membership).
-            sim = Simulation.objects.filter(id=sim_id, studies__id=study_id).first()
+            # depth: the view already validated membership). A failed load
+            # fails this tanda's simulations, never the whole job.
+            try:
+                loaded = {
+                    str(s.id): s
+                    for s in Simulation.objects.filter(id__in=tanda, studies__id=study_id)
+                }
+                load_error = None
+            except Exception as exc:  # noqa: BLE001 — isolate like a per-sim failure
+                loaded, load_error = {}, str(exc)
+        try:
+            if load_error is not None:
+                raise RuntimeError(load_error)
+            sim = loaded.get(str(sim_id))
             if sim is None:
                 raise ValueError(f"Simulation {sim_id} is not in study {study_id}")
             result = _analyze_one_simulation(

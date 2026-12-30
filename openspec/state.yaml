@@ -1,7 +1,7 @@
 project: pyaglogen3d
 artifact_store: openspec
 initialized_at: 2026-04-18
-last_archived: 2026-12-19-460-polydisperse-nm-distributions
+last_archived: 2026-12-29-486-ph0-ahlfors-ui
 archived_changes:
   - verify-rg-2026-04-20
   - import-aggregate-2026-04-21
@@ -37,6 +37,15 @@ archived_changes:
   - 2026-11-08-seed-type-algorithm-scope
   - 2026-11-21-197-nm-import-scale
   - 2026-12-19-460-polydisperse-nm-distributions
+  - 2026-12-29-497-projection-grid
+  - 2026-12-29-333-known-df-figures
+  - 2026-12-29-334-alternative-estimators
+  - 2026-12-29-433-batch-per-image-calibration
+  - 2026-12-29-449-npo-visual-correction
+  - 2026-12-29-456-fraktal-analyze-simulations
+  - 2026-12-29-467-ph0-ahlfors-estimators
+  - 2026-12-29-472-fraktal-direct-analysis
+  - 2026-12-29-486-ph0-ahlfors-ui
 # Los nombres son los directorios reales de openspec/changes/archive/. Conviven dos
 # convenciones historicas (fecha al principio y fecha al final); no se renombran aqui
 # porque un rename rompe cualquier enlace existente a esas rutas. Issue #130.

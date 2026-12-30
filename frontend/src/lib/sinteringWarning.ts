@@ -278,6 +278,7 @@ type RelaunchableStudy = StudyLike & {
   seeds_per_combination?: number
   include_box_counting?: boolean
   box_counting_params?: unknown
+  fractal_estimators?: CreateParametricStudyInput['fractal_estimators']
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
 }
@@ -354,6 +355,7 @@ export function relaunchPayloadFor(
     seeds_per_combination: study.seeds_per_combination,
     include_box_counting: study.include_box_counting,
     box_counting_params: study.box_counting_params as CreateParametricStudyInput['box_counting_params'],
+    fractal_estimators: study.fractal_estimators,
     include_limiting_cases: study.include_limiting_cases,
     limiting_cases_config: limitingCases,
     sintering_config,

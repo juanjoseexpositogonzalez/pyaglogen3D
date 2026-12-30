@@ -1,0 +1,41 @@
+# #512 — Batch: FRAKTAL at simulation time (queued) and deferred for the whole study
+
+Branch `feat/512-batch-fraktal` (from the #511 tree). Delivery: chained PRs, at most 400 changed lines each (persona: «máx 400 líneas»). Runners: pytest (backend), vitest (frontend).
+
+## Specs
+
+- **S1 — At simulation time.** «Añadir a `ParametricStudy` el campo `fraktal_config` (JSON o null). Contiene `algorithm`, `mode` y `config`, con las mismas reglas de validación que `_parse_config` de #456/#497, incluidas las dos formas de grilla de #497.» Serializer: «`fraktal_config` válido, null, inválido (400) y las dos formas de grilla». Cap: «el mismo tope de 2000 por simulación».
+- **S2 — Queue, never wait.** «Al terminar cada simulación, si el estudio lo tiene, se encola **una tarea por simulación** que reutiliza el camino de #472 y crea su `FraktalBatch`.» «La simulación queda `completed` sin esperar al análisis.» «Un fallo de FRAKTAL queda en el `FraktalBatch` y no cambia el estado de la simulación.» «Un estudio sin el campo no encola nada.»
+- **S3 — Deferred.** «`analyze-simulations` acepta `"simulation_ids": "all"` (todas las simulaciones `completed` del estudio) y `"force": false`, que salta las simulaciones que ya tienen un `FraktalBatch` terminado con la misma configuración.» «El límite de 50 por petición se mantiene para listas explícitas. Con `"all"`, el trabajo se trocea en tandas de 50 dentro de la tarea.»
+- **S4 — Same configuration (persona, 2026-12-30).** A batch stores its projection `mode` and normalized `config`; "same configuration" = same algorithm, mode and config. A batch created before this change (no stored config) counts when its algorithm matches: «Valen si coincide el algoritmo (Recomendado)». "Finished" = the batch row exists with at least one successful projection.
+- **S5 — Results.** «`fractal_analysis_summary` añade `fraktal_df` y `fraktal_kf` por configuración, leídos del último `FraktalBatch` terminado de cada simulación para la configuración del estudio.» Statistic: the median over projections («la mediana de las proyecciones»). «`export_csv` añade las columnas `Fraktal_Df` y `Fraktal_kf`, con la misma regla de aparición que #511.» «sin FRAKTAL la salida queda byte a byte igual que hoy.»
+- **S6 — Frontend.** «`FractalAnalysisTab` muestra las distribuciones. `BatchSimulationForm` ofrece la configuración FRAKTAL (el mismo control de grilla de #497) en la sección de análisis.»
+- **S7 — Regression.** «#456 y #472 con la forma de petición actual no cambian.»
+- **S8 — Spec.** «Se añaden deltas a `fraktal-batch-contract` (R-DELTA-S) y a las specs de batch, reconstruidas desde el canónico (regla 8).»
+
+Assumptions (marked): (A1) with a study without `fraktal_config`, the summary reads each simulation's latest finished simulation batch of any configuration; (A2) an explicit list keeps today's behaviour unless `force` is sent, so `force` defaults to false only for `"all"` (S7); (A3) with `"all"` the 2000-image cap applies per tanda of 50; (A4) a failure before the engine runs (rendering) creates no batch: the task fails and the simulation stays `completed`.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+|---|---|---|---|---|
+| T1 | S4 | inline | done | ef93a63 |
+| T2 | S1, S2 | inline | done | c60ac1a |
+| T3 | S3, S4, S7 | inline | done | 46e928f |
+| T4 | S5 | inline | done | 3159e56 |
+| T5 | S6 | inline | done | 7fbc3ef |
+| T6 | S8 | inline | done | da0d75a |
+
+T1: FraktalBatch stores `projection_mode`/`projection_config` (migration 0016) + matching/median helpers. T2: `fraktal_config` field (migration 0012), validation, enqueue hook. T3: `"all"`/`force` in analyze-simulations. T4: summary + CSV. T5: form, analyze panel, tab. T6: OpenSpec.
+
+## Log
+
+- **L1 — Request (issue #512, approved).** «ahora en el batch simulation, ¿se puede lanzar un fraktal analysis en cada simulación? tanto en el momento de simular el aglomerado como en diferido? (como el Df por BC)». Pending decisions resolved by the persona's approval of the issue's proposals (median; 2000 cap).
+- **L2 — 2026-12-30.** Mapping found that `FraktalBatch` stores no projection config and has no status, so "same configuration" was not checkable. Asked; persona chose «Valen si coincide el algoritmo (Recomendado)» → S4.
+- **L3 — T1.** RED: module `services/simulation_batches` missing. GREEN 6 tests (batch stores mode/config through the #472 task; newest finished same-config batch chosen; other config/algorithm/external origin excluded; pre-#512 batch counts on algorithm; no config → newest of any config; medians over successful projections only). fractal_analysis 457 passed; mypy 1642 = develop; migration 0016 adds two nullable/blank columns only.
+- **L4 — T2.** RED: `run_fraktal_if_configured` missing. GREEN 18 tests (normalized grid steps / grid points / fibonacci defaults / null / absent; 400s for non-object, algorithm, mode, img_size, both grid forms, over 2000 projections, and through the API; one #472 task per distinct config with the project owner; none without the field; a broker failure queues nothing and does not raise; `run_simulation_task` completes and queues; a panic in the hook keeps `completed`). Backend 2489 passed; ruff 274, mypy 1642 = develop; migration 0012 adds one nullable column.
+- **L5 — T3.** RED: 8 of 12 failed (the 4 passing pin today's behaviour). GREEN 12 (`"all"` = completed with geometry; past the cap of 50; list keeps the 50 cap; skip unless `force`, pre-#512 batch skipped on algorithm; other config/algorithm not skipped; nothing left → 200 `done` with no task; list + `force:false` skips; list without `force` unchanged, no `skipped` key; 400 for a bad shape or non-boolean force; image cap per tanda of 50 (A3); the task loads one tanda per query, order kept). fractal_analysis 469 passed, #456 suite unchanged.
+- **L6 — T4.** RED: 4 of 5 failed (the passing one pins today's output). GREEN 5 (no FRAKTAL → keys and header unchanged; per-config medians; latest batch for the study's `fraktal_config`; a batch without kf is a kf error; `Fraktal_Df`/`Fraktal_kf` before `Partial`, empty cells without a batch). kf medians for all batches in one query. #511 summary/CSV and #456/R5 summary tests unchanged; simulations 868 passed; ruff 274, mypy 1642.
+- **L7 — T5.** UI tests RED first: 6 failed (form: default grid, point grid + voxel, >2000 warning; panel: whole study posts `"all"` with no selection and shows skipped, force; tab: FRAKTAL panels); the "off sends no `fraktal_config`" test passed from the start (pins today). The pure builder `lib/fraktalStudyConfig.ts` and its 5 tests were written together, so no RED was observed for them. `fraktal_config` is sent only when on, so the pinned payload tests are unchanged; the pinned panel-heading list gains "FRAKTAL Analysis" (the requested panel). `FraktalConfigFields` repeats the #497 fields and bounds instead of refactoring the analyze panel. Frontend 150 files / 1785 tests; type-check clean; lint 0 errors.
+- **L8 — T6.** `openspec/changes/512-batch-fraktal`: MODIFIED R-DELTA-S rebuilt programmatically from the canonical block with additions only (rule 8: the text diff against the canonical shows no removed line); ADDED R-DELTA-T (queue at simulation time), R-DELTA-U (summary/CSV) in `fraktal-batch-contract`, R-DELTA-L (migration 0016) in `fraktal-batch-persistence`. `openspec validate --strict` valid.
+- **L9 — Judgment day (2026-12-30).** Two blind judges on da0d75a: both approve, no CRITICAL/HIGH. Persona decision on the two assumption warnings: «Ajustar los dos (Recomendado)» — A1 replaced: a study without `fraktal_config` shows no FRAKTAL in summary/CSV; A3 replaced: with `"all"` the 2000-projection cap is per simulation (as for `fraktal_config`), an explicit list keeps the total cap. Cheap fixes both judges reported: the view no longer loads full simulation rows for `"all"` (ids only via `values_list`), a failed tanda load fails only that tanda, the list 400 message is restored verbatim, tests for the limiting-case hook path, the panel shows the known total right after the response. OpenSpec R-DELTA-S/U amended accordingly. Left as info: Celery 3300 s soft limit for very large `"all"` runs (S3 mandates tandas inside one task) and the 60-min UI poll; medians computed in Python per request.

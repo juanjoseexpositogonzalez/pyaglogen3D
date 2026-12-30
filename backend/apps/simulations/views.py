@@ -2353,6 +2353,13 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                 sim
             )
 
+        # #511: a stored-estimator key appears in every config as soon as
+        # one completed simulation of the study stores that estimator.
+        stored_fe = _stored_fractal_estimators(group["sims"] for group in groups.values())
+        fe_keys = [entry for entry in _FE_SUMMARY_KEYS if entry[1] in stored_fe]
+        # #512: FRAKTAL medians, same appearance rule.
+        fraktal = _fraktal_medians(study, simulations)
+
         configs = []
         for group in groups.values():
             rg_values: list[float] = []
@@ -2381,6 +2388,35 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     elif win_status == "error":
                         errors += 1
 
+            fe_stats: dict[str, Any] = {}
+            for key, estimator, field in fe_keys:
+                fe_values: list[float] = []
+                fe_errors = 0
+                for sim in group["sims"]:
+                    block = ((sim.metrics or {}).get("fractal_estimators") or {}).get(estimator)
+                    if not block:
+                        continue
+                    value = _fe_value(block, field)
+                    if value is None:
+                        fe_errors += 1
+                    else:
+                        fe_values.append(value)
+                fe_stats[key] = self._estimator_stats(fe_values, errors=fe_errors)
+            if fraktal:
+                for key, position in (("fraktal_df", 0), ("fraktal_kf", 1)):
+                    fk_values: list[float] = []
+                    fk_errors = 0
+                    for sim in group["sims"]:
+                        medians = fraktal.get(sim.id)
+                        if medians is None:
+                            continue
+                        value = medians[position]
+                        if value is None:
+                            fk_errors += 1
+                        else:
+                            fk_values.append(float(value))
+                    fe_stats[key] = self._estimator_stats(fk_values, errors=fk_errors)
+
             partial_simulation_ids = [
                 str(sim.id)
                 for sim in group["sims"]
@@ -2401,6 +2437,7 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                             insufficient_levels=insufficient_levels,
                             errors=errors,
                         ),
+                        **fe_stats,
                     },
                 }
             )
@@ -2434,6 +2471,11 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
         has_windowed = any(
             (sim.metrics or {}).get("box_counting_windowed") for sim in simulations
         )
+        # #511: one column group per estimator some completed simulation stores.
+        stored_fe = _stored_fractal_estimators([simulations])
+        fe_columns = [entry for entry in _FE_CSV_COLUMNS if entry[0] in stored_fe]
+        # #512: FRAKTAL medians, same appearance rule.
+        fraktal = _fraktal_medians(study, simulations)
 
         # Apply user CSV locale prefs (T16). Anonymous callers and fixtures
         # that don't set profile fields fall through to US defaults.
@@ -2495,6 +2537,11 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     "BC_Win_Status",
                 ]
             )
+
+        for _estimator, columns in fe_columns:
+            header.extend(name for name, _field, _fmt in columns)
+        if fraktal:
+            header.extend(["Fraktal_Df", "Fraktal_kf"])
 
         header.append("Partial")
         wrow(header)
@@ -2593,6 +2640,16 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                         )
                     else:
                         row.extend(["", "", "", "", "", ""])
+
+                stored_blocks = sim.metrics.get("fractal_estimators") or {}
+                for estimator, columns in fe_columns:
+                    fe_block = stored_blocks.get(estimator) or {}
+                    for _name, field, fmt in columns:
+                        fe_value = _fe_value(fe_block, field)
+                        row.append(format(fe_value, fmt) if fe_value is not None else "")
+                if fraktal:
+                    medians = fraktal.get(sim.id, (None, None))
+                    row.extend(format(v, ".4f") if v is not None else "" for v in medians)
 
                 row.append(
                     str(bool((sim.metrics or {}).get("budget_exhausted", False))).lower()
@@ -3297,6 +3354,222 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    # ── #511: deferred fractal estimators ──────────────────────────────
+    #
+    # A lightweight claim of its own (`fractal_estimators_task_*`), never
+    # the box-counting one, so both runs can be in flight at once. The row
+    # is the only authority: admission and cancel decide under
+    # `select_for_update`; a claim past its lease is superseded.
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-fractal-estimators"
+    )
+    def run_fractal_estimators(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Compute the study's 3D estimators after the fact (#511).
+
+        Body: `{"estimators": [...], "force": false}`. Names are validated
+        as the study field's (#510). A simulation is skipped when every
+        asked estimator is already stored, unless `force`. Work set ≤ 30 →
+        200 with the summary; > 30 → 202 with a Celery task id.
+        """
+        from .services.fractal_estimators import (
+            ESTIMATOR_NAMES,
+            validate_estimator_names,
+        )
+        from .tasks import (
+            BC_ASYNC_THRESHOLD,
+            run_fractal_estimators_async,
+            run_fractal_estimators_for_study,
+        )
+
+        study = self.get_object()
+        body = request.data if isinstance(request.data, dict) else {}
+
+        raw_force = body.get("force", False)
+        if raw_force is not None and not isinstance(raw_force, bool):
+            return Response(
+                {"error": "force must be a boolean"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        force = bool(raw_force)
+        try:
+            names = validate_estimator_names(body.get("estimators", []))
+        except ValueError as exc:
+            # The shared validator names the study field; this body calls it
+            # `estimators`.
+            message = str(exc).replace("fractal_estimators must", "estimators must")
+            return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+        # Storage order, whatever order the request used.
+        names = [name for name in ESTIMATOR_NAMES if name in names]
+        if not names:
+            return Response(
+                {"error": "estimators must name at least one fractal estimator"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        total = study.simulations.filter(
+            status="completed", geometry__isnull=False
+        ).count()
+        task_id = ""
+        with transaction.atomic():
+            locked = ParametricStudy.objects.select_for_update().get(pk=study.pk)
+            if _fe_claim_is_live(locked, timezone.now()):
+                return Response(
+                    {
+                        "detail": "A fractal-estimators run is already in flight for this study",
+                        "task_id": locked.fractal_estimators_task_id,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if total > BC_ASYNC_THRESHOLD:
+                task_id = str(uuid.uuid4())
+                locked.fractal_estimators_task_id = task_id
+                locked.fractal_estimators_task_state = "dispatched"
+                locked.fractal_estimators_task_payload = {
+                    "estimators": names,
+                    "force": force,
+                    "total": total,
+                }
+                locked.fractal_estimators_task_reserved_at = timezone.now()
+                locked.save(update_fields=_FE_CLAIM_FIELDS)
+
+        if not task_id:
+            results = run_fractal_estimators_for_study(str(study.id), names, force)
+            return Response(
+                {
+                    "status": "completed",
+                    "message": f"Fractal estimators completed: {results['processed']} processed, "
+                    f"{results['skipped']} skipped (already done), {results['failed']} failed",
+                    "results": results,
+                }
+            )
+
+        try:
+            run_fractal_estimators_async.apply_async(
+                args=(str(study.id), names, force),
+                task_id=task_id,
+                expires=_FE_QUEUE_MAX_AGE_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - any broker error must release the study
+            logger.warning("fractal-estimators dispatch failed", exc_info=True)
+            ParametricStudy.objects.filter(
+                pk=study.pk,
+                fractal_estimators_task_id=task_id,
+                fractal_estimators_task_state="dispatched",
+            ).update(
+                fractal_estimators_task_state="failed",
+                fractal_estimators_task_reserved_at=None,
+            )
+            return Response(
+                {"error": "Could not dispatch the fractal-estimators run"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(
+            {"task_id": task_id, "total": total},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["get"], url_path="run-fractal-estimators/status"
+    )
+    def fractal_estimators_job_status(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Status of the study's deferred fractal-estimators run (#511).
+
+        Same payload as the box-counting status — `{status, progress,
+        current, total, error?}` — plus `task_id`; `status` is one of
+        `processing`, `done`, `failed`, `cancelled`. `?task_id=` names the
+        run asked about; a run the row no longer names is a 404.
+        """
+        study = self.get_object()
+        task_id = study.fractal_estimators_task_id
+        asked = request.query_params.get("task_id")
+        if not task_id or (asked and asked != task_id):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        state = study.fractal_estimators_task_state
+        total = int((study.fractal_estimators_task_payload or {}).get("total", 0))
+        payload: dict[str, Any] = {
+            "task_id": task_id,
+            "status": "processing",
+            "progress": 0.0,
+            "current": 0,
+            "total": total,
+        }
+        result = AsyncResult(task_id)
+
+        if state in _FE_LIVE_STATES and not _fe_claim_is_live(study, timezone.now()):
+            payload.update(status="failed", error="The run did not finish within its lease")
+        elif state == "running":
+            meta = result.info if result.state == "PROGRESS" and isinstance(result.info, dict) else {}
+            payload.update(
+                progress=float(meta.get("progress", 0.0)),
+                current=int(meta.get("current", 0)),
+                total=int(meta.get("total", total)),
+            )
+        elif state == "finished":
+            data = result.result if result.state == "SUCCESS" and isinstance(result.result, dict) else {}
+            total = int(data.get("total", total))
+            payload.update(status="done", progress=1.0, current=total, total=total)
+            for key in ("processed", "skipped", "failed"):
+                if key in data:
+                    payload[key] = data[key]
+        elif state == "cancelled":
+            payload.update(status="cancelled")
+        elif state == "failed":
+            error = str(result.info) if result.state == "FAILURE" and result.info else "The run failed"
+            payload.update(status="failed", error=error)
+        return Response(payload)
+
+    @action(  # type: ignore[untyped-decorator]
+        detail=True, methods=["post"], url_path="run-fractal-estimators/cancel"
+    )
+    def cancel_fractal_estimators(
+        self,
+        request: Request,
+        pk: str | None = None,
+        **kwargs: Any,
+    ) -> Response:
+        """Cancel the study's in-flight fractal-estimators run (#511).
+
+        A live claim is retired as `cancelled` under the row lock; the task
+        is revoked after the commit (`terminate` only when it is running).
+        The worker's claim gate ignores a retired delivery and its finish
+        is fenced on a live state, so the tombstone wins. No live claim is
+        a 409.
+        """
+        study = self.get_object()
+        with transaction.atomic():
+            locked = ParametricStudy.objects.select_for_update().get(pk=study.pk)
+            if not _fe_claim_is_live(locked, timezone.now()):
+                return Response(
+                    {"detail": "No fractal-estimators run is in flight for this study"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            task_id = locked.fractal_estimators_task_id
+            terminate = locked.fractal_estimators_task_state == "running"
+            locked.fractal_estimators_task_state = "cancelled"
+            locked.fractal_estimators_task_reserved_at = None
+            locked.save(update_fields=_FE_CLAIM_FIELDS)
+
+            def _revoke() -> None:
+                try:
+                    AsyncResult(task_id).revoke(terminate=terminate)
+                except Exception:  # noqa: BLE001 - the tombstone already released the study
+                    logger.warning("fractal-estimators revoke failed", exc_info=True)
+
+            transaction.on_commit(_revoke)
+        return Response({"status": "cancelled", "task_id": task_id})
+
     @action(detail=True, methods=["post"], url_path="export-projections")
     def export_projections(self, request: Request, pk=None, **kwargs) -> Response:
         """Batch export projections for multiple simulations in a study.
@@ -3367,6 +3640,96 @@ from rest_framework.decorators import api_view, permission_classes  # noqa: E402
 #: sole remaining marker read, for the pre-T18 deploy-window bridge) and is
 #: never written by a new dispatch; `_BC_OWNER_PREFIX` is the preserved
 #: status-ownership record read by `_bc_task_belongs_to_study` (R7).
+# #511: how stored estimator blocks surface — summary key → (block, field),
+# CSV column → (field, format). Storage order; no estimator is ranked.
+_FE_SUMMARY_KEYS: list[tuple[str, str, str]] = [
+    ("ph0", "ph0", "dimension"),
+    ("ahlfors_Q", "ahlfors", "Q"),
+    ("ahlfors_regularity_ratio", "ahlfors", "regularity_ratio"),
+    ("correlation", "correlation", "dimension"),
+    ("sandbox", "sandbox", "dimension"),
+    ("lacunarity_mean", "lacunarity", "lacunarity_mean"),
+]
+_FE_CSV_COLUMNS: list[tuple[str, list[tuple[str, str, str]]]] = [
+    ("ph0", [("PH0_Df", "dimension", ".4f"), ("PH0_StdError", "dimension_stderr", ".6f")]),
+    ("ahlfors", [("Ahlfors_Q", "Q", ".4f"), ("Ahlfors_Ratio", "regularity_ratio", ".4f")]),
+    ("correlation", [("Corr_Df", "dimension", ".4f")]),
+    ("sandbox", [("Sandbox_Df", "dimension", ".4f")]),
+    ("lacunarity", [("Lacunarity_Mean", "lacunarity_mean", ".4f")]),
+]
+
+
+def _fraktal_medians(study: Any, simulations: Any) -> dict[Any, tuple[float | None, float | None]]:
+    """#512: median Df/kf of each simulation's latest finished FRAKTAL batch.
+
+    For the study's ``fraktal_config`` only (a batch made before #512 counts
+    on its algorithm): a study without one shows no FRAKTAL, so batches of
+    different configurations are never mixed. Simulations without such a
+    batch are absent.
+    """
+    from apps.fractal_analysis.services.simulation_batches import (
+        latest_finished_batches,
+        medians_by_batch,
+    )
+
+    cfg = study.fraktal_config if isinstance(study.fraktal_config, dict) else None
+    if not cfg:
+        return {}
+    ids = [sim.id for sim in simulations]
+    found = latest_finished_batches(
+        ids, algorithm=cfg["algorithm"], mode=cfg["mode"], config=cfg["config"]
+    )
+    medians = medians_by_batch(found.values())
+    return {sim_id: medians[batch.id] for sim_id, batch in found.items()}
+
+
+def _stored_fractal_estimators(groups: Any) -> set[str]:
+    """Names some simulation of these groups stores a block for."""
+    return {
+        name
+        for sims in groups
+        for sim in sims
+        for name in ((sim.metrics or {}).get("fractal_estimators") or {})
+    }
+
+
+def _fe_value(block: dict[str, Any], field: str) -> float | None:
+    """The block's number, or None for a refusal or a missing value."""
+    if not block.get("measured"):
+        return None
+    value = block.get(field)
+    return float(value) if isinstance(value, int | float) else None
+
+
+_FE_LIVE_STATES = ("dispatched", "running")
+_FE_QUEUE_MAX_AGE_SECONDS = 60 * 60
+_FE_GRACE_SECONDS = 5 * 60
+_FE_CLAIM_FIELDS = [
+    "fractal_estimators_task_id",
+    "fractal_estimators_task_state",
+    "fractal_estimators_task_payload",
+    "fractal_estimators_task_reserved_at",
+]
+
+
+def _fe_claim_is_live(study: ParametricStudy, now: Any) -> bool:
+    """A `dispatched` or `running` claim inside its lease (#511).
+
+    Queued: the message's own expiry plus a grace; running: the Celery hard
+    limit plus a grace. Past it, admission supersedes the claim.
+    """
+    if study.fractal_estimators_task_state not in _FE_LIVE_STATES:
+        return False
+    reserved = study.fractal_estimators_task_reserved_at
+    if reserved is None:
+        return False
+    if study.fractal_estimators_task_state == "dispatched":
+        lease = _FE_QUEUE_MAX_AGE_SECONDS + _FE_GRACE_SECONDS
+    else:
+        lease = int(settings.CELERY_TASK_TIME_LIMIT) + _FE_GRACE_SECONDS
+    return bool((now - reserved).total_seconds() < lease)
+
+
 _BC_INFLIGHT_PREFIX = "bc-inflight-"
 _BC_OWNER_PREFIX = "bc-owner-"
 _BC_QUEUE_MAX_AGE_SECONDS = 60 * 60

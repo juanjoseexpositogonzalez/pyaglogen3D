@@ -312,4 +312,35 @@ describe('AnalyzeSimulationsPanel (#456)', () => {
     unmount()
     expect(capturedSignal?.aborted).toBe(true)
   })
+
+  it('analyzes the whole study without a selection, skipping what is done (#512)', async () => {
+    mockTrigger.mockResolvedValue({ status: 'done', total_sims: 0, skipped: 2, batches: [], failed_sims: [] })
+    renderPanel()
+
+    fireEvent.click(screen.getByLabelText(/every completed simulation of the study/i))
+    const button = screen.getByRole('button', { name: /Analyze simulations/i })
+    expect((button as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(button)
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger).toHaveBeenCalledWith('proj-1', 'study-1', {
+      simulation_ids: 'all',
+      mode: 'grid',
+      config: { img_size: 512, az_step: 30, el_step: 30 },
+      algorithm: 'granulated_2012',
+    })
+    expect(await screen.findByText(/2 skipped \(already analyzed\)/)).toBeTruthy()
+  })
+
+  it('re-analyzes the whole study with force (#512)', async () => {
+    mockTrigger.mockResolvedValue({ status: 'done', total_sims: 0, skipped: 0, batches: [], failed_sims: [] })
+    renderPanel()
+
+    fireEvent.click(screen.getByLabelText(/every completed simulation of the study/i))
+    fireEvent.click(screen.getByLabelText(/re-analyze simulations already analyzed/i))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze simulations/i }))
+
+    await waitFor(() => expect(mockTrigger).toHaveBeenCalledTimes(1))
+    expect(mockTrigger.mock.calls[0][2]).toMatchObject({ simulation_ids: 'all', force: true })
+  })
 })

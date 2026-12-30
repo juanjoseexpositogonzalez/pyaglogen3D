@@ -10,6 +10,7 @@ import { Slider } from '@/components/ui/slider'
 import { Callout } from '@/components/kit/Callout'
 import { Num } from '@/components/kit/Num'
 import { Panel } from '@/components/kit/Panel'
+import { useNumericFields, type NumericFieldSpec } from '@/lib/numericField'
 import type {
   FraktalModel,
   FraktalSourceType,
@@ -123,6 +124,16 @@ const defaultParams: FormParams = {
  * defaults, same client-side checks, same payload — a shape the backend
  * validates field by field, and one this file does not get to redefine.
  */
+/** Field error shown under a numeric box (#517 S4). */
+function FieldError({ id, message }: { id: string; message: string | null }) {
+  if (!message) return null
+  return (
+    <p id={`${id}-error`} className="text-[12px] text-danger">
+      {message}
+    </p>
+  )
+}
+
 export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: FraktalAnalysisFormProps) {
   const [name, setName] = useState<string>('')
   const [params, setParams] = useState<FormParams>(defaultParams)
@@ -133,6 +144,42 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
   const updateParam = <K extends keyof FormParams>(key: K, value: FormParams[K]) => {
     setParams((prev) => ({ ...prev, [key]: value }))
   }
+
+  // #517 (S4): the numeric boxes can be emptied while typing; an empty or
+  // out-of-range one blocks the submit with a message next to it.
+  const numeric = useNumericFields()
+  const spec = (key: keyof FormParams, rule: NumericFieldSpec['rule']): NumericFieldSpec => ({
+    key,
+    current: params[key] as number,
+    rule,
+  })
+  const numericSpecs = {
+    resolution: spec('resolution', { min: 128, max: 2048, integer: true }),
+    scaleBarPixels: spec('scaleBarPixels', { min: 1, max: 2000 }),
+    scaleBarNm: spec('scaleBarNm', { min: 1, max: 10000 }),
+    npix: spec('npix', { min: 0.1, max: 1000 }),
+    dpo: spec('dpo', { min: 1, max: 1000 }),
+    escala: spec('escala', { min: 10, max: 10000 }),
+    npo_limit: spec('npo_limit', { min: 1, max: 1000, integer: true }),
+    pixel_min: spec('pixel_min', { min: 0, max: 255, integer: true }),
+    pixel_max: spec('pixel_max', { min: 0, max: 255, integer: true }),
+  }
+  // Only the boxes on screen gate the submit.
+  const activeNumericSpecs: NumericFieldSpec[] = [
+    ...(params.source_type === 'simulation_projection' ? [numericSpecs.resolution] : []),
+    numericSpecs.scaleBarPixels,
+    numericSpecs.scaleBarNm,
+    numericSpecs.npix,
+    ...(params.model === 'granulated_2012' ? [numericSpecs.dpo, numericSpecs.npo_limit] : []),
+    numericSpecs.escala,
+    numericSpecs.pixel_min,
+    numericSpecs.pixel_max,
+  ]
+  const numberBox = (key: keyof typeof numericSpecs, onValid: (v: number) => void) =>
+    numeric.inputProps(numericSpecs[key], onValid)
+  const numberError = (key: keyof typeof numericSpecs) => (
+    <FieldError id={key} message={numeric.error(numericSpecs[key])} />
+  )
 
   // Cleanup object URL on unmount
   useEffect(() => {
@@ -164,6 +211,7 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!numeric.validate(activeNumericSpecs)) return
 
     if (params.source_type === 'uploaded_image') {
       if (!imageFile) {
@@ -369,9 +417,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
                 min={128}
                 max={2048}
                 step={64}
-                value={params.resolution}
-                onChange={(e) => updateParam('resolution', parseInt(e.target.value) || 512)}
+                {...numberBox('resolution', (v) => updateParam('resolution', v))}
               />
+              {numberError('resolution')}
             </div>
           </div>
         )}
@@ -406,15 +454,14 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
                   min={1}
                   max={2000}
                   step={1}
-                  value={params.scaleBarPixels}
-                  onChange={(e) => {
-                    const pixels = parseInt(e.target.value) || 100
+                  {...numberBox('scaleBarPixels', (pixels) => {
                     updateParam('scaleBarPixels', pixels)
                     // Auto-calculate npix
                     const calculatedNpix = (pixels / params.scaleBarNm) * 100
                     updateParam('npix', Math.round(calculatedNpix * 10) / 10)
-                  }}
+                  })}
                 />
+                {numberError('scaleBarPixels')}
                 <p className="hint">Measure the scale bar in your image</p>
               </div>
               <div className="space-y-2">
@@ -427,15 +474,14 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
                   min={1}
                   max={10000}
                   step={1}
-                  value={params.scaleBarNm}
-                  onChange={(e) => {
-                    const nm = parseInt(e.target.value) || 100
+                  {...numberBox('scaleBarNm', (nm) => {
                     updateParam('scaleBarNm', nm)
                     // Auto-calculate npix
                     const calculatedNpix = (params.scaleBarPixels / nm) * 100
                     updateParam('npix', Math.round(calculatedNpix * 10) / 10)
-                  }}
+                  })}
                 />
+                {numberError('scaleBarNm')}
                 <p className="hint">Value shown on scale bar (e.g., 50, 100)</p>
               </div>
             </div>
@@ -458,9 +504,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
             min={0.1}
             max={1000}
             step={0.1}
-            value={params.npix}
-            onChange={(e) => updateParam('npix', parseFloat(e.target.value) || 100)}
+            {...numberBox('npix', (v) => updateParam('npix', v))}
           />
+          {numberError('npix')}
           <p className="hint">You can also enter this value directly if you know it</p>
         </div>
 
@@ -512,9 +558,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
                 min={1}
                 max={1000}
                 step={1}
-                value={params.dpo}
-                onChange={(e) => updateParam('dpo', parseFloat(e.target.value) || 40)}
+                {...numberBox('dpo', (v) => updateParam('dpo', v))}
               />
+              {numberError('dpo')}
               <p className="hint">
                 {params.auto_calibrate
                   ? 'Starting value for auto-calibration. The algorithm will search around this value.'
@@ -532,9 +578,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
             min={10}
             max={10000}
             step={10}
-            value={params.escala}
-            onChange={(e) => updateParam('escala', parseFloat(e.target.value) || 100)}
+            {...numberBox('escala', (v) => updateParam('escala', v))}
           />
+          {numberError('escala')}
           <p className="hint">Reference scale in nanometers (default: 100nm)</p>
         </div>
       </Panel>
@@ -567,9 +613,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
                 type="number"
                 min={1}
                 max={1000}
-                value={params.npo_limit}
-                onChange={(e) => updateParam('npo_limit', parseInt(e.target.value) || 5)}
+                {...numberBox('npo_limit', (v) => updateParam('npo_limit', v))}
               />
+              {numberError('npo_limit')}
               <p className="hint">
                 Minimum number of primary particles for valid analysis
               </p>
@@ -627,9 +673,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
               type="number"
               min={0}
               max={255}
-              value={params.pixel_min}
-              onChange={(e) => updateParam('pixel_min', parseInt(e.target.value) || 10)}
+              {...numberBox('pixel_min', (v) => updateParam('pixel_min', v))}
             />
+            {numberError('pixel_min')}
           </div>
           <div className="space-y-2">
             <Label htmlFor="pixel_max">Max Pixel Value</Label>
@@ -638,9 +684,9 @@ export function FraktalAnalysisForm({ onSubmit, isLoading, simulations = [] }: F
               type="number"
               min={0}
               max={255}
-              value={params.pixel_max}
-              onChange={(e) => updateParam('pixel_max', parseInt(e.target.value) || 240)}
+              {...numberBox('pixel_max', (v) => updateParam('pixel_max', v))}
             />
+            {numberError('pixel_max')}
           </div>
         </div>
       </Panel>

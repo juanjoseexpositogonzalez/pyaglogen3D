@@ -845,6 +845,10 @@ describe('<BatchSimulationForm /> — design-system kit', () => {
       'Base Parameters',
       'Parameter Variations',
       'Box-Counting Analysis',
+      // #510: the estimators panel sits right after box counting.
+      'Fractal Estimators',
+      // #512: FRAKTAL queued after each simulation, after the estimators.
+      'FRAKTAL Analysis',
       'Total simulations',
     ])
     // A `Panel` is a <section>, not a div that only looks like a card.
@@ -969,6 +973,8 @@ describe('<BatchSimulationForm /> — the payload the migration must not change'
         parameter_grid: {},
         seeds_per_combination: 1,
         include_box_counting: false,
+        // #510 (S2): always sent, `[]` when nothing is picked.
+        fractal_estimators: [],
       }),
     )
   })
@@ -1003,6 +1009,7 @@ describe('<BatchSimulationForm /> — the payload the migration must not change'
         seeds_per_combination: 1,
         include_box_counting: true,
         box_counting_params: { points_per_sphere: 100, precision: 18 },
+        fractal_estimators: [],
       }),
     )
   })
@@ -1378,5 +1385,158 @@ describe('BatchSimulationForm — R10.8 seed_type is offered only where it is re
     })
 
     expect(parameterOptions()).toContain('seed_type')
+  })
+})
+
+describe('the sweep reaches below Df 1.4 (#513)', () => {
+  function addSeedTypeVariation() {
+    fireEvent.click(screen.getByRole('button', { name: /add variation/i }))
+    const selects = screen.getAllByRole('combobox')
+    fireEvent.change(selects[selects.length - 1], { target: { value: 'seed_type' } })
+  }
+  function addScalarVariationTo(parameter: string, values: string) {
+    fireEvent.click(screen.getByRole('button', { name: /add variation/i }))
+    const selects = screen.getAllByRole('combobox')
+    fireEvent.change(selects[selects.length - 1], { target: { value: parameter } })
+    const cards = screen.getAllByRole('button', { name: /remove variation/i })
+    const card = cards[cards.length - 1].closest('.border-line') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: /discrete/i }))
+    fireEvent.change(within(card).getByPlaceholderText(/e\.g\., 100/i), {
+      target: { value: values },
+    })
+  }
+  function renderTunableCc() {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.change(screen.getAllByRole('combobox')[0], {
+      target: { value: 'tunable_cc' },
+    })
+    return { onSubmit }
+  }
+
+  it('sweeps dimers when the lowest target is below 1.4', () => {
+    const { onSubmit } = renderTunableCc()
+    addSeedTypeVariation()
+    addScalarVariationTo('target_df', '1.2, 1.8')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual([
+      'monomers',
+      'dimers',
+    ])
+    expect(document.getElementById('seed-type-note')?.textContent).toMatch(
+      /changed to dimers for Df below 1\.4/i,
+    )
+  })
+
+  it('leaves the sweep on monomers from 1.4 up', () => {
+    const { onSubmit } = renderTunableCc()
+    addSeedTypeVariation()
+    addScalarVariationTo('target_df', '1.4, 2.0')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual(['monomers'])
+  })
+
+  it('runs dimers when the low sweep never varies the seed type', () => {
+    const { onSubmit } = renderTunableCc()
+    addScalarVariationTo('target_df', '1.1, 1.3')
+
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+
+    expect(onSubmit.mock.calls[0][0].parameter_grid.seed_type).toEqual(['dimers'])
+    const note = document.getElementById('seed-type-note')?.textContent ?? ''
+    expect(note).toMatch(/will run dimers for Df below 1\.4/i)
+    expect(note).not.toMatch(/changed/i)
+  })
+})
+
+describe('fractal estimators after each simulation (#510)', () => {
+  function renderAndSubmit(pick: RegExp[]) {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    const group = screen.getByRole('group', {
+      name: /fractal estimators \(computed after each simulation\)/i,
+    })
+    for (const label of pick) {
+      fireEvent.click(within(group).getByRole('checkbox', { name: label }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    return onSubmit.mock.calls[0][0]
+  }
+
+  it('offers the five estimators next to box counting', () => {
+    render(<BatchSimulationForm onSubmit={vi.fn()} />)
+    const group = screen.getByRole('group', {
+      name: /fractal estimators \(computed after each simulation\)/i,
+    })
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(5)
+  })
+
+  it('sends an empty list when nothing is selected', () => {
+    expect(renderAndSubmit([]).fractal_estimators).toEqual([])
+  })
+
+  it('sends the selection in the backend order, whatever the click order', () => {
+    const data = renderAndSubmit([/sandbox/i, /PH₀/i])
+    expect(data.fractal_estimators).toEqual(['ph0', 'sandbox'])
+  })
+
+  it('leaves box counting as it was', () => {
+    const data = renderAndSubmit([/lacunarity/i])
+    expect(data.include_box_counting).toBe(false)
+    expect(data.box_counting_params).toBeUndefined()
+  })
+})
+
+describe('FRAKTAL queued after each simulation (#512)', () => {
+  function submit(onSubmit = vi.fn()) {
+    fireEvent.click(screen.getByRole('button', { name: /run/i }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    return onSubmit.mock.calls[0][0]
+  }
+
+  it('sends no fraktal_config while FRAKTAL is off', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    expect('fraktal_config' in submit(onSubmit)).toBe(false)
+  })
+
+  it('sends the default grid once FRAKTAL is on', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    expect(submit(onSubmit).fraktal_config).toEqual({
+      algorithm: 'granulated_2012',
+      mode: 'grid',
+      config: { img_size: 512, az_step: 30, el_step: 30 },
+    })
+  })
+
+  it('offers the point grid of #497 and the voxel algorithm', () => {
+    const onSubmit = vi.fn()
+    render(<BatchSimulationForm onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    const group = screen.getByRole('group', { name: /fraktal analysis/i })
+    fireEvent.change(within(group).getByLabelText('FRAKTAL algorithm'), { target: { value: 'voxel_2018' } })
+    fireEvent.change(within(group).getByLabelText('FRAKTAL grid definition'), { target: { value: 'points' } })
+    fireEvent.change(within(group).getByLabelText(/azimuth samples/i), { target: { value: '8' } })
+    expect(submit(onSubmit).fraktal_config).toEqual({
+      algorithm: 'voxel_2018',
+      mode: 'grid',
+      config: { img_size: 512, n_az: 8, n_el: 5 },
+    })
+  })
+
+  it('warns when a simulation would render more than 2000 projections', () => {
+    render(<BatchSimulationForm onSubmit={vi.fn()} />)
+    fireEvent.click(screen.getByLabelText(/queue a fraktal analysis after each simulation/i))
+    const group = screen.getByRole('group', { name: /fraktal analysis/i })
+    fireEvent.change(within(group).getByLabelText(/azimuth step/i), { target: { value: '1' } })
+    expect(within(group).getByRole('alert').textContent).toContain('2000')
   })
 })

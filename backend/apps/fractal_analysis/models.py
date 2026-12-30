@@ -317,6 +317,12 @@ class FraktalBatch(models.Model):
 
     original_zip_filename = models.CharField(max_length=255, blank=True)
 
+    # #512: the projection set a simulation batch was rendered with, so a
+    # later run can tell "same configuration". Empty / null on batches made
+    # before #512 and on uploaded (external) batches.
+    projection_mode = models.CharField(max_length=16, blank=True, default="")
+    projection_config = models.JSONField(null=True, blank=True)
+
     class Meta:
         db_table = "fraktal_batches"
         ordering = ["-created_at"]
@@ -418,6 +424,15 @@ class FraktalBatchImage(models.Model):
         default="converged",
         choices=QUALITY_CHOICES,
         verbose_name="Analysis quality",
+    )
+
+    # #508: engine build that computed this row — the traceability stamp
+    # (aglogen_core.version(), the aglogen-engine crate version baked in
+    # at build time). Blank for legacy rows; stamped on every persist.
+    engine_version = models.CharField(
+        max_length=20,
+        blank=True,
+        verbose_name="Engine version",
     )
 
     # Per-image calibration scale (pixels per 100 nm) — populated at FIRST

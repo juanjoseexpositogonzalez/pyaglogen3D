@@ -1,3 +1,5 @@
+import type { FraktalStudyConfig } from './fraktalStudyConfig'
+import type { FractalEstimatorName } from './fractalEstimators'
 /**
  * TypeScript types for pyAgloGen3D frontend.
  */
@@ -126,6 +128,8 @@ export interface TunableCcParams extends TunableParams {
   // type is the gate that keeps a `null` from an empty box out of a payload.
   dpo_distribution?: CompleteDistributionValue
   target_kf_distribution?: CompleteDistributionValue
+  // #517: Df as a distribution, same shape and validation as kf (range 1.0–3.0).
+  target_df_distribution?: CompleteDistributionValue
   // #460: per-primary size distribution in nm (the form's only size surface;
   // the per-run dpo_distribution stays accepted for API/parametric-study
   // compatibility but is no longer written by the form).
@@ -493,6 +497,10 @@ export interface ParametricStudy {
    */
   include_box_counting?: boolean
   box_counting_params?: BatchBoxCountingParams
+  /** #510: estimators computed after each simulation; `[]` runs none. */
+  fractal_estimators?: FractalEstimatorName[]
+  /** #512: FRAKTAL queued after each simulation, or null for none. */
+  fraktal_config?: FraktalStudyConfig | null
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   status: SimulationStatus
@@ -518,6 +526,10 @@ export interface CreateParametricStudyInput {
   seeds_per_combination?: number
   include_box_counting?: boolean
   box_counting_params?: BatchBoxCountingParams
+  /** #510: estimators computed after each simulation; `[]` runs none. */
+  fractal_estimators?: FractalEstimatorName[]
+  /** #512: FRAKTAL queued after each simulation, or null for none. */
+  fraktal_config?: FraktalStudyConfig | null
   include_limiting_cases?: boolean
   limiting_cases_config?: Record<string, unknown>
   sintering_config?: unknown
@@ -686,7 +698,30 @@ export interface StudyFractalAnalysisConfig {
     rg: StudyEstimatorStats
     bc_legacy: StudyEstimatorStats
     bc_windowed: StudyEstimatorStats
-  }
+  } & Partial<Record<StoredEstimatorKey, StudyEstimatorStats>>
+}
+
+/**
+ * #511: the stored fractal estimators the summary adds — each key appears
+ * only when some completed simulation of the study stores that estimator.
+ */
+export type StoredEstimatorKey =
+  | 'ph0'
+  | 'ahlfors_Q'
+  | 'ahlfors_regularity_ratio'
+  | 'correlation'
+  | 'sandbox'
+  | 'lacunarity_mean'
+  // #512: FRAKTAL medians (Df, kf) of each simulation's latest batch.
+  | 'fraktal_df'
+  | 'fraktal_kf'
+
+/** GET .../run-fractal-estimators/status/ (#511): the BC payload plus the run id. */
+export interface FractalEstimatorsJobStatus extends BoxCountingJobStatus {
+  task_id?: string
+  processed?: number
+  skipped?: number
+  failed?: number
 }
 
 /** GET .../fractal-analysis/ envelope (R5). Distinct from FraktalAnalysisSummary. */

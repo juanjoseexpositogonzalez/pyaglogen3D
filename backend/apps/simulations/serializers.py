@@ -15,6 +15,7 @@ from .distribution_shape import (
     CAPPED_MAGNITUDE,
     STD_OVER_MEAN_CAP,
     SweptShapeError,
+    validate_df_support,
 )
 from .distribution_shape import DISTRIBUTION_KEYS as _DIST_KEYS
 from .distribution_shape import check_algorithm_scope as check_distribution_scope
@@ -135,6 +136,14 @@ class SimulationSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Distribution config for target_kf (CC tunable only): {mode, value/mean/std/min/max}",
     )
+    target_df_distribution = DistributionField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Distribution config for target_df (CC tunable only, Df 1.0-3.0): "
+            "{mode, value/mean/std/min/max}"
+        ),
+    )
 
     class Meta:
         model = Simulation
@@ -157,6 +166,7 @@ class SimulationSerializer(serializers.ModelSerializer):
             "csv_data",
             "dpo_distribution",
             "target_kf_distribution",
+            "target_df_distribution",
         ]
         read_only_fields = [
             "id",
@@ -180,7 +190,8 @@ class SimulationSerializer(serializers.ModelSerializer):
         # These are not model fields — they live inside the params dict.
         dpo_dist = validated_data.pop("dpo_distribution", None)
         kf_dist = validated_data.pop("target_kf_distribution", None)
-        if dpo_dist is not None or kf_dist is not None:
+        df_dist = validated_data.pop("target_df_distribution", None)
+        if dpo_dist is not None or kf_dist is not None or df_dist is not None:
             params = validated_data.get("parameters")
             if isinstance(params, dict):
                 params = dict(params)
@@ -188,6 +199,8 @@ class SimulationSerializer(serializers.ModelSerializer):
                     params["dpo_distribution"] = dpo_dist
                 if kf_dist is not None:
                     params["target_kf_distribution"] = kf_dist
+                if df_dist is not None:
+                    params["target_df_distribution"] = df_dist
                 validated_data["parameters"] = params
 
         if not validated_data.get("name"):
@@ -290,6 +303,18 @@ class SimulationSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate_target_df_distribution(
+        self, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """#517: the shape is kf's (`DistributionField`); the window is Df's."""
+        if value is None:
+            return None
+        try:
+            validate_df_support(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
+
     def validate_parameters(self, value: dict) -> dict:
         """Validate algorithm-specific parameters."""
         algorithm = self.initial_data.get("algorithm")
@@ -381,6 +406,18 @@ class SimulationSerializer(serializers.ModelSerializer):
                 rotation_attempts(value)
             except ValueError as exc:
                 raise serializers.ValidationError(str(exc)) from exc
+            # #517: the form sends the Df distribution inside `parameters`. Same
+            # validator as the kf distribution on the batch surfaces, plus the
+            # Df window, and the message names the field.
+            if value.get("target_df_distribution") is not None:
+                df_dist = value["target_df_distribution"]
+                try:
+                    validate_distribution_shape(df_dist)
+                    validate_df_support(df_dist)
+                except ValueError as exc:
+                    raise serializers.ValidationError(
+                        f"target_df_distribution: {exc}"
+                    ) from exc
 
         return value
 
@@ -518,6 +555,8 @@ class ParametricStudySerializer(serializers.ModelSerializer):
     sintering_config = serializers.JSONField(required=False, allow_null=True)
     include_box_counting = serializers.BooleanField(default=False)
     box_counting_params = serializers.JSONField(required=False, allow_null=True)
+    fractal_estimators = serializers.JSONField(required=False, default=list)
+    fraktal_config = serializers.JSONField(required=False, allow_null=True, default=None)
 
     class Meta:
         model = ParametricStudy
@@ -536,6 +575,8 @@ class ParametricStudySerializer(serializers.ModelSerializer):
             "sintering_config",
             "include_box_counting",
             "box_counting_params",
+            "fractal_estimators",
+            "fraktal_config",
             # Status fields
             "status",
             "total_simulations",
@@ -581,6 +622,26 @@ class ParametricStudySerializer(serializers.ModelSerializer):
         validate_box_counting_params_dict(value)
 
         return value
+
+    def validate_fractal_estimators(self, value: Any) -> list[str]:
+        """#510: a list of distinct known estimator names; `[]` runs none."""
+        from .services.fractal_estimators import validate_estimator_names
+
+        try:
+            return validate_estimator_names(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate_fraktal_config(self, value: Any) -> dict[str, Any] | None:
+        """#512: the analyze-simulations rules (#456/#497); null runs none."""
+        from apps.fractal_analysis.services.simulation_batches import (
+            normalize_fraktal_config,
+        )
+
+        try:
+            return normalize_fraktal_config(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_limiting_cases_config(self, value):
         """Validate limiting cases configuration."""
