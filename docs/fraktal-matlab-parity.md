@@ -236,19 +236,34 @@ Cinco hechos que salen de la medición:
   con factor ≥ 2,19. Con √1,5 los 992 convergen. En los casos que convergen
   con las dos, |ΔDf| es de 0,211 de media y llega a 0,605.
 - Con δ = 1,15 sólo 124 de 992 casos dan resultado: 668 tienen Rg₃D ≤ 0.
-- El respaldo `fminbnd` de `buscafractal2012.m:92` calcula `zpc` con `Azp` y
-  `Bzp` intercambiados respecto a la línea 85. Por eso, cuando no hay cambio
-  de signo, `dimfrac2012.m:100` termina siempre en `No hay convergencia`.
+- El respaldo `fminbnd` de `buscafractal2012.m:87-96` calcula `zpc` (línea 92)
+  con `Azp` y `Bzp` intercambiados respecto a la línea 85. Cuando no hay
+  cambio de signo, el respaldo nunca da resultado: si `fminbnd` cae fuera de
+  (1,001; 2,999), `dfc = 0` y `dimfrac2012.m:69-82` informa `Df fuera rango`;
+  sólo si cae en un punto interior `fun_aprox ≠ 0` y `dimfrac2012.m:100`
+  informa `No hay convergencia`. Con δ = 1,10 los 148 fallos son
+  `Df fuera rango`; con δ = 1,15 hay 179 `No hay convergencia` y 21
+  `Df fuera rango`, un reparto que depende de que la Fase 0 sustituye
+  `fminbnd` por una búsqueda de sección áurea.
 - En producción hay 20 imágenes con Df < 1,10, que convergen con el motor
-  actual (mínimo 1,0074). El barrido de MATLAB las encuentra; el corte previo
-  las perdería.
+  actual (mínimo 1,0074). Por la lectura de la línea 6 (sin corte previo) y por
+  los resultados del motor, el barrido de MATLAB debería encontrarlas; es una
+  extrapolación, no una medición (MATLAB no se ejecutó sobre esas imágenes).
+  El corte previo las perdería.
 
 **«Idéntico a MATLAB» vale hoy sólo con estas condiciones:** la corrección
 desactivada, la segmentación fija 10–240, el `dpo` fijo y el mismo δ. Aun
 así, el Df difiere hasta 1,2·10⁻⁵ (medido: máx. |ΔDf| = 1,221·10⁻⁵, media
-1,083·10⁻⁶). Esa diferencia viene sólo del punto de arranque. MATLAB arranca
-en npo = 10⁶ (`dimfrac2012.m:68`) y el motor prueba varios arranques. Los dos
-paran cuando |ΔDf| < 10⁻⁴, así que el resultado depende del punto de partida.
+1,083·10⁻⁶). El punto de arranque solo produce una diferencia del mismo
+máximo (MATLAB desde npo = 10⁶ frente a MATLAB desde npo = 50: 1,221·10⁻⁵).
+MATLAB arranca en npo = 10⁶ (`dimfrac2012.m:68`) y el motor prueba varios
+arranques. La tolerancia de 10⁻⁴ sale del criterio de parada de la iteración
+(`incr = 10⁻⁴`): los dos paran cuando |ΔDf| < 10⁻⁴.
+
+En D1–D4 el lado MATLAB recibe Rg₂D y Ap de `calculate_geometry` y
+`color_segment` del propio motor, no de una transcripción de
+`dimfrac2012.m:14-32`. D1 valida el solucionador, no la paridad de geometría ni
+de segmentación.
 
 ---
 

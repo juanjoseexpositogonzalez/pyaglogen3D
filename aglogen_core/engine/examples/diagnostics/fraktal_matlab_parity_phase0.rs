@@ -606,6 +606,10 @@ fn part_d(csv_out: &PathBuf) {
     let mut mcorr115_fallos: std::collections::BTreeMap<String, usize> = Default::default();
     let (mut rg2d_min, mut rg2d_max) = (f64::MAX, f64::MIN);
     let delta = 1.10;
+    // D3 explanation: the case with the largest |dkf| between full sweep and pre-cut.
+    let mut d3_worst: Option<(f64, String)> = None;
+    let mut d3_calls_differ = 0usize;
+    let mut d3_npo_max_rel = 0.0f64;
 
     for (ci, &np0) in sizes.iter().enumerate() {
         for (di, &tdf) in dfs.iter().enumerate() {
@@ -662,6 +666,22 @@ fn part_d(csv_out: &PathBuf) {
                 t_corr.add(eok(&ec.status), ec.df, ec.kf, ok(&mc), mc.df, mc.kf);
                 t_seg.add(eok(&e.status), e.df, e.kf, eok(&ea.status), ea.df, ea.kf);
 
+                if ok(&mt) && ok(&mpc) {
+                    if mt.calls != mpc.calls {
+                        d3_calls_differ += 1;
+                    }
+                    d3_npo_max_rel = d3_npo_max_rel.max(((mt.npo - mpc.npo) / mt.npo).abs());
+                    let dkf = (mt.kf - mpc.kf).abs();
+                    if d3_worst.as_ref().map_or(true, |w| dkf > w.0) {
+                        d3_worst = Some((
+                            dkf,
+                            format!(
+                                "np0={np0} df={tdf} az={az} el={el}: full df={:.15} kf={:.9} npo={:.9} calls={} | pre-cut df={:.15} kf={:.9} npo={:.9} calls={}",
+                                mt.df, mt.kf, mt.npo, mt.calls, mpc.df, mpc.kf, mpc.npo, mpc.calls
+                            ),
+                        ));
+                    }
+                }
                 *mat_fallos.entry(mt.fallo.clone()).or_default() += 1;
                 *mcorr_fallos.entry(mc.fallo.clone()).or_default() += 1;
                 *mcorr115_fallos.entry(mc115.fallo.clone()).or_default() += 1;
@@ -708,6 +728,10 @@ fn part_d(csv_out: &PathBuf) {
     t_nat.line("D1 engine native (corr off) vs MATLAB transcription");
     t_start.line("D2 MATLAB start npo=1e6 vs start npo=50 (arranque, D10)");
     t_pc.line("D3 MATLAB full sweep vs pre-cut floor 1.10 (S9)");
+    if let Some((dkf, desc)) = &d3_worst {
+        println!("  D3 worst |dkf| = {dkf:.3e}: {desc}");
+        println!("  D3 cases where the outer-loop call count differs: {d3_calls_differ}; max relative |dnpo| = {d3_npo_max_rel:.3e}");
+    }
     t_corr.line("D4 engine corr on (sqrt1.5, m) vs MATLAB corr on (:40, m)");
     t_seg.line("D5 engine fixed 10-240 vs engine Otsu (synthetic render)");
     println!("MATLAB fallo, corr off, d=1.10: {mat_fallos:?}");
@@ -727,6 +751,9 @@ fn part_d(csv_out: &PathBuf) {
 
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Print repo-relative paths so the committed output is machine-independent.
+    std::env::set_current_dir(&root).expect("chdir to repo root");
+    let root = PathBuf::new();
     let prod = root.join("docs/validation/493/recalculo_fraktal_2012.csv");
     let out = root.join("docs/validation/523/phase0_cases.csv");
     part_a();

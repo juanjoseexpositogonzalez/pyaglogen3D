@@ -177,7 +177,7 @@ Lo comprobé contra `origin/develop` (≥ `482ba76`). Cada punto lleva su eviden
   - `Media` y `Desviación típica` son opcionales (`media_check`, `desv_tip_check`);
   - hay una fila final más, `nº ejecuciones fallidas`;
   - se excluyen las filas con `round(npo)==0`, no las que tienen `npo = 0`.
-- **D14 / `npo_limit`:** MATLAB compara `npo2>=5` sin redondear (`dimfrac2012.m:107`, `:180`), y pyAgloGen3D compara `round(npo)<5` (`granulated_2012.rs:453-456`). Difieren cuando npo está en [4,5; 5).
+- **D14 / `npo_limit`:** MATLAB compara `npo2>=5` sin redondear (`dimfrac2012.m:102`, `:180`), y pyAgloGen3D compara `round(npo)<5` (`granulated_2012.rs:453-456`). Difieren cuando npo está en [4,5; 5).
 - **D8:** la máscara previa 0–240 está en `GeneralExe2012*.m:32` y se aplica multiplicando; la de 10–240 está en `dimfrac2012.m:14`. El efecto neto es una máscara 10–240.
 - **§3, `rg2d` y `m_exponent`:** `rg2d` existe en el resultado de Rust (`result.rs:107`), pero no en los bindings ni en `analysis.results`. `m_exponent` no se guarda en ningún sitio. En las filas antiguas las dos columnas quedan vacías.
 - **§3, arreglo de `n_particles_counted`:** confirmado (`csv_export.py:93` frente a `tasks.py:636`). Producción tiene 0 filas de `FraktalAnalysis`, así que no afecta a datos guardados.
@@ -216,8 +216,8 @@ Requisitos previos: #507 (búsqueda de Df) y #508 (`engine_version`).
 
 ### Decisiones tras la Fase 0 (2026-12-30, evidencia en `docs/validation/523/`)
 
-- **§6.7, tolerancia entre modos:** 10⁻⁴ en lugar de 10⁻⁹. La diferencia medida entre `native` y `matlab_compat` llega a 1,221·10⁻⁵ y viene entera del punto de arranque de la iteración (MATLAB arranca en `npo = 1e6`). 10⁻⁴ es la tolerancia de parada de la propia iteración (`incr = 1e-4`).
-- **Fallback de `buscafractal2012.m:92`:** `matlab_compat` lo reproduce tal cual. MATLAB intercambia `Azp` y `Bzp` respecto de la línea 85, así que toda búsqueda sin cambio de signo termina en «No hay convergencia». La documentación de paridad lo marca como un bug de MATLAB, citando la línea. `native` no cambia.
+- **§6.7, tolerancia entre modos:** 10⁻⁴ en lugar de 10⁻⁹. La diferencia medida entre `native` y `matlab_compat` llega a 1,221·10⁻⁵; el punto de arranque solo (MATLAB desde `npo = 1e6` frente a MATLAB desde `npo = 50`) produce una diferencia del mismo máximo, aunque las medias difieren (1,083·10⁻⁶ frente a 1,120·10⁻⁶). 10⁻⁴ sale del criterio de parada de la propia iteración (`incr = 1e-4`).
+- **Fallback de `buscafractal2012.m:92`:** `matlab_compat` lo reproduce tal cual. MATLAB intercambia `Azp` y `Bzp` respecto de la línea 85, así que el respaldo nunca da resultado: si `fminbnd` cae fuera de (1,001; 2,999), `dfc = 0` y el fallo es «Df fuera rango» (`dimfrac2012.m:69-82`); sólo si cae en un punto interior es «No hay convergencia». El reparto medido (δ = 1,10: 148 «Df fuera rango»; δ = 1,15: 179 «No hay convergencia» y 21 «Df fuera rango») depende de la sección áurea que sustituye a `fminbnd` en la Fase 0. La documentación de paridad lo marca como un bug de MATLAB, citando la línea. `native` no cambia.
 
 ## Tasks
 
@@ -241,10 +241,11 @@ Requisitos previos: #507 (búsqueda de Df) y #508 (`engine_version`).
 - **L3 — Route.** Parent context is past the long-session backstop: each task goes to one bounded writer; the parent verifies, commits and slices.
 - **L4 — T1 Phase 0 (2fd71bf).** Diagnostic `examples/diagnostics/fraktal_matlab_parity_phase0.rs`, output in `docs/validation/523/`. Findings:
   - `buscafractal2012.m` has no pre-cut; it sweeps from Df 1.0, like native (ΔDf ≤ 8.9e-16 over 992 cases).
-  - native vs a MATLAB copy differ by ≤ 1.221e-5, and all of it comes from the start point.
+  - native vs a MATLAB solver copy (same Rg2D/Ap from the engine) differ by ≤ 1.221e-5; the start point alone gives a gap of the same maximum (D2), and the 1e-4 tolerance follows from `incr = 1e-4`.
   - The granulated Rg correction `dimfrac2012.m:40` vs √1.5: 148/992 MATLAB failures at δ = 1.10.
-  - The fallback `:92` swaps Azp/Bzp.
-  - 20/7311 production Df < 1.10.
+  - The fallback `:92` swaps Azp/Bzp: it never succeeds, but ends in «Df fuera rango» when `fminbnd` lands outside (1.001, 2.999) and in «No hay convergencia» only at an interior point (fminbnd is a golden-section stand-in in the diagnostic).
+  - D3 kf gap (1.0e-7 with ΔDf 8.9e-16) explained: Df is bisection-quantized, npo carries a ≤ 5.4e-8 relative residue from a different first iteration.
+  - 20/7311 production Df < 1.10; that MATLAB's sweep finds them is an extrapolation from line 6, not a measurement.
   - §4.5 of the parity doc corrected.
   - Engine 515 passed.
 - **L5 — Decisions after Phase 0 (2026-12-30):** «Barrido desde 1,0 (Recomendado)», «Comparar a 1e-4 (Recomendado)», «Reproducirlo (Recomendado)». Issue body updated (point 1 rewritten, new section «Decisiones tras la Fase 0»).

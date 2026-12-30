@@ -102,6 +102,8 @@ Rg2D range over the mini-corpus: 23.06 .. 850.79 nm
 D1 engine native (corr off) vs MATLAB transcription        n=992   both ok=992   status differ=0    max|dDf|=1.221e-5 mean|dDf|=1.083e-6 max|dkf|=5.253e-6
 D2 MATLAB start npo=1e6 vs start npo=50 (arranque, D10)    n=992   both ok=992   status differ=0    max|dDf|=1.221e-5 mean|dDf|=1.120e-6 max|dkf|=5.253e-6
 D3 MATLAB full sweep vs pre-cut floor 1.10 (S9)            n=992   both ok=992   status differ=0    max|dDf|=8.882e-16 mean|dDf|=7.207e-17 max|dkf|=1.045e-7
+  D3 worst |dkf| = 1.045e-7: np0=10 df=1.5 az=0 el=30: full df=1.173651123046875 kf=1.946698183 npo=8.745765703 calls=5 | pre-cut df=1.173651123046875 kf=1.946698287 npo=8.745766172 calls=5
+  D3 cases where the outer-loop call count differs: 0; max relative |dnpo| = 5.368e-8
 D4 engine corr on (sqrt1.5, m) vs MATLAB corr on (:40, m)  n=992   both ok=844   status differ=148  max|dDf|=6.053e-1 mean|dDf|=2.112e-1 max|dkf|=1.855e-1
 D5 engine fixed 10-240 vs engine Otsu (synthetic render)   n=992   both ok=992   status differ=0    max|dDf|=0.000e0 mean|dDf|=0.000e0 max|dkf|=0.000e0
 MATLAB fallo, corr off, d=1.10: {"-": 992}
