@@ -1039,6 +1039,11 @@ def batch_list_view(request: Request, project_pk: uuid.UUID) -> Response:
             "min_df": json_safe_float(b.min_df),
             "max_df": json_safe_float(b.max_df),
             "original_zip_filename": b.original_zip_filename,
+            # #506 R3: recalculated batches announce it to whoever consults.
+            "recalculated_at": (
+                b.recalculated_at.isoformat() if b.recalculated_at else None
+            ),
+            "recalc_reason": b.recalc_reason or None,
         }
         for b in page
     ]
@@ -1169,6 +1174,11 @@ def batch_detail_view(
             "study_comparison": _build_study_comparison(batch.sim_id, images_data),
             "calibration": calibration,
             "original_zip_filename": batch.original_zip_filename,
+            # #506 R3: the notice rides with the batch payload.
+            "recalculated_at": (
+                batch.recalculated_at.isoformat() if batch.recalculated_at else None
+            ),
+            "recalc_reason": batch.recalc_reason or None,
         }
     )
 
