@@ -309,7 +309,10 @@ class TestRecalculateCommandScope:
             aglogen_core,
             "analyze_fraktal_batch_per_image_scale",
             return_value={
-                "results": [_fake_batch_result(1.42), _fake_batch_result(None, quality="failed")]
+                "results": [
+                    _fake_batch_result(1.42),
+                    _fake_batch_result(None, quality="failed"),
+                ]
             },
         ):
             stdout = io.StringIO()
@@ -326,6 +329,53 @@ class TestRecalculateCommandScope:
         assert corrupt.quality == "failed"
         assert "undecodable" in (corrupt.error or "")
         assert corrupt.fractal_dimension is None  # never imputed
+
+    def test_undecodable_scientific_row_carries_no_fabricated_diagnostics(self) -> None:
+        """JD-A round 2: a corrupt scientific-variant row must carry NO
+        engine numbers at all — the 1x1 placeholder becomes an all-true
+        binary mask and the engine runs a full bisection, so without the
+        overlay the row would persist fabricated diagnostics (R5)."""
+        from django.core.management import call_command
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        row = _make_image_row(batch, 0, df=1.5)
+        row.analysis_input_variant = "scientific"
+        row.png_scientific_bytes = b"corrupt-not-a-png"
+        row.save(update_fields=["analysis_input_variant", "png_scientific_bytes"])
+
+        # The engine sees a valid-looking result for the placeholder; the
+        # overlay must strip every number regardless.
+        fabricated = _fake_batch_result(2.96, quality="failed")
+        fabricated["error"] = None  # engine claims no error for the mask
+        fabricated["failure_reason"] = "no_sign_change"
+        fabricated["bisection_iterations"] = 26
+        fabricated["bisection_residual"] = 4.6e-06
+        fabricated["df_estimate"] = 2.964565134662691
+
+        with patch.object(
+            aglogen_core,
+            "analyze_fraktal_batch_per_image_scale",
+            return_value={"results": [fabricated]},
+        ):
+            call_command(
+                "recalculate_granulated_batches",
+                f"--batch-id={batch.id}",
+                "--write",
+                stdout=io.StringIO(),
+            )
+
+        row.refresh_from_db()
+        assert row.quality == "failed"
+        assert "undecodable" in (row.error or "")
+        assert row.fractal_dimension is None
+        # No fabricated diagnostics survive the overlay:
+        assert row.failure_reason is None
+        assert row.bisection_iterations is None
+        assert row.bisection_residual is None
+        assert row.df_estimate is None
+        assert row.npo_corrected is None
 
     def test_write_persists_the_engine_resolved_dpo(self) -> None:
         """JD-A/JD-B convergent fix: dpo_used follows the reanalysis

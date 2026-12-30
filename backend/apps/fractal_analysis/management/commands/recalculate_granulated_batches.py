@@ -199,9 +199,7 @@ class Command(BaseCommand):
                 raw = bytes(row.image_png)
             try:
                 images.append(
-                    np.array(
-                        Image.open(io.BytesIO(raw)).convert("L"), dtype=np.uint8
-                    )
+                    np.array(Image.open(io.BytesIO(raw)).convert("L"), dtype=np.uint8)
                 )
             except Exception as exc:  # noqa: BLE001
                 load_errors[row.index] = f"undecodable image bytes: {exc!r}"
@@ -228,6 +226,23 @@ class Command(BaseCommand):
                 result["error"] = load_errors[row.index]
                 result["quality"] = "failed"
                 result["fractal_dimension"] = None
+                # JD-A round-2: the placeholder's engine run can emit
+                # fabricated diagnostics (the scientific variant turns the
+                # 1x1 zeros into an all-true mask and runs a full bisection).
+                # A row whose bytes never decoded carries NO engine numbers
+                # at all — R5's "never imputed" covers diagnostics too.
+                for field in (
+                    "failure_reason",
+                    "bisection_iterations",
+                    "bisection_residual",
+                    "df_estimate",
+                    "npo_corrected",
+                    "prefactor",
+                    "r_squared",
+                    "rg_nm",
+                    "n_particles_counted",
+                ):
+                    result[field] = None
 
         batch_changed = 0
         batch_failed_before = 0
@@ -281,9 +296,7 @@ class Command(BaseCommand):
                     # dpo (batch value as fallback), same contract as
                     # reanalyze_failed_images — the row must name the dpo
                     # this recalculation actually used.
-                    row.dpo_used = float(
-                        result.get("dpo_used") or batch.dpo_used
-                    )
+                    row.dpo_used = float(result.get("dpo_used") or batch.dpo_used)
                     row.rg_nm = json_safe_float(  # type: ignore[no-untyped-call]
                         result.get("rg_nm")
                     )
