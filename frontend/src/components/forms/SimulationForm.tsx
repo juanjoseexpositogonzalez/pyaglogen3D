@@ -28,6 +28,73 @@ import { distributionValueError } from '@/lib/distributionShape'
 import { PRIMARY_SIZE_ALGORITHMS, primarySizeCenterNm, primarySizeError } from '@/lib/primarySize'
 import { isComplete } from '@/lib/sinteringShape'
 import { DistributionSelector, type DistributionValue } from './DistributionSelector'
+import { useNumericFields, type NumericFieldSpec } from '@/lib/numericField'
+
+/**
+ * #517 (S3): the Df range `tunable_cc` accepts, mirrored from the backend's
+ * `target_df` check (1.0–3.0), which the Df distribution shares.
+ */
+const DF_MIN = 1.0
+const DF_MAX = 3.0
+
+/** The single number a distribution is centred on: value, mean or midpoint. */
+function distributionCenter(d: DistributionValue): number | null {
+  if (d.mode === 'fixed') return d.value
+  if (d.mode === 'normal') return d.mean
+  return d.min === null || d.max === null ? null : (d.min + d.max) / 2
+}
+
+/**
+ * The lowest and highest value a distribution can draw, for the dimers gates
+ * (#517 S3). A normal one is read at mean ± 3σ, the truncation the engine
+ * applies. `null` while a box is empty: the submit is refused then anyway.
+ */
+function distributionEnds(d: DistributionValue): { low: number; high: number } | null {
+  if (d.mode === 'fixed') return d.value === null ? null : { low: d.value, high: d.value }
+  if (d.mode === 'normal') {
+    if (d.mean === null || d.std === null) return null
+    return { low: d.mean - 3 * d.std, high: d.mean + 3 * d.std }
+  }
+  if (d.min === null || d.max === null) return null
+  return { low: d.min, high: d.max }
+}
+
+/** The Df distribution's range rule on top of the shape rules (#517 S3). */
+function dfRangeError(d: DistributionValue): string | null {
+  const shape = distributionValueError(d, 'target_df_distribution')
+  if (shape) return shape.message
+  // The backend and the engine require the whole support inside [1.0, 3.0]; a
+  // normal is truncated at mean ± 3σ, so that is the span checked.
+  if (d.mode === 'normal') {
+    if (d.mean === null || d.std === null) return null
+    const low = d.mean - 3 * d.std
+    const high = d.mean + 3 * d.std
+    if (low < DF_MIN || high > DF_MAX) {
+      return `'mean' ± 3·'std' must stay between 1.0 and 3.0 (spans ${+low.toFixed(4)} to ${+high.toFixed(4)})`
+    }
+    return null
+  }
+  const values: Array<[string, number | null]> =
+    d.mode === 'fixed'
+      ? [['value', d.value]]
+      : [['min', d.min], ['max', d.max]]
+  for (const [field, v] of values) {
+    if (v !== null && (v < DF_MIN || v > DF_MAX)) {
+      return `'${field}' must be between 1.0 and 3.0`
+    }
+  }
+  return null
+}
+
+/** Field error shown under a numeric box (#517 S4). */
+function FieldError({ id, message }: { id: string; message: string | null }) {
+  if (!message) return null
+  return (
+    <p id={`${id}-error`} className="text-xs text-destructive">
+      {message}
+    </p>
+  )
+}
 
 /**
  * Get complete hexagonal counts: 1, 7, 19, 37, 61, 91, 127, 169, ...
@@ -594,6 +661,32 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
   // 25 nm — the monodisperse flow the diameter field always described.
   const [primarySize, setPrimarySize] = useState<DistributionValue>({ mode: 'fixed', value: 25.0 })
   const [targetKfDistribution, setTargetKfDistribution] = useState<DistributionValue>({ mode: 'fixed', value: 1.3 })
+  // #517 (S3): Df for `tunable_cc` is a distribution too, like kf.
+  const [targetDfDistribution, setTargetDfDistribution] = useState<DistributionValue>({ mode: 'fixed', value: 1.8 })
+  const numeric = useNumericFields()
+
+  // #517 (S4): the six numeric boxes, each with the range its input states.
+  // Which of them the form shows depends on the algorithm; only those gate the submit.
+  const numericSpecs = {
+    n_particles: { key: 'n_particles', current: params.n_particles, rule: { min: 10, max: 100000, integer: true } },
+    primary_particle_diameter_nm: { key: 'primary_diameter', current: params.primary_particle_diameter_nm, rule: { min: 1, max: 1000 } },
+    lattice_size: { key: 'lattice_size', current: params.lattice_size, rule: { min: 50, max: 2000, integer: true } },
+    max_rotation_attempts: { key: 'max_rotation_attempts', current: params.max_rotation_attempts, rule: { min: 10, max: 200, integer: true } },
+    max_placement_attempts: { key: 'max_placement_attempts', current: params.max_placement_attempts, rule: { min: 100, max: 10000, integer: true } },
+    box_size: { key: 'box_size', current: params.box_size, rule: { min: 10, max: 1000 } },
+  } satisfies Record<string, NumericFieldSpec>
+  const activeNumericSpecs: NumericFieldSpec[] = [
+    ...(algorithm !== 'limiting' && algorithm !== 'box_rfa' && algorithm !== 'imported'
+      ? [numericSpecs.n_particles]
+      : []),
+    ...(!PRIMARY_SIZE_ALGORITHMS.includes(algorithm) && algorithm !== 'imported'
+      ? [numericSpecs.primary_particle_diameter_nm]
+      : []),
+    ...(algorithm === 'dla' ? [numericSpecs.lattice_size] : []),
+    ...(algorithm === 'tunable_cc' ? [numericSpecs.max_rotation_attempts] : []),
+    ...(algorithm === 'gcca' ? [numericSpecs.max_placement_attempts] : []),
+    ...(algorithm === 'cca' ? [numericSpecs.box_size] : []),
+  ]
 
   const handleAlgorithmChange = (value: SimulationAlgorithm) => {
     setAlgorithm(value)
@@ -602,6 +695,10 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       clearCsvFile()
     }
     // Set sensible defaults when switching algorithms
+    if (value === 'limiting' || (value !== 'imported' && params.n_particles < 10)) {
+      // The form sets the count itself: a draft typed against the same number is stale.
+      numeric.discard('n_particles')
+    }
     if (value === 'limiting') {
       // Default to N=7 (first complete hexagonal ring) for limiting case
       updateParam('n_particles', 7)
@@ -705,19 +802,27 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
     const activePrimarySize = sizeSpecActive ? primarySize : undefined
     const sizeBroken = sizeSpecActive ? primarySizeError(primarySize) : null
     const kfBroken = distributionValueError(targetKfDistribution, 'target_kf_distribution')
+    // #517 (S3): only `tunable_cc` renders and sends the Df distribution.
+    const dfBroken = algorithm === 'tunable_cc' ? dfRangeError(targetDfDistribution) : null
     const incomplete = sizeBroken
       ? `Primary particle size distribution: ${sizeBroken.message}`
       : kfBroken
         ? `Prefactor distribution: ${kfBroken.message}`
-        : null
+        : dfBroken
+          ? `Fractal dimension distribution: ${dfBroken}`
+          : null
     setDistributionError(incomplete)
-    if (incomplete !== null) return
+    // #517 (S4): an empty or out-of-range numeric box blocks the submit, with its
+    // message next to the field; no default is put back in its place.
+    const numbersValid = numeric.validate(activeNumericSpecs)
+    if (incomplete !== null || !numbersValid) return
     // JD4602-A-002: the completeness gate follows the same scope as the
     // message — a cleared box in a selector the algorithm never shows
     // must not dead-button the submit (the box is not in the payload).
     if (
       (sizeSpecActive && !isComplete(primarySize)) ||
-      !isComplete(targetKfDistribution)
+      !isComplete(targetKfDistribution) ||
+      (algorithm === 'tunable_cc' && !isComplete(targetDfDistribution))
     )
       return
 
@@ -764,12 +869,13 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
       algorithmParams.target_df = params.target_df
       algorithmParams.target_kf = params.target_kf
     } else if (algorithm === 'tunable_cc') {
-      algorithmParams.target_df = params.target_df
-      // The same number the gate reads (#342, S7): the distribution's fixed
-      // value when there is one. An open distribution leaves the slider scalar
-      // in place as the legacy alias it always was — the worker expands the
-      // distribution and ignores it.
-      algorithmParams.target_kf = effectiveTargetKf ?? params.target_kf
+      // #517 (S3): Df and kf travel as the distributions the reader chose, and
+      // the scalars the form always sent stay, derived from each distribution's
+      // centre (fixed value, normal mean, uniform midpoint) so existing
+      // consumers keep reading a number. Both distributions are complete here.
+      algorithmParams.target_df = distributionCenter(targetDfDistribution) ?? params.target_df
+      algorithmParams.target_kf = distributionCenter(targetKfDistribution) ?? params.target_kf
+      ;(algorithmParams as Record<string, unknown>).target_df_distribution = targetDfDistribution
       algorithmParams.seed_cluster_size = params.seed_cluster_size ?? undefined
       algorithmParams.max_rotation_attempts = params.max_rotation_attempts
       // `effectiveSeedType`, not `params.seed_type`: above the gate the payload has
@@ -850,12 +956,11 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
     reader back exactly what they had. The sentence explains why it changed.
   */
   /*
-    #342 (S7): the gate reads the kf the request carries, not the slider. For
-    `tunable_cc` the payload overwrites `target_kf` with the distribution's
-    value when the mode is `fixed`, and the worker expands `normal`/`uniform`
-    and ignores the scalar — a gate on the slider could disable a control over
-    a number that never travels. The ONE number below feeds both the gate and
-    the payload:
+    #342 (S7): the gate reads the kf the request carries. For `tunable_cc` the
+    worker reads the distribution; with a `fixed` one its value is also the
+    scalar `target_kf` the payload sends (#517: the scalar is the distribution's
+    centre, which for `fixed` is that value). The number below is the kf the
+    gate reads:
 
     - `tunable_cc` with a `fixed` distribution → the distribution's value
       (`null` only when the box is empty, and then the submit is refused
@@ -871,13 +976,24 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
         ? targetKfDistribution.value
         : null
       : params.target_kf
+  /*
+    #517 (S3): for `tunable_cc` Df is a distribution. With an open one the gates
+    read the end that fires them — the highest Df for the high gate (>= 2.7), the
+    lowest for the low gate (< 1.4); a normal one is read at mean ± 3σ, the
+    truncation the engine applies. An incomplete one (an empty box) fires
+    nothing: the submit is refused in that state.
+  */
+  const dfEnds =
+    algorithm === 'tunable_cc'
+      ? distributionEnds(targetDfDistribution)
+      : { low: params.target_df, high: params.target_df }
   const highDfNeedsDimers =
-    effectiveTargetKf !== null && needsDimers(params.target_df, effectiveTargetKf)
+    effectiveTargetKf !== null && dfEnds !== null && needsDimers(dfEnds.high, effectiveTargetKf)
   // #513: below Df 1.4 `tunable_cc` lands on the target only with dimers. No kf
   // condition (measured independent of kf), so an open kf distribution does not
   // make this gate abstain the way it does the high one.
   const lowDfNeedsDimers =
-    algorithm === 'tunable_cc' && needsLowDfDimers(params.target_df)
+    algorithm === 'tunable_cc' && dfEnds !== null && needsLowDfDimers(dfEnds.low)
   const gateNeedsDimers = highDfNeedsDimers || lowDfNeedsDimers
   const effectiveSeedType: SeedType = gateNeedsDimers ? 'dimers' : params.seed_type
   const dimersForced = gateNeedsDimers && params.seed_type !== 'dimers'
@@ -1029,9 +1145,9 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 type="number"
                 min={10}
                 max={100000}
-                value={params.n_particles}
-                onChange={(e) => updateParam('n_particles', parseInt(e.target.value) || 1000)}
+                {...numeric.inputProps(numericSpecs.n_particles, (v) => updateParam('n_particles', v))}
               />
+              <FieldError id="n_particles" message={numeric.error(numericSpecs.n_particles)} />
               <p className="text-xs text-muted-foreground">
                 Total particles in the agglomerate (10 - 100,000)
               </p>
@@ -1093,9 +1209,11 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 min={1}
                 max={1000}
                 step={1}
-                value={params.primary_particle_diameter_nm}
-                onChange={(e) => updateParam('primary_particle_diameter_nm', parseFloat(e.target.value) || 25.0)}
+                {...numeric.inputProps(numericSpecs.primary_particle_diameter_nm, (v) =>
+                  updateParam('primary_particle_diameter_nm', v),
+                )}
               />
+              <FieldError id="primary_diameter" message={numeric.error(numericSpecs.primary_particle_diameter_nm)} />
               <p className="text-xs text-muted-foreground">
                 Primary particle diameter (dpo) in nm (soot convention). Results (Rg, coordinates) will be displayed in nm.
               </p>
@@ -1241,9 +1359,9 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 type="number"
                 min={50}
                 max={2000}
-                value={params.lattice_size}
-                onChange={(e) => updateParam('lattice_size', parseInt(e.target.value) || 200)}
+                {...numeric.inputProps(numericSpecs.lattice_size, (v) => updateParam('lattice_size', v))}
               />
+              <FieldError id="lattice_size" message={numeric.error(numericSpecs.lattice_size)} />
               <p className="text-xs text-muted-foreground">
                 Size of the simulation domain
               </p>
@@ -1288,60 +1406,38 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
 
           {algorithm === 'tunable_cc' && (
             <>
+              {/*
+                #517 (S3): Df and kf only through the distribution selector — no
+                slider for either; «Determinista» is a number box. #513: Df for
+                tunable_cc ranges 1.0–3.0 (tip-to-tip placement + the dimers gate
+                below 1.4). The scalar `target_df` / `target_kf` the other
+                algorithms read follow a deterministic value, so switching
+                algorithm keeps the number on screen (#344).
+              */}
               <div className="space-y-2">
-                <Label>
-                  Target Fractal Dimension (Df): {params.target_df.toFixed(2)}
-                </Label>
-                <Slider
-                  // #513: tunable_cc reaches targets down to 1.0 (tip-to-tip
-                  // placement + the dimers gate below 1.4); the PC block keeps 1.4.
-                  min={1.0}
-                  max={3.0}
-                  step={0.1}
-                  value={[params.target_df]}
-                  onValueChange={([v]) => updateParam('target_df', v)}
+                <DistributionSelector
+                  label="target_df"
+                  value={targetDfDistribution}
+                  onChange={(next) => {
+                    setTargetDfDistribution(next)
+                    if (next.mode === 'fixed' && next.value !== null) {
+                      updateParam('target_df', next.value)
+                    }
+                  }}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Target fractal dimension (1.0 = chain-like, 3.0 = compact/dense)
+                  Target fractal dimension, 1.0–3.0 (1.0 = chain-like, 3.0 = compact/dense)
                 </p>
               </div>
 
               <div className="space-y-2">
-                {/*
-                  #344, option A: with the distribution in `fixed`, this slider
-                  and the box below are one number in two controls. The label
-                  and the thumb read the shared number — the distribution's
-                  fixed value, with the stored scalar as the display fallback
-                  only while the box is empty (`null`, #243; the submit is
-                  refused in that state, so no request can carry a number the
-                  screen is not showing). In the open modes (`normal`/
-                  `uniform`) the slider keeps its legacy role: the scalar
-                  alias the worker ignores while the distribution expands.
-                */}
-                <Label>
-                  Target Prefactor (kf):{' '}
-                  {(targetKfDistribution.mode === 'fixed'
-                    ? targetKfDistribution.value ?? params.target_kf
-                    : params.target_kf
-                  ).toFixed(2)}
-                </Label>
-                <Slider
-                  min={0.5}
-                  max={2.5}
-                  step={0.1}
-                  value={[
-                    targetKfDistribution.mode === 'fixed'
-                      ? targetKfDistribution.value ?? params.target_kf
-                      : params.target_kf,
-                  ]}
-                  onValueChange={([v]) => {
-                    // Both aliases move together: the scalar the payload's
-                    // other algorithms read, and the distribution's fixed
-                    // value that the request and the dimers gate actually
-                    // carry for tunable_cc (#342 S7, #344).
-                    updateParam('target_kf', v)
-                    if (targetKfDistribution.mode === 'fixed') {
-                      setTargetKfDistribution({ mode: 'fixed', value: v })
+                <DistributionSelector
+                  label="target_kf"
+                  value={targetKfDistribution}
+                  onChange={(next) => {
+                    setTargetKfDistribution(next)
+                    if (next.mode === 'fixed' && next.value !== null) {
+                      updateParam('target_kf', next.value)
                     }
                   }}
                 />
@@ -1373,9 +1469,11 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                   type="number"
                   min={10}
                   max={200}
-                  value={params.max_rotation_attempts}
-                  onChange={(e) => updateParam('max_rotation_attempts', parseInt(e.target.value) || 50)}
+                  {...numeric.inputProps(numericSpecs.max_rotation_attempts, (v) =>
+                    updateParam('max_rotation_attempts', v),
+                  )}
                 />
+                <FieldError id="max_rotation_attempts" message={numeric.error(numericSpecs.max_rotation_attempts)} />
                 <p className="text-xs text-muted-foreground">
                   Number of rotation attempts to resolve overlaps (10-200)
                 </p>
@@ -1417,38 +1515,6 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                 </p>
               </div>
 
-              {/* Distribution selector for target_kf (PYA-15). #460: the
-                  dpo selector is gone — the per-primary nm selector at the
-                  top of the form owns size for every algorithm (S4/D2). */}
-              {/*
-                #344: the sync is bidirectional — the slider writes the scalar
-                (see its `onValueChange`), and the box writes it back. Without
-                this, typing 1.75 in the box and then opening the distribution
-                (`normal`/`uniform`) left the label and the scalar alias at
-                the stale 1.30 while the box held 1.75 — one number in two
-                controls only while the mode never changed. The scalar follows
-                the box only in `fixed` mode with a non-empty box: an open
-                distribution has no single number to mirror, and an empty one
-                is a refused state whose last number is exactly what the
-                slider's display fallback wants to keep.
-
-                Residual, documented (#344 JD round 1, JD-A-004/JD-B-001): the
-                slider is bounded [0.5, 2.5] and the box is not, so a typed
-                out-of-range kf pins the thumb at an end while the label, the
-                request and the gate carry the real number — and the first
-                drag then replaces it with the clamped value. Fixing it means
-                a product decision on ranges, not a form patch.
-              */}
-              <DistributionSelector
-                label="target_kf"
-                value={targetKfDistribution}
-                onChange={(next) => {
-                  setTargetKfDistribution(next)
-                  if (next.mode === 'fixed' && next.value !== null) {
-                    updateParam('target_kf', next.value)
-                  }
-                }}
-              />
             </>
           )}
 
@@ -1617,9 +1683,11 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                   type="number"
                   min={100}
                   max={10000}
-                  value={params.max_placement_attempts}
-                  onChange={(e) => updateParam('max_placement_attempts', parseInt(e.target.value) || 1000)}
+                  {...numeric.inputProps(numericSpecs.max_placement_attempts, (v) =>
+                    updateParam('max_placement_attempts', v),
+                  )}
                 />
+                <FieldError id="max_placement_attempts" message={numeric.error(numericSpecs.max_placement_attempts)} />
                 <p className="text-xs text-muted-foreground">
                   Maximum attempts to place clusters without overlap (100-10000)
                 </p>
@@ -1734,9 +1802,9 @@ export function SimulationForm({ onSubmit, isLoading }: SimulationFormProps) {
                   type="number"
                   min={10}
                   max={1000}
-                  value={params.box_size}
-                  onChange={(e) => updateParam('box_size', parseFloat(e.target.value) || 100.0)}
+                  {...numeric.inputProps(numericSpecs.box_size, (v) => updateParam('box_size', v))}
                 />
+                <FieldError id="box_size" message={numeric.error(numericSpecs.box_size)} />
                 <p className="text-xs text-muted-foreground">
                   Size of the periodic simulation box
                 </p>

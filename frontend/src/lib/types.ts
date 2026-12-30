@@ -128,6 +128,8 @@ export interface TunableCcParams extends TunableParams {
   // type is the gate that keeps a `null` from an empty box out of a payload.
   dpo_distribution?: CompleteDistributionValue
   target_kf_distribution?: CompleteDistributionValue
+  // #517: Df as a distribution, same shape and validation as kf (range 1.0–3.0).
+  target_df_distribution?: CompleteDistributionValue
   // #460: per-primary size distribution in nm (the form's only size surface;
   // the per-run dpo_distribution stays accepted for API/parametric-study
   // compatibility but is no longer written by the form).
