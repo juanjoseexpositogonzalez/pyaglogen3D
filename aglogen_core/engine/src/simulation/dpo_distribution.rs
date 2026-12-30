@@ -42,6 +42,21 @@ pub enum TargetKfDistribution {
     Uniform { min: f64, max: f64 },
 }
 
+/// Distribution for the target fractal dimension (`target_df`, #517).
+///
+/// Same three variants and validation as [`TargetKfDistribution`]. It has no
+/// `Default`: an absent distribution means `Fixed { value: target_df }`, which
+/// the CC-tunable params carry as `None`.
+#[derive(Debug, Clone, Copy)]
+pub enum TargetDfDistribution {
+    /// Deterministic — always returns `value`, drawing no random numbers.
+    Fixed { value: f64 },
+    /// Truncated Gaussian N(mean, std) bounded to [mean - 3*std, mean + 3*std].
+    Normal { mean: f64, std: f64 },
+    /// Uniform sample over [min, max].
+    Uniform { min: f64, max: f64 },
+}
+
 impl Default for DpoDistribution {
     fn default() -> Self {
         DpoDistribution::Fixed { value: 1.0 }
@@ -123,6 +138,29 @@ impl TargetKfDistribution {
             if min > max {
                 return Err(format!(
                     "target_kf_distribution: uniform range is empty (min {min} > max {max})"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TargetDfDistribution {
+    /// Sample a `target_df` value from this distribution.
+    pub fn sample<R: Rng>(&self, rng: &mut R) -> f64 {
+        match self {
+            Self::Fixed { value } => *value,
+            Self::Normal { mean, std } => sample_truncated_normal(rng, *mean, *std),
+            Self::Uniform { min, max } => rng.gen_range(*min..=*max),
+        }
+    }
+    /// Reject the configurations `sample` cannot serve (see
+    /// [`TargetKfDistribution::validate`]).
+    pub fn validate(&self) -> Result<(), String> {
+        if let Self::Uniform { min, max } = self {
+            if min > max {
+                return Err(format!(
+                    "target_df_distribution: uniform range is empty (min {min} > max {max})"
                 ));
             }
         }
