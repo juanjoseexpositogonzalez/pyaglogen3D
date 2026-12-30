@@ -217,14 +217,26 @@ const chooseSeedType = (value: "monomers" | "dimers" | "trimers") =>
   fireEvent.change(screen.getByLabelText(/seed type/i), { target: { value } });
 
 /**
- * The value that actually travels (#342, S7): for `tunable_cc` the payload's
- * `target_kf` is the distribution's fixed value, not the slider. The dpo
- * selector renders the same "valor" box first, so the prefactor's is the
- * second one.
+ * The selector block under a distribution label. #517 (S3): for `tunable_cc`
+ * Df and kf are typed in their distribution boxes — there is no slider — and
+ * several selectors render a "valor" box, so each is addressed by its label.
  */
+const selector = (label: "target_df" | "target_kf") => {
+  const node = screen.getByText(label, { selector: "label" }).parentElement;
+  if (!node) throw new Error(`no selector for ${label}`);
+  return within(node);
+};
+
+/** The value that actually travels (#342, S7): the kf distribution's box. */
 const setCarriedKf = (value: string) =>
-  fireEvent.change(screen.getAllByLabelText("valor")[1], {
+  fireEvent.change(selector("target_kf").getByLabelText("valor"), {
     target: { value },
+  });
+
+/** The target Df of `tunable_cc`: the Df distribution's fixed value (#517). */
+const setCarriedDf = (value: number) =>
+  fireEvent.change(selector("target_df").getByLabelText("valor"), {
+    target: { value: String(value) },
   });
 
 /**
@@ -238,27 +250,9 @@ const openKfDistribution = () =>
   });
 
 describe("SimulationForm — the dimers gate above the high-Df band (#311, #341)", () => {
-  /**
-   * The target Df control is a native range input under a label that carries its
-   * value, so it is addressed through that label instead of a guessed index.
-   */
-  const sliderUnder = (label: RegExp) => {
-    const node = screen.getByText(label).closest("div")?.querySelector(
-      'input[type="range"]'
-    );
-    if (!node) throw new Error(`no range input under ${label}`);
-    return node as HTMLInputElement;
-  };
-
-  const setTargetDf = (value: number) =>
-    fireEvent.change(sliderUnder(/Target Fractal Dimension \(Df\)/), {
-      target: { value: String(value) },
-    });
-
-  const setTargetKf = (value: number) =>
-    fireEvent.change(sliderUnder(/Target Prefactor \(kf\)/), {
-      target: { value: String(value) },
-    });
+  // #517 (S3): Df and kf are typed in their distribution boxes (no slider).
+  const setTargetDf = setCarriedDf;
+  const setTargetKf = (value: number) => setCarriedKf(String(value));
 
   it("explains the change where monomers stops reaching", () => {
     renderWithAlgorithm("tunable_cc");
@@ -509,31 +503,14 @@ describe("SimulationForm — the dimers gate above the high-Df band (#311, #341)
 // ------------------------------------------------------------------------
 
 describe("SimulationForm — the gate reads the kf the request carries (#342, S7)", () => {
-  const sliderUnder = (label: RegExp) => {
-    const node = screen.getByText(label).closest("div")?.querySelector(
-      'input[type="range"]'
-    );
-    if (!node) throw new Error(`no range input under ${label}`);
-    return node as HTMLInputElement;
-  };
+  const setTargetDf = setCarriedDf;
 
-  const setTargetDf = (value: number) =>
-    fireEvent.change(sliderUnder(/Target Fractal Dimension \(Df\)/), {
-      target: { value: String(value) },
-    });
-
-  const setTargetKf = (value: number) =>
-    fireEvent.change(sliderUnder(/Target Prefactor \(kf\)/), {
-      target: { value: String(value) },
-    });
-
-  it("holds the gate on the fixed value the request carries, whatever the slider says", async () => {
+  it("holds the gate on the fixed value the request carries", async () => {
     // One derivation feeds both the gate and the payload: with a `fixed`
-    // distribution, the number that travels is the distribution's value — a
-    // slider parked at 1.0 cannot open a gate the request's 1.5 closes.
+    // distribution, the number that travels is the distribution's value.
+    // #517 removed the kf slider this test used to park at 1.0.
     const { onSubmit } = renderWithAlgorithm("tunable_cc");
     setTargetDf(2.7);
-    setTargetKf(1.0); // the slider, which nothing reads here
     setCarriedKf("1.5"); // the distribution's value, which travels
 
     const control = screen.getByLabelText(/seed type/i) as HTMLSelectElement;
@@ -557,7 +534,7 @@ describe("SimulationForm — the gate reads the kf the request carries (#342, S7
     chooseSeedType("monomers");
     setTargetDf(2.7);
     openKfDistribution();
-    fireEvent.change(screen.getByLabelText("media"), { target: { value: "1.5" } });
+    fireEvent.change(selector("target_kf").getByLabelText("media"), { target: { value: "1.5" } });
 
     const control = screen.getByLabelText(/seed type/i) as HTMLSelectElement;
     expect(control.value).toBe("monomers");
@@ -573,9 +550,9 @@ describe("SimulationForm — the gate reads the kf the request carries (#342, S7
     ).toBe("normal");
     // S7: the witness also asserts the kf the request carries. With an open
     // distribution there is no single promised kf — that is why the gate
-    // abstains — so the scalar that travels is the slider's legacy alias,
-    // left at its default.
-    expect(onSubmit.mock.calls[0][0].parameters.target_kf).toBe(1.3);
+    // abstains. #517: the scalar that travels is the distribution's centre
+    // (its mean), no longer a slider's legacy alias.
+    expect(onSubmit.mock.calls[0][0].parameters.target_kf).toBe(1.5);
   });
 });
 
@@ -587,14 +564,16 @@ describe("SimulationForm — the dimers gate below Df 1.4 (#513)", () => {
     if (!node) throw new Error(`no range input under ${label}`);
     return node as HTMLInputElement;
   };
-  const setTargetDf = (value: number) =>
-    fireEvent.change(sliderUnder(/Target Fractal Dimension \(Df\)/), {
-      target: { value: String(value) },
-    });
+  // #517 (S3): tunable_cc's Df is the distribution box, not a slider.
+  const setTargetDf = setCarriedDf;
 
-  it("lets tunable_cc ask for a Df down to 1.0", () => {
-    renderWithAlgorithm("tunable_cc");
-    expect(sliderUnder(/Target Fractal Dimension \(Df\)/).min).toBe("1");
+  it("lets tunable_cc ask for a Df down to 1.0", async () => {
+    // #517: the slider's floor of 1.0 is now the Df distribution's range check.
+    const { onSubmit } = renderWithAlgorithm("tunable_cc");
+    setTargetDf(1.0);
+    fireEvent.click(screen.getByRole("button", { name: /run simulation/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].parameters.target_df).toBe(1.0);
   });
 
   it("keeps the tunable (PC) slider floor at 1.4", () => {
