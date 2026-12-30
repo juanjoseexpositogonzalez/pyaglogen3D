@@ -4,11 +4,29 @@
 //! `Native` mode and do not change.
 //!
 //! Every formula cites the line of `matlab_reference/fraktal/*.m` it
-//! transcribes. Where MATLAB is wrong it is reproduced, not fixed.
+//! transcribes. Where MATLAB is wrong it is reproduced, not fixed (the
+//! swapped fallback at `buscafractal2012.m:92`, decision S10 of #523).
 
 use ndarray::{Array2, ArrayView2, Zip};
 
+use super::bisection::BisectionSolver;
+use super::granulated_2012::{
+    calculate_apo, calculate_jf, calculate_kf, calculate_prefactor_coefficients,
+    calculate_zp_granulated,
+};
 use super::image_processing::color_segment;
+
+/// `fallo='-'`: no failure (`dimfrac2012.m:11`).
+pub const FALLO_NONE: &str = "-";
+/// `dimfrac2012.m:75` and `:81`.
+pub const FALLO_DF_OUT_OF_RANGE: &str = "Df fuera rango";
+/// `dimfrac2012.m:101`.
+pub const FALLO_NO_CONVERGENCE: &str = "No hay convergencia";
+/// `dimfrac2012.m:181`.
+pub const FALLO_NPO_BELOW_LIMIT: &str = "npo<5";
+/// Not a MATLAB text: the port's own reason for a corrected Rg <= 0 (#523
+/// §2.6). MATLAB itself would carry a complex Rg into the search.
+pub const FALLO_RG_NOT_POSITIVE: &str = "Rg<=0";
 
 /// #523 §2.6: δ above 1 + 2.165/19.315 ≈ 1.112089 with the correction.
 pub const WARN_NEGATIVE_COEFFICIENT: &str = "el coeficiente de la corrección de Rg es negativo";
@@ -18,6 +36,14 @@ pub const WARN_VOXEL_CORRECTION: &str =
 /// #523 §2.6: correction factor Rg3D / Rg2D above 2.
 pub const WARN_FACTOR_ABOVE_TWO: &str =
     "fuera del intervalo en que la corrección empírica es fiable";
+/// Single start of the outer loop (`dimfrac2012.m:68`).
+pub const NPO_START: f64 = 1_000_000.0;
+/// Outer-loop stop on |ΔDf| (`incr=0.0001`, `dimfrac2012.m:12`).
+pub const OUTER_INCR: f64 = 0.0001;
+/// Outer loop runs while `contaux<50` (`dimfrac2012.m:71`).
+pub const OUTER_MAX_CONTAUX: usize = 50;
+/// `npolim=5`, compared unrounded (`dimfrac2012.m:10`, `:102`, `:180`).
+pub const NPO_LIMIT: f64 = 5.0;
 /// `filmin=10` (`dimfrac2012.m:9`).
 pub const PIXEL_MIN: u8 = 10;
 /// `filmax=240` (`dimfrac2012.m:8`).
@@ -108,4 +134,197 @@ pub fn correct_rg_granulated_matlab(rg2d: f64, delta: f64, correction_3d: bool) 
         factor,
         warnings,
     }
+}
+
+/// Outcome of `dimfrac2012.m` for `granulado='Si'`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatlabDimfrac {
+    /// FRAKTAL's failure text (one of the `FALLO_*` constants).
+    pub fallo: &'static str,
+    /// Rg used by the search (nm), corrected or not.
+    pub rg: f64,
+    /// Exponent `m` (`dimfrac2012.m:38-62`).
+    pub m: f64,
+    /// `Df2012` (0 unless `fallo == "-"`, `:64`, `:103`).
+    pub df: f64,
+    /// `kf2012` (0 unless `fallo == "-"`).
+    pub kf: f64,
+    /// `npo2012 = npo2`, unrounded (0 unless `fallo == "-"`, `:113`).
+    pub npo: f64,
+    /// `df2` of the last `buscafractal2012` call (diagnostic).
+    pub df_last: f64,
+    /// `npo2` of the last call (diagnostic; carries the value behind `npo<5`).
+    pub npo_last: f64,
+    /// Number of `buscafractal2012` calls (0 when the search did not run).
+    pub calls: usize,
+    /// Bisection iterations of the last call.
+    pub last_iterations: usize,
+    /// |f| at the last call's point (unswapped objective, `:49`).
+    pub last_residual: f64,
+    /// Whether the last call found a sign change (else fminbnd ran).
+    pub last_bracket_found: bool,
+    /// `fun_aprox` of the last call.
+    pub last_fun_aprox: f64,
+    /// §2.6 warnings.
+    pub warnings: Vec<String>,
+}
+
+/// Outputs of one `buscafractal2012` call
+/// (`[dfractal,npodf,kf,fun_aprox]`, `buscafractal2012.m:1`) plus the
+/// solver's diagnostics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Buscafractal2012 {
+    /// `dfractal` (0 when no root and fminbnd lands outside (1.001, 2.999)).
+    pub df: f64,
+    /// `npodf = kfc*(dp/dpo)^dfc` (`:100`).
+    pub npodf: f64,
+    /// `kf` at `df`.
+    pub kf: f64,
+    /// `fun_aprox`: 0 after a bracketed root; after an interior fminbnd
+    /// point, the objective with the swapped `zpc` of `:92`.
+    pub fun_aprox: f64,
+    /// Bisection (or golden-section) iterations.
+    pub iterations: usize,
+    /// |f| at `df` with the unswapped objective (`:49`).
+    pub residual: f64,
+    /// Whether the sweep found a sign change (else fminbnd ran).
+    pub bracket_found: bool,
+}
+
+/// `buscafractal2012.m` (whole file).
+///
+/// The sweep `dfmat=1:0.05:3` (`:6`, `:43-78`), the bisection to `incr=1e-5`
+/// (`:5`, `:58-72`) and the `fminbnd(fun,1,3)` stand-in (`:80-88`) are the
+/// engine's `BisectionSolver`, the same full sweep from Df 1.0 that `Native`
+/// uses (#523 S9: MATLAB has no pre-cut). fminbnd itself is replaced by the
+/// solver's golden section; only where it lands matters (`:88`).
+pub fn buscafractal2012_matlab(
+    dp: f64,
+    dpo: f64,
+    npo: f64,
+    ap: f64,
+    m: f64,
+    delta: f64,
+) -> Buscafractal2012 {
+    let (akf, bkf, ckf) = calculate_prefactor_coefficients(npo, delta); // :11-34
+    let objective = |df: f64| {
+        let kf = calculate_kf(df, akf, bkf, ckf); // :45
+        let jf = calculate_jf(df, kf, npo, delta); // :46, kf as is (Native clamps |kf|)
+        let apo = calculate_apo(dpo, jf, delta); // :47
+        let zp = calculate_zp_granulated(npo, df, m); // :41, :48
+        (kf * (dp / dpo).powf(df) - (ap / apo).powf(zp), kf) // :49
+    };
+    let r = BisectionSolver::default().solve(objective, 1.0, 3.0);
+    let mut out = Buscafractal2012 {
+        df: r.df,
+        npodf: 0.0,
+        kf: r.kf,
+        fun_aprox: 0.0, // :5
+        iterations: r.iterations,
+        residual: r.function_value.abs(),
+        bracket_found: r.bracket_found,
+    };
+    if r.df == 0.0 {
+        // :94-95 (fminbnd outside (1.001, 2.999)): dfc = 0, kfc = 0, so
+        // npodf = 0*(dp/dpo)^0 = 0 (:100).
+        out.kf = 0.0;
+        return out;
+    }
+    if !r.bracket_found {
+        // :89-93 — fminbnd landed inside (1.001, 2.999). Line :92 computes
+        // zpc with Azp and Bzp SWAPPED relative to :48 / :85. Reproduced as
+        // is (#523 S10): fun_aprox is then != 0 and dimfrac2012.m:100
+        // reports «No hay convergencia». A MATLAB bug, kept for parity.
+        let dfc = r.df;
+        let kfc = calculate_kf(dfc, akf, bkf, ckf); // :89
+        let jfc = calculate_jf(dfc, kfc, npo, delta); // :90
+        let apoc = calculate_apo(dpo, jfc, delta); // :91
+        let azp = npo.ln() / (0.8488 * npo + 0.1512).ln(); // :41
+        let bzp = 1.5 / (1.0 + 0.3005 / npo.ln()); // :41
+        let zpc = (bzp - 1.0) + (azp + 1.0 - bzp).powf(((dfc - 1.0) / 2.0).powf(m)); // :92
+        out.kf = kfc;
+        out.fun_aprox = kfc * (dp / dpo).powf(dfc) - (ap / apoc).powf(zpc); // :93
+    }
+    out.npodf = out.kf * (dp / dpo).powf(out.df); // :100
+    out
+}
+
+fn record(out: &mut MatlabDimfrac, b: &Buscafractal2012) {
+    out.calls += 1;
+    out.df_last = b.df;
+    out.npo_last = b.npodf;
+    out.last_iterations = b.iterations;
+    out.last_residual = b.residual;
+    out.last_bracket_found = b.bracket_found;
+    out.last_fun_aprox = b.fun_aprox;
+}
+
+/// `dimfrac2012.m` for `granulado='Si'`, from the measured Rg2D (nm) and Ap
+/// (nm²): Rg and `m` (`:37-62`), the outer loop with its single start
+/// (`:66-82`) and the failure texts (`:100-182`). A corrected Rg <= 0 ends
+/// before the search (#523 §2.6).
+pub fn dimfrac2012_granulated_matlab(
+    rg2d: f64,
+    ap: f64,
+    dpo: f64,
+    delta: f64,
+    correction_3d: bool,
+) -> MatlabDimfrac {
+    let m = matlab_m_exponent(correction_3d, Granulado::Si, delta);
+    let corr = correct_rg_granulated_matlab(rg2d, delta, correction_3d);
+    let mut out = MatlabDimfrac {
+        fallo: FALLO_NONE,
+        rg: corr.rg,
+        m,
+        df: 0.0,
+        kf: 0.0,
+        npo: 0.0,
+        df_last: 0.0,
+        npo_last: 0.0,
+        calls: 0,
+        last_iterations: 0,
+        last_residual: 0.0,
+        last_bracket_found: false,
+        last_fun_aprox: 0.0,
+        warnings: corr.warnings,
+    };
+    if corr.rg.is_nan() || corr.rg <= 0.0 {
+        out.fallo = FALLO_RG_NOT_POSITIVE;
+        return out;
+    }
+    let dp = corr.rg * 2.0; // :41
+
+    let mut r = buscafractal2012_matlab(dp, dpo, NPO_START, ap, m, delta); // :68
+    record(&mut out, &r);
+    if r.df != 0.0 {
+        // :69
+        let mut df1 = r.df + 0.05; // :70
+        let mut contaux = 1;
+        while (df1 - r.df).abs() > OUTER_INCR && contaux < OUTER_MAX_CONTAUX {
+            // :71
+            df1 = r.df; // :72
+            let npo1 = r.npodf;
+            r = buscafractal2012_matlab(dp, dpo, npo1, ap, m, delta); // :73
+            record(&mut out, &r);
+            if r.df == 0.0 {
+                out.fallo = FALLO_DF_OUT_OF_RANGE; // :74-76
+                break;
+            }
+            contaux += 1; // :78
+        }
+    } else {
+        out.fallo = FALLO_DF_OUT_OF_RANGE; // :80-81
+    }
+
+    if r.fun_aprox != 0.0 {
+        out.fallo = FALLO_NO_CONVERGENCE; // :100-101
+    } else if r.npodf >= NPO_LIMIT {
+        // :102-104, :113 (unrounded comparison)
+        out.df = r.df;
+        out.kf = r.kf;
+        out.npo = r.npodf;
+    } else if r.npodf < NPO_LIMIT && r.npodf != 0.0 {
+        out.fallo = FALLO_NPO_BELOW_LIMIT; // :180-181
+    }
+    out
 }

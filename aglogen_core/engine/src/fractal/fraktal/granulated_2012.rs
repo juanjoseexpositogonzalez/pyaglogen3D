@@ -19,7 +19,7 @@ use super::result::{FraktalResult, FraktalStatus};
 use super::result::{AnalysisQuality, FailureReason};
 
 /// Soot density in fg/nm³
-const SOOT_DENSITY: f64 = 1.85e-06;
+pub(super) const SOOT_DENSITY: f64 = 1.85e-06;
 
 /// Default max iterations for the bisection solver (used for IterationLimit detection).
 const BISECTION_MAX_ITERATIONS: usize = 100;
@@ -93,7 +93,7 @@ fn mu(npo: f64, h: f64) -> f64 {
 ///
 /// These coefficients are used to compute kf as a function of Df:
 /// kf = akf*Df² + bkf*Df + ckf
-fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
+pub(super) fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
     // gamma = 5/4 * (1 - 1/delta)² / (2 - 1/delta)
     let gamma = 5.0 / 4.0 * (1.0 - 1.0 / delta).powi(2) / (2.0 - 1.0 / delta);
 
@@ -200,12 +200,12 @@ fn calculate_prefactor_coefficients(npo: f64, delta: f64) -> (f64, f64, f64) {
 }
 
 /// Calculate kf as a function of Df.
-fn calculate_kf(df: f64, akf: f64, bkf: f64, ckf: f64) -> f64 {
+pub(super) fn calculate_kf(df: f64, akf: f64, bkf: f64, ckf: f64) -> f64 {
     akf * df.powi(2) + bkf * df + ckf
 }
 
 /// Calculate coordination index Jf.
-fn calculate_jf(df: f64, kf: f64, npo: f64, delta: f64) -> f64 {
+pub(super) fn calculate_jf(df: f64, kf: f64, npo: f64, delta: f64) -> f64 {
     2.0 + JF_D * (delta - 1.0) * (df - 1.0)
         + (JF_A + JF_B * kf.powf(JF_B_EXP) + JF_C * npo.powf(JF_C_EXP))
             * 1e-8
@@ -213,14 +213,14 @@ fn calculate_jf(df: f64, kf: f64, npo: f64, delta: f64) -> f64 {
 }
 
 /// Calculate overlap exponent zp for granulated model.
-fn calculate_zp_granulated(npo: f64, df: f64, m: f64) -> f64 {
+pub(super) fn calculate_zp_granulated(npo: f64, df: f64, m: f64) -> f64 {
     let azp = npo.ln() / (0.8488 * npo + 0.1512).ln();
     let bzp = 1.5 / (1.0 + 0.3005 / npo.ln());
     azp - 1.0 + (bzp + 1.0 - azp).powf(((df - 1.0) / 2.0).powf(m))
 }
 
 /// Calculate projected area of a single primary particle with overlap.
-fn calculate_apo(dpo: f64, jf: f64, delta: f64) -> f64 {
+pub(super) fn calculate_apo(dpo: f64, jf: f64, delta: f64) -> f64 {
     let cos_inv = (1.0 / delta).acos();
     let sin_val = cos_inv.sin();
     0.25 * dpo.powi(2) * (PI - jf * cos_inv + jf / delta * sin_val)
