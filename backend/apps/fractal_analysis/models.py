@@ -420,6 +420,15 @@ class FraktalBatchImage(models.Model):
         verbose_name="Analysis quality",
     )
 
+    # #508: engine build that computed this row — the traceability stamp
+    # (aglogen_core.version(), the aglogen-engine crate version baked in
+    # at build time). Blank for legacy rows; stamped on every persist.
+    engine_version = models.CharField(
+        max_length=20,
+        blank=True,
+        verbose_name="Engine version",
+    )
+
     # Per-image calibration scale (pixels per 100 nm) — populated at FIRST
     # analysis from directions[i].pixels_per_100nm when the ZIP direction
     # carries it, else from the batch-level broadcast value. Nullable with
