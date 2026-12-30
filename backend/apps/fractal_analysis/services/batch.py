@@ -830,6 +830,7 @@ def reanalyze_failed_images(
         "bisection_residual",
         "failure_reason",
         "pixels_per_100nm",
+        "engine_version",
     ]
     still_failed = 0
     done = 0
@@ -877,6 +878,13 @@ def reanalyze_failed_images(
                 result.get("bisection_residual")
             )
             row.failure_reason = result.get("failure_reason")
+            # #508 R2 (JD-A-1): the recompute MUST refresh the traceability
+            # stamp — same rule as persist_batch_results. Without this the
+            # in-place update keeps the stale (or blank, pre-migration-0015)
+            # stamp, so a row recomputed by the current engine build keeps
+            # naming an older one: the exact value-misattribution #508 R2
+            # exists to prevent.
+            row.engine_version = aglogen_core.version()
             # Fix round F10 (no backfill): only rows whose persisted value is
             # already non-null get the field refreshed. Pre-migration NULL
             # rows stay NULL — the batch fallback applies at analysis time

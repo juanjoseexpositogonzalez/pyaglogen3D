@@ -90,3 +90,80 @@ def test_persisted_batch_rows_carry_the_engine_version_that_computed_them() -> N
         "a persisted batch row must name the engine that computed it — the "
         "traceability #508 requires on every saved result"
     )
+
+
+@pytest.mark.django_db
+def test_reanalyzed_failed_row_gets_the_current_engine_version_stamp() -> None:
+    """JD-A-1: in-place re-analysis must refresh the stamp (#508 R2).
+
+    ``reanalyze_failed_images`` recomputes failed rows in place; without an
+    explicit ``engine_version`` assignment (and its ``update_fields`` entry)
+    the recomputed row keeps the stale — or blank, pre-migration-0015 —
+    stamp of whichever build computed it before, while the current build
+    recomputed its values: the exact value-misattribution #508 R2 exists
+    to prevent.
+    """
+    from unittest.mock import patch
+
+    from apps.fractal_analysis.services.batch import reanalyze_failed_images
+
+    user = _make_user()
+    project = _make_project(user)
+    batch = _make_batch(project, user)
+
+    # A failed row stamped by an older engine build (a pre-migration legacy
+    # row would carry a blank stamp — same misattribution class).
+    FraktalBatchImage.objects.create(
+        batch=batch,
+        index=0,
+        filename="proj_000.png",
+        azimuth=0.0,
+        elevation=0.0,
+        dpo_used=25.0,
+        error="Bisection failed",
+        image_png=_make_png(),
+        analysis_input_variant="presentation",
+        quality="failed",
+        pixels_per_100nm=500.0,
+        engine_version="0.1.0",  # stale stamp from an older build
+    )
+
+    fake_engine_payload = {
+        "results": [
+            {
+                "index": 0,
+                "fractal_dimension": 1.78,
+                "prefactor": 1.5,
+                "r_squared": 0.99,
+                "n_particles_counted": 40,
+                "npo_corrected": 61.4,
+                "dpo_used": 25.0,
+                "rg_nm": 150.0,
+                "error": None,
+                "bisection_iterations": 10,
+                "bisection_residual": 0.03,
+                "failure_reason": "none",
+                "df_estimate": None,
+                "quality": "converged",
+            }
+        ],
+        "dpo_used": 25.0,
+        "autocalibrate_source": "manual",
+        "autocalibrate_image_index": None,
+    }
+
+    with patch(
+        "aglogen_core.analyze_fraktal_batch_per_image_scale",
+        return_value=fake_engine_payload,
+    ):
+        summary = reanalyze_failed_images(batch)
+
+    assert summary["reanalyzed"] == 1
+    assert summary["still_failed"] == 0
+
+    row = FraktalBatchImage.objects.get(batch=batch, index=0)
+    assert row.engine_version == aglogen_core.version(), (
+        "a re-analyzed row must name the engine build that recomputed it — "
+        "the in-place update must refresh the traceability stamp, not keep "
+        "the stale one from the build that failed"
+    )
