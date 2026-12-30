@@ -4,7 +4,7 @@ Branch `feat/523-fraktal-parity` (from develop). Delivery: chained PRs, at most 
 
 ## Specs
 
-S1–S8 are the sections §0–§8 of issue #523, quoted verbatim below; S9 is the persona's decisions of 2026-12-30 (they override §2.2 «ya restaurado en #507», the #507 prerequisite, and reparto item 11).
+S1–S8 are the sections §0–§8 of issue #523, quoted verbatim below; S9 is the persona's decisions of 2026-12-30, and S10 the decisions after Phase 0 (they override §2.2 «ya restaurado en #507», the #507 prerequisite, the §6.7 tolerance, and reparto item 11).
 
 # Especificación: paridad con FRAKTAL (MATLAB) y modo de compatibilidad
 
@@ -209,17 +209,22 @@ Requisitos previos: #507 (búsqueda de Df) y #508 (`engine_version`).
 
 ### Decisiones de la persona (2026-12-30)
 
-- **Punto 1, búsqueda de Df:** `matlab_compat` tiene su propia búsqueda, la de `buscafractal2012.m` con el corte previo, piso de Df ≈ 1,10 incluido. El modo normal sigue con el barrido de rango completo de #433, sin cambios. #507 no se reabre: se abandonó el 2026-12-29 porque el corte previo rompe 20 imágenes reales de producción con Df < 1,10 (`docs/validation/493/recalculo_fraktal_2012.csv`; véase el cierre de #509). La documentación de `matlab_compat` explica esa limitación, que es la de MATLAB. Esto sustituye al «ya restaurado en #507» de §2.2 y al requisito previo #507 del reparto.
+- **Punto 1, búsqueda de Df:** `matlab_compat` usa el barrido desde Df = 1,0 de `buscafractal2012.m:6` (`dfmat=1:0.05:3`), que es el mismo barrido completo de #433 que ya usa `native`. **No hay corte previo en MATLAB**: el piso de 1,10 venía del port (cierre de #509). La Fase 0 midió una diferencia de Df ≤ 8,9·10⁻¹⁶ entre los dos barridos en 992 casos. #507 sigue cerrada, y las 20 imágenes de producción con Df < 1,10 siguen convergiendo. Esto sustituye al «ya restaurado en #507» de §2.2 y al requisito previo #507 del reparto.
 - **Punto 4, imágenes scientific:** en `matlab_compat` se fuerza la variante de presentación (la imagen en grises que recibía MATLAB). La variante usada queda registrada en el lote.
 - **Punto 5, vóxel → `npo`:** queda fuera de esta issue. `matlab_compat` cubre el modelo granulado de 2012; con el vóxel granulado, el modo se rechaza con un mensaje claro. El paso vóxel → `npo` irá en otra issue, con su propio diagnóstico de Fase 0. El reparto deja de incluir su punto 11 (opcional).
 - **Punto 7, XLSX:** se agrega `openpyxl` como dependencia del backend (`pyproject.toml` y `uv.lock`).
+
+### Decisiones tras la Fase 0 (2026-12-30, evidencia en `docs/validation/523/`)
+
+- **§6.7, tolerancia entre modos:** 10⁻⁴ en lugar de 10⁻⁹. La diferencia medida entre `native` y `matlab_compat` llega a 1,221·10⁻⁵ y viene entera del punto de arranque de la iteración (MATLAB arranca en `npo = 1e6`). 10⁻⁴ es la tolerancia de parada de la propia iteración (`incr = 1e-4`).
+- **Fallback de `buscafractal2012.m:92`:** `matlab_compat` lo reproduce tal cual. MATLAB intercambia `Azp` y `Bzp` respecto de la línea 85, así que toda búsqueda sin cambio de signo termina en «No hay convergencia». La documentación de paridad lo marca como un bug de MATLAB, citando la línea. `native` no cambia.
 
 ## Tasks
 
 | ID | Reparto item | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | 1. Fase 0 (diagnóstico) + `docs/fraktal-matlab-parity.md` §4.5 | delegated (context backstop) | pending | |
-| T2 | 2. Motor: `analysis_mode`, Rg de MATLAB, avisos, arranque único, segmentación fija, textos de fallo, `m` y `rg2d`; búsqueda de Df con corte previo sólo en `matlab_compat` (S9) | pending | pending | |
+| T1 | 1. Fase 0 (diagnóstico) + `docs/fraktal-matlab-parity.md` §4.5 | delegated (context backstop) | done | 2fd71bf |
+| T2 | 2. Motor: `analysis_mode`, Rg de MATLAB, avisos, arranque único, segmentación fija, textos de fallo, `m` y `rg2d`; búsqueda de Df: el barrido desde 1,0 que ya existe (S9); fallback de `buscafractal2012.m:92` reproducido tal cual (S10) | pending | pending | |
 | T3 | 3. Bindings y `FraktalAnalysis` | pending | pending | |
 | T4 | 4. Lote: δ, `correction_3d`, modo; presentación forzada en `matlab_compat` (S9) | pending | pending | |
 | T5 | 5. `BatchImageResult` / `FraktalBatchImage` ampliados, CSV de lote | pending | pending | |
@@ -234,3 +239,12 @@ Requisitos previos: #507 (búsqueda de Df) y #508 (`engine_version`).
 - **L1 — Request (2026-12-29, verbatim):** «Para cuando podáis, ir añadiendo esto:» followed by the pasted spec «Especificación: paridad con FRAKTAL (MATLAB) y modo de compatibilidad», filed as #523.
 - **L2 — Approval (2026-12-30):** «aprobado, vamos con eso». Decisions: «Búsqueda propia (Recomendado)» (after the first answer, «Reabrir #507», was withdrawn: #507/#509 were abandoned on 2026-12-29 because the pre-cut breaks 20 production images with Df < 1.10), «Forzar presentación (Recomendado)», «Fuera por ahora (Recomendado)», «Sí, openpyxl (Recomendado)».
 - **L3 — Route.** Parent context is past the long-session backstop: each task goes to one bounded writer; the parent verifies, commits and slices.
+- **L4 — T1 Phase 0 (2fd71bf).** Diagnostic `examples/diagnostics/fraktal_matlab_parity_phase0.rs`, output in `docs/validation/523/`. Findings:
+  - `buscafractal2012.m` has no pre-cut; it sweeps from Df 1.0, like native (ΔDf ≤ 8.9e-16 over 992 cases).
+  - native vs a MATLAB copy differ by ≤ 1.221e-5, and all of it comes from the start point.
+  - The granulated Rg correction `dimfrac2012.m:40` vs √1.5: 148/992 MATLAB failures at δ = 1.10.
+  - The fallback `:92` swaps Azp/Bzp.
+  - 20/7311 production Df < 1.10.
+  - §4.5 of the parity doc corrected.
+  - Engine 515 passed.
+- **L5 — Decisions after Phase 0 (2026-12-30):** «Barrido desde 1,0 (Recomendado)», «Comparar a 1e-4 (Recomendado)», «Reproducirlo (Recomendado)». Issue body updated (point 1 rewritten, new section «Decisiones tras la Fase 0»).
