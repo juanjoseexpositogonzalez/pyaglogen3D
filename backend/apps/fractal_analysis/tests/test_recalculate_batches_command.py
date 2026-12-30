@@ -243,6 +243,135 @@ class TestRecalculateCommandScope:
         assert row.fractal_dimension is None
         assert row.quality == "failed"
 
+    def test_one_failing_batch_does_not_abort_the_run(self) -> None:
+        """JD-A/JD-B convergent fix: per-batch error isolation."""
+        from django.core.management import call_command
+
+        user = _make_user()
+        project = _make_project(user)
+        good = _make_batch(project, user)
+        bad = _make_batch(project, user)
+        _make_image_row(good, 0, df=1.5)
+        _make_image_row(bad, 0, df=1.5)
+
+        calls: list[int] = []
+
+        def side_effect(
+            images: list[Any],
+            scales: list[float],
+            per_image: bool,
+            dpo: float,
+            algorithm: str,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
+            # First call (good batch) succeeds; second (bad batch) explodes.
+            calls.append(len(calls))
+            if len(calls) == 1:
+                return {"results": [_fake_batch_result(1.42) for _ in images]}
+            raise RuntimeError("engine exploded on this batch")
+
+        with patch.object(
+            aglogen_core,
+            "analyze_fraktal_batch_per_image_scale",
+            side_effect=side_effect,
+        ):
+            stdout = io.StringIO()
+            call_command(
+                "recalculate_granulated_batches",
+                "--write",
+                stdout=stdout,
+            )
+
+        out = stdout.getvalue()
+        # The bad batch is reported as skipped, the run completes with a
+        # TOTAL line, and the good batch WAS written.
+        assert "ERROR" in out
+        assert "TOTAL:" in out
+        assert "batches_failed=1" in out
+        good_row = FraktalBatchImage.objects.get(batch=good, index=0)
+        assert good_row.fractal_dimension == 1.42
+        good.refresh_from_db()
+        assert good.recalculated_at is not None
+
+    def test_undecodable_image_becomes_failed_row_not_an_abort(self) -> None:
+        """JD-A/JD-B convergent fix: per-image error isolation."""
+        from django.core.management import call_command
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user)
+        ok = _make_image_row(batch, 0, df=1.5)
+        corrupt = _make_image_row(batch, 1, df=1.5)
+        corrupt.image_png = b"not-a-png-at-all"
+        corrupt.save(update_fields=["image_png"])
+
+        with patch.object(
+            aglogen_core,
+            "analyze_fraktal_batch_per_image_scale",
+            return_value={
+                "results": [_fake_batch_result(1.42), _fake_batch_result(None, quality="failed")]
+            },
+        ):
+            stdout = io.StringIO()
+            call_command(
+                "recalculate_granulated_batches",
+                f"--batch-id={batch.id}",
+                "--write",
+                stdout=stdout,
+            )
+
+        ok.refresh_from_db()
+        corrupt.refresh_from_db()
+        assert ok.fractal_dimension == 1.42  # the batch was NOT aborted
+        assert corrupt.quality == "failed"
+        assert "undecodable" in (corrupt.error or "")
+        assert corrupt.fractal_dimension is None  # never imputed
+
+    def test_write_persists_the_engine_resolved_dpo(self) -> None:
+        """JD-A/JD-B convergent fix: dpo_used follows the reanalysis
+        contract (engine-resolved value, batch fallback)."""
+        from django.core.management import call_command
+
+        user = _make_user()
+        project = _make_project(user)
+        batch = _make_batch(project, user, dpo_used=25.0)
+        _make_image_row(batch, 0, df=1.5)
+
+        result = _fake_batch_result(1.42)
+        result["dpo_used"] = 31.7  # the engine resolved a different dpo
+
+        with patch.object(
+            aglogen_core,
+            "analyze_fraktal_batch_per_image_scale",
+            return_value={"results": [result]},
+        ):
+            call_command(
+                "recalculate_granulated_batches",
+                f"--batch-id={batch.id}",
+                "--write",
+                stdout=io.StringIO(),
+            )
+
+        row = FraktalBatchImage.objects.get(batch=batch, index=0)
+        assert row.dpo_used == 31.7  # the dpo this recalc actually used
+
+        # Fallback: no engine-resolved dpo → the batch value stays.
+        result2 = _fake_batch_result(1.42)
+        result2.pop("dpo_used", None)
+        with patch.object(
+            aglogen_core,
+            "analyze_fraktal_batch_per_image_scale",
+            return_value={"results": [result2]},
+        ):
+            call_command(
+                "recalculate_granulated_batches",
+                f"--batch-id={batch.id}",
+                "--write",
+                stdout=io.StringIO(),
+            )
+        row.refresh_from_db()
+        assert row.dpo_used == 25.0
+
 
 @pytest.mark.django_db
 class TestBatchRecalcFields:
