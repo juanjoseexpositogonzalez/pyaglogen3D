@@ -2357,6 +2357,8 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
         # one completed simulation of the study stores that estimator.
         stored_fe = _stored_fractal_estimators(group["sims"] for group in groups.values())
         fe_keys = [entry for entry in _FE_SUMMARY_KEYS if entry[1] in stored_fe]
+        # #512: FRAKTAL medians, same appearance rule.
+        fraktal = _fraktal_medians(study, simulations)
 
         configs = []
         for group in groups.values():
@@ -2400,6 +2402,20 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     else:
                         fe_values.append(value)
                 fe_stats[key] = self._estimator_stats(fe_values, errors=fe_errors)
+            if fraktal:
+                for key, position in (("fraktal_df", 0), ("fraktal_kf", 1)):
+                    fk_values: list[float] = []
+                    fk_errors = 0
+                    for sim in group["sims"]:
+                        medians = fraktal.get(sim.id)
+                        if medians is None:
+                            continue
+                        value = medians[position]
+                        if value is None:
+                            fk_errors += 1
+                        else:
+                            fk_values.append(float(value))
+                    fe_stats[key] = self._estimator_stats(fk_values, errors=fk_errors)
 
             partial_simulation_ids = [
                 str(sim.id)
@@ -2458,6 +2474,8 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
         # #511: one column group per estimator some completed simulation stores.
         stored_fe = _stored_fractal_estimators([simulations])
         fe_columns = [entry for entry in _FE_CSV_COLUMNS if entry[0] in stored_fe]
+        # #512: FRAKTAL medians, same appearance rule.
+        fraktal = _fraktal_medians(study, simulations)
 
         # Apply user CSV locale prefs (T16). Anonymous callers and fixtures
         # that don't set profile fields fall through to US defaults.
@@ -2522,6 +2540,8 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
 
         for _estimator, columns in fe_columns:
             header.extend(name for name, _field, _fmt in columns)
+        if fraktal:
+            header.extend(["Fraktal_Df", "Fraktal_kf"])
 
         header.append("Partial")
         wrow(header)
@@ -2627,6 +2647,9 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     for _name, field, fmt in columns:
                         fe_value = _fe_value(fe_block, field)
                         row.append(format(fe_value, fmt) if fe_value is not None else "")
+                if fraktal:
+                    medians = fraktal.get(sim.id, (None, None))
+                    row.extend(format(v, ".4f") if v is not None else "" for v in medians)
 
                 row.append(
                     str(bool((sim.metrics or {}).get("budget_exhausted", False))).lower()
@@ -3634,6 +3657,30 @@ _FE_CSV_COLUMNS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("sandbox", [("Sandbox_Df", "dimension", ".4f")]),
     ("lacunarity", [("Lacunarity_Mean", "lacunarity_mean", ".4f")]),
 ]
+
+
+def _fraktal_medians(study: Any, simulations: Any) -> dict[Any, tuple[float | None, float | None]]:
+    """#512: median Df/kf of each simulation's latest finished FRAKTAL batch.
+
+    For the study's ``fraktal_config`` only (a batch made before #512 counts
+    on its algorithm): a study without one shows no FRAKTAL, so batches of
+    different configurations are never mixed. Simulations without such a
+    batch are absent.
+    """
+    from apps.fractal_analysis.services.simulation_batches import (
+        latest_finished_batches,
+        medians_by_batch,
+    )
+
+    cfg = study.fraktal_config if isinstance(study.fraktal_config, dict) else None
+    if not cfg:
+        return {}
+    ids = [sim.id for sim in simulations]
+    found = latest_finished_batches(
+        ids, algorithm=cfg["algorithm"], mode=cfg["mode"], config=cfg["config"]
+    )
+    medians = medians_by_batch(found.values())
+    return {sim_id: medians[batch.id] for sim_id, batch in found.items()}
 
 
 def _stored_fractal_estimators(groups: Any) -> set[str]:

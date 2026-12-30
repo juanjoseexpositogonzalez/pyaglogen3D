@@ -1917,7 +1917,10 @@ export interface AnalyzeSimulationsConfig {
 }
 
 export interface AnalyzeSimulationsRequest {
-  simulation_ids: string[]
+  /** #512: `'all'` = every completed simulation of the study. */
+  simulation_ids: string[] | 'all'
+  /** #512: false skips simulations already analyzed with this configuration. */
+  force?: boolean
   mode: AnalyzeSimulationsMode
   config?: AnalyzeSimulationsConfig
   algorithm?: FraktalBatchAlgorithm
@@ -1938,6 +1941,8 @@ export interface AnalyzeSimulationsJobResponse {
   batches?: AnalyzeSimulationsBatchRef[]
   failed_sims?: Array<{ sim_id: string; error: string }>
   successful_sims?: number
+  /** #512: simulations skipped as already analyzed ("all" or `force` sent). */
+  skipped?: number
 }
 
 export interface AnalyzeSimulationsOutcome {
@@ -1946,6 +1951,7 @@ export interface AnalyzeSimulationsOutcome {
   failed_sims?: Array<{ sim_id: string; error: string }>
   total_sims?: number
   successful_sims?: number
+  skipped?: number
 }
 
 export async function triggerAnalyzeSimulations(
