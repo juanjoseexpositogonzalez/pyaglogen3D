@@ -2353,6 +2353,11 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                 sim
             )
 
+        # #511: a stored-estimator key appears in every config as soon as
+        # one completed simulation of the study stores that estimator.
+        stored_fe = _stored_fractal_estimators(group["sims"] for group in groups.values())
+        fe_keys = [entry for entry in _FE_SUMMARY_KEYS if entry[1] in stored_fe]
+
         configs = []
         for group in groups.values():
             rg_values: list[float] = []
@@ -2381,6 +2386,21 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     elif win_status == "error":
                         errors += 1
 
+            fe_stats: dict[str, Any] = {}
+            for key, estimator, field in fe_keys:
+                fe_values: list[float] = []
+                fe_errors = 0
+                for sim in group["sims"]:
+                    block = ((sim.metrics or {}).get("fractal_estimators") or {}).get(estimator)
+                    if not block:
+                        continue
+                    value = _fe_value(block, field)
+                    if value is None:
+                        fe_errors += 1
+                    else:
+                        fe_values.append(value)
+                fe_stats[key] = self._estimator_stats(fe_values, errors=fe_errors)
+
             partial_simulation_ids = [
                 str(sim.id)
                 for sim in group["sims"]
@@ -2401,6 +2421,7 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                             insufficient_levels=insufficient_levels,
                             errors=errors,
                         ),
+                        **fe_stats,
                     },
                 }
             )
@@ -2434,6 +2455,9 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
         has_windowed = any(
             (sim.metrics or {}).get("box_counting_windowed") for sim in simulations
         )
+        # #511: one column group per estimator some completed simulation stores.
+        stored_fe = _stored_fractal_estimators([simulations])
+        fe_columns = [entry for entry in _FE_CSV_COLUMNS if entry[0] in stored_fe]
 
         # Apply user CSV locale prefs (T16). Anonymous callers and fixtures
         # that don't set profile fields fall through to US defaults.
@@ -2495,6 +2519,9 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                     "BC_Win_Status",
                 ]
             )
+
+        for _estimator, columns in fe_columns:
+            header.extend(name for name, _field, _fmt in columns)
 
         header.append("Partial")
         wrow(header)
@@ -2593,6 +2620,13 @@ class ParametricStudyViewSet(viewsets.ModelViewSet):
                         )
                     else:
                         row.extend(["", "", "", "", "", ""])
+
+                stored_blocks = sim.metrics.get("fractal_estimators") or {}
+                for estimator, columns in fe_columns:
+                    fe_block = stored_blocks.get(estimator) or {}
+                    for _name, field, fmt in columns:
+                        fe_value = _fe_value(fe_block, field)
+                        row.append(format(fe_value, fmt) if fe_value is not None else "")
 
                 row.append(
                     str(bool((sim.metrics or {}).get("budget_exhausted", False))).lower()
@@ -3583,6 +3617,43 @@ from rest_framework.decorators import api_view, permission_classes  # noqa: E402
 #: sole remaining marker read, for the pre-T18 deploy-window bridge) and is
 #: never written by a new dispatch; `_BC_OWNER_PREFIX` is the preserved
 #: status-ownership record read by `_bc_task_belongs_to_study` (R7).
+# #511: how stored estimator blocks surface — summary key → (block, field),
+# CSV column → (field, format). Storage order; no estimator is ranked.
+_FE_SUMMARY_KEYS: list[tuple[str, str, str]] = [
+    ("ph0", "ph0", "dimension"),
+    ("ahlfors_Q", "ahlfors", "Q"),
+    ("ahlfors_regularity_ratio", "ahlfors", "regularity_ratio"),
+    ("correlation", "correlation", "dimension"),
+    ("sandbox", "sandbox", "dimension"),
+    ("lacunarity_mean", "lacunarity", "lacunarity_mean"),
+]
+_FE_CSV_COLUMNS: list[tuple[str, list[tuple[str, str, str]]]] = [
+    ("ph0", [("PH0_Df", "dimension", ".4f"), ("PH0_StdError", "dimension_stderr", ".6f")]),
+    ("ahlfors", [("Ahlfors_Q", "Q", ".4f"), ("Ahlfors_Ratio", "regularity_ratio", ".4f")]),
+    ("correlation", [("Corr_Df", "dimension", ".4f")]),
+    ("sandbox", [("Sandbox_Df", "dimension", ".4f")]),
+    ("lacunarity", [("Lacunarity_Mean", "lacunarity_mean", ".4f")]),
+]
+
+
+def _stored_fractal_estimators(groups: Any) -> set[str]:
+    """Names some simulation of these groups stores a block for."""
+    return {
+        name
+        for sims in groups
+        for sim in sims
+        for name in ((sim.metrics or {}).get("fractal_estimators") or {})
+    }
+
+
+def _fe_value(block: dict[str, Any], field: str) -> float | None:
+    """The block's number, or None for a refusal or a missing value."""
+    if not block.get("measured"):
+        return None
+    value = block.get(field)
+    return float(value) if isinstance(value, int | float) else None
+
+
 _FE_LIVE_STATES = ("dispatched", "running")
 _FE_QUEUE_MAX_AGE_SECONDS = 60 * 60
 _FE_GRACE_SECONDS = 5 * 60
