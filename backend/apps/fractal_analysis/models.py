@@ -317,6 +317,22 @@ class FraktalBatch(models.Model):
 
     original_zip_filename = models.CharField(max_length=255, blank=True)
 
+    # #506: production-recalculation traceability. Set when a
+    # recalculate_granulated_batches --write pass recomputes this batch's
+    # images with the deployed engine (the Ckf correction, 2026-12). The API
+    # surfaces both so whoever consults a recalculated batch sees that its
+    # stored values changed (issue R3).
+    recalculated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Recalculated at",
+    )
+    recalc_reason = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name="Recalculation reason",
+    )
+
     class Meta:
         db_table = "fraktal_batches"
         ordering = ["-created_at"]
