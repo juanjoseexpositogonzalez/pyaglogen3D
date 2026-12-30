@@ -320,6 +320,31 @@ describe('FractalAnalysisTab — stored fractal estimators', () => {
     expect(screen.queryByText('Sandbox Df')).toBeNull()
   })
 
+  it('shows the FRAKTAL medians when the summary carries them (#512)', async () => {
+    renderTab({
+      study_id: 'study-1',
+      configs: [
+        {
+          config: { Df: 2.3 },
+          estimators: {
+            rg: stats([]),
+            bc_legacy: stats([]),
+            bc_windowed: stats([]),
+            fraktal_df: stats([1.8]),
+            fraktal_kf: stats([1.3]),
+          },
+        },
+      ],
+    })
+
+    expect((await screen.findByTestId('fa-dist-0-fraktal_df-not-enough')).textContent).toContain(
+      'FRAKTAL Df (median)',
+    )
+    expect(screen.getByTestId('fa-dist-0-fraktal_kf-not-enough').textContent).toContain(
+      'FRAKTAL kf (median)',
+    )
+  })
+
   it('keeps today\u2019s panels for a study without estimators', async () => {
     renderTab({
       study_id: 'study-1',

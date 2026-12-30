@@ -1025,6 +1025,49 @@ def run_box_counting_if_configured(simulation_id: str) -> dict | None:
     return box_counting_results
 
 
+def run_fraktal_if_configured(simulation_id: str) -> int:
+    """#512: queue one FRAKTAL analysis per distinct study ``fraktal_config``.
+
+    Reuses the #472 single-simulation task, which renders the projections
+    and creates the simulation's ``FraktalBatch``. Nothing waits for it: the
+    simulation is already ``completed``, and a FRAKTAL failure stays with
+    its batch or its task. Returns the number of analyses queued; a broker
+    failure is logged and queues nothing.
+    """
+    from apps.fractal_analysis.tasks_analyze_simulations import (
+        analyze_projection_single_task,
+    )
+
+    from .models import Simulation
+
+    simulation = Simulation.objects.filter(id=simulation_id).first()
+    if simulation is None:
+        return 0
+    seen: list[dict[str, Any]] = []
+    queued = 0
+    for study in simulation.studies.filter(fraktal_config__isnull=False).select_related(
+        "project"
+    ).order_by("created_at"):
+        cfg = study.fraktal_config
+        if not isinstance(cfg, dict) or cfg in seen:
+            continue
+        seen.append(cfg)
+        try:
+            analyze_projection_single_task.delay(
+                str(simulation.id),
+                cfg["mode"],
+                cfg["config"],
+                cfg["algorithm"],
+                str(study.project_id),
+                str(study.project.owner_id),
+            )
+        except Exception as exc:  # noqa: BLE001 - a broker outage must not fail the run
+            logger.warning(f"Could not queue FRAKTAL for simulation {simulation_id}: {exc}")
+            continue
+        queued += 1
+    return queued
+
+
 def run_fractal_estimators_if_configured(
     simulation_id: str,
 ) -> dict[str, dict[str, Any]] | None:
@@ -2664,6 +2707,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                     f"Fractal estimators failed for limiting case {simulation_id}: {e}"
                 )
 
+            # #512: FRAKTAL is queued, never awaited; same never-fail contract.
+            try:
+                run_fraktal_if_configured(simulation_id)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+                logger.warning(f"FRAKTAL enqueue failed for limiting case {simulation_id}: {e}")
+
             # Create notification for user
             create_simulation_notification(simulation, success=True)
 
@@ -2828,6 +2879,14 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             raise
         except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
             logger.warning(f"Fractal estimators failed for {simulation_id}: {e}")
+
+        # #512: FRAKTAL is queued, never awaited; same never-fail contract.
+        try:
+            run_fraktal_if_configured(simulation_id)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # noqa: BLE001 - a Rust panic is not an Exception
+            logger.warning(f"FRAKTAL enqueue failed for {simulation_id}: {e}")
 
         # A budget-exhausted tunable run is a valid, persisted partial result;
         # do not present it to the user as an ordinary full success.

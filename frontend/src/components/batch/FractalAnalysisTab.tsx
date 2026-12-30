@@ -79,6 +79,9 @@ const STORED_ESTIMATORS: Array<{ key: StoredEstimatorKey; label: string }> = [
   { key: 'correlation', label: 'Correlation Df' },
   { key: 'sandbox', label: 'Sandbox Df' },
   { key: 'lacunarity_mean', label: 'Mean lacunarity' },
+  // #512: medians of each simulation's latest finished FRAKTAL batch.
+  { key: 'fraktal_df', label: 'FRAKTAL Df (median)' },
+  { key: 'fraktal_kf', label: 'FRAKTAL kf (median)' },
 ]
 
 const WIN_STATUS_META: Record<
