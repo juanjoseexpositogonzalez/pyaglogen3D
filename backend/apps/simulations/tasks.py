@@ -1024,6 +1024,58 @@ def run_box_counting_if_configured(simulation_id: str) -> dict | None:
     return box_counting_results
 
 
+def run_fractal_estimators_if_configured(
+    simulation_id: str,
+) -> dict[str, dict[str, Any]] | None:
+    """#510: compute the study's 3D estimators on a completed simulation.
+
+    Stores `metrics["fractal_estimators"][<name>]` for each name the parent
+    study lists; returns the stored blocks, or None when no study asks. A
+    refusal or an error is a `measured: false` block, never a raise.
+    """
+    from .models import Simulation
+    from .services.fractal_estimators import (
+        ESTIMATOR_NAMES,
+        compute_selected_estimators,
+        geometry_centers,
+    )
+
+    try:
+        simulation = Simulation.objects.get(id=simulation_id)
+    except Simulation.DoesNotExist:
+        logger.warning(f"Simulation not found for fractal estimators: {simulation_id}")
+        return None
+
+    # A simulation can sit in several studies: it computes what any of them
+    # asks for, in the fixed storage order, so the result never depends on
+    # which study the database happens to list first.
+    asked = {
+        name
+        for study in simulation.studies.all()
+        for name in (study.fractal_estimators or [])
+    }
+    names = [name for name in ESTIMATOR_NAMES if name in asked]
+    if not names:
+        return None
+    if simulation.geometry is None:
+        logger.warning(f"No geometry available for fractal estimators: {simulation_id}")
+        return None
+
+    blocks = compute_selected_estimators(
+        geometry_centers(bytes(simulation.geometry)), names
+    )
+
+    # Re-read just before writing: box counting saved `metrics` a moment ago
+    # through another instance, and its blocks must survive this save.
+    simulation.refresh_from_db(fields=["metrics"])
+    metrics = simulation.metrics or {}
+    metrics["fractal_estimators"] = blocks
+    simulation.metrics = metrics
+    simulation.save(update_fields=["metrics"])
+    logger.info(f"Fractal estimators for simulation {simulation_id}: {sorted(blocks)}")
+    return blocks
+
+
 def derive_fit_window(effective_levels: int) -> tuple[int, int] | None:
     """Derive the locked windowed fit window from the effective level count.
 
