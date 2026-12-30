@@ -135,3 +135,8 @@ path = "examples/diagnostics/cc_low_df_tip_to_tip.rs"
 [[example]]
 name = "cc_low_df_gate_sweep"
 path = "examples/diagnostics/cc_low_df_gate_sweep.rs"
+
+# #523 Phase 0: FRAKTAL (MATLAB) vs native granulated-2012 formulas.
+[[example]]
+name = "fraktal_matlab_parity_phase0"
+path = "examples/diagnostics/fraktal_matlab_parity_phase0.rs"

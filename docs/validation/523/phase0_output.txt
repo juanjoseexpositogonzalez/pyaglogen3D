@@ -1,0 +1,116 @@
+
+A0. Transcription check: kf coefficients vs the engine's pinned MATLAB values
+=============================================================================
+npo=    6 delta=1: max |diff| vs granulated_2012.rs pins = 0.000e0
+npo=  100 delta=1.1: max |diff| vs granulated_2012.rs pins = 0.000e0
+npo=  253 delta=1.1: max |diff| vs granulated_2012.rs pins = 0.000e0
+
+A1. Rg correction, granulated: MATLAB dimfrac2012.m:40 vs engine Rg*sqrt(1.5) (#451)
+====================================================================================
+ Rg2D nm     engine  MATLAB d=1.0000  MATLAB d=1.0500  MATLAB d=1.1000  MATLAB d=1.1120  MATLAB d=1.1500  MATLAB d=1.1547
+    10.0     12.247  10.018 (x1.002)  10.019 (x1.002)  10.007 (x1.001)  10.000 (x1.000)   9.960 (x0.996)   9.952 (x0.995)
+    25.0     30.619  25.268 (x1.011)  25.355 (x1.014)  25.165 (x1.007)  25.002 (x1.000)  23.761 (x0.950)  23.488 (x0.940)
+    50.0     61.237  52.042 (x1.041)  53.261 (x1.065)  51.831 (x1.037)  50.017 (x1.000)  33.443 (x0.669)  29.442 (x0.589)
+    75.0     91.856  81.693 (x1.089)  86.931 (x1.159)  82.475 (x1.100)  75.073 (x1.001) -0.436 (x-0.006) -19.636 (x-0.262)
+   100.0    122.474 115.540 (x1.155) 129.944 (x1.299) 120.281 (x1.203) 100.201 (x1.002) -121.238 (x-1.212) -179.588 (x-1.796)
+   121.0    148.194 148.155 (x1.224) 176.095 (x1.455) 160.292 (x1.325) 121.395 (x1.003) -330.320 (x-2.730) -452.127 (x-3.737)
+   150.0    183.712 200.939 (x1.340) 259.540 (x1.730) 232.798 (x1.552) 150.845 (x1.006) -857.995 (x-5.720) -1137.061 (x-7.580)
+   200.0    244.949 318.270 (x1.591) 474.925 (x2.375) 424.637 (x2.123) 202.335 (x1.012) -2756.253 (x-13.781) -3602.436 (x-18.012)
+   300.0    367.423 687.676 (x2.292) 1305.721 (x4.352) 1217.089 (x4.057) 309.786 (x1.033) -13169.162 (x-43.897) -17204.196 (x-57.347)
+   400.0    489.898 1300.097 (x3.250) 2924.172 (x7.310) 2888.134 (x7.220) 427.050 (x1.068) -39102.443 (x-97.756) -51313.636 (x-128.284)
+   500.0    612.372 2229.984 (x4.460) 5653.533 (x11.307) 5896.267 (x11.793) 559.523 (x1.119) -90507.481 (x-181.015) -119318.657 (x-238.637)
+engine factor is constant x1.224745
+
+A2. Closed-form thresholds per delta (A = (2.165-19.315(d-1))e-5, B = 2.928+5.414(d-1))
+=======================================================================================
+   delta            A  Rg2D: x=sqrt1.5     Rg2D: factor>2      Rg2D: Rg3D<=0
+  1.0000    2.1650e-5          121.090            262.644       never (A>=0)
+  1.0500    1.1992e-5           87.765            173.054       never (A>=0)
+  1.1000    2.3350e-6          104.247            190.809       never (A>=0)
+  1.1120    1.7200e-8          642.487           1157.902       never (A>=0)
+  1.1121   -2.1150e-9            never        never (A<0)           2642.960
+  1.1200   -1.5280e-6            never        never (A<0)            180.403
+  1.1500   -7.3225e-6            never        never (A<0)             74.842
+  1.1547   -8.2304e-6            never        never (A<0)             68.951
+coefficient zero at delta = 1 + 2.165/19.315 = 1.112089
+MATLAB delta upper bound 2/sqrt(3) = 1.154701 (salida_build.m:1709)
+
+A3. Issue §6.2 pins recomputed from dimfrac2012.m:40
+====================================================
+Rg2D=   50 delta=1    ->      52.041936  (spec: 52.04)
+Rg2D=  121 delta=1    ->     148.155229  (spec: 148.2)
+Rg2D=  200 delta=1    ->     318.269763  (spec: 318.3)
+Rg2D=  100 delta=1.05 ->     129.943994  (spec: 129.9)
+Rg2D=  100 delta=1.1  ->     120.280884  (spec: 120.3)
+Rg2D=   50 delta=1.15 ->      33.443174  (spec: 33.4)
+Rg2D=  100 delta=1.15 ->    -121.237825  (spec: negative)
+
+A4. Rg correction, voxel / non-granulated: MATLAB dimfrac2012.m:44,48 vs engine apply_3d_correction_voxel
+=========================================================================================================
+max |MATLAB - engine| over Rg2D = 1..1000 nm: 0.000e0
+
+A5. m table: dimfrac2012.m:38-62 vs engine calculate_m_exponent / Voxel2018Params default
+=========================================================================================
+delta=1    correccion=Si granulado=Si       MATLAB m=1.8600 engine m=1.8600 gap=0.0e0
+delta=1    correccion=Si granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1    correccion=Si granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1    correccion=No granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1    correccion=No granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1    correccion=No granulado=Si       MATLAB m=1.9500 engine m=1.9500 gap=0.0e0
+delta=1.1  correccion=Si granulado=Si       MATLAB m=1.7300 engine m=1.7300 gap=0.0e0
+delta=1.1  correccion=Si granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.1  correccion=Si granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.1  correccion=No granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.1  correccion=No granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.1  correccion=No granulado=Si       MATLAB m=1.9500 engine m=1.9500 gap=0.0e0
+delta=1.15 correccion=Si granulado=Si       MATLAB m=1.6650 engine m=1.6650 gap=0.0e0
+delta=1.15 correccion=Si granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.15 correccion=Si granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.15 correccion=No granulado=Si_voxel MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.15 correccion=No granulado=No       MATLAB m=1.0000 engine m=1.0000 gap=0.0e0
+delta=1.15 correccion=No granulado=Si       MATLAB m=1.9500 engine m=1.9500 gap=0.0e0
+
+A6. npo_limit: MATLAB npo2>=5 unrounded (dimfrac2012.m:102,180) vs engine round(npo)<5
+======================================================================================
+npo=4.4   MATLAB accepts=false engine accepts=false
+npo=4.5   MATLAB accepts=false engine accepts=true   <- differ
+npo=4.75  MATLAB accepts=false engine accepts=true   <- differ
+npo=4.99  MATLAB accepts=false engine accepts=true   <- differ
+npo=5     MATLAB accepts=true  engine accepts=true 
+
+B. Pre-cut floor (precut_restaurado.patch) over npo x delta, and min kf on [1,3]
+================================================================================
+   delta  floor min  floor max    min kf[1,3]       at npo
+  1.0000     1.1000     1.1000       1.458594            9
+  1.0500     1.1000     1.1000       1.638419            6
+  1.1000     1.1000     1.1000       1.819918            5
+  1.1500     1.1000     1.1000       1.931008            5
+  1.1547     1.1000     1.1000       1.937746            5
+MATLAB itself has no pre-cut: buscafractal2012.m:6 sweeps dfmat=1:0.05:3 from Df=1.
+
+C. Production (recalculo_fraktal_2012.csv): converged images below the pre-cut floor
+====================================================================================
+rows=7922  with Df (current engine, df_despues)=7311  min Df=1.0074
+Df < 1.10 (below the pre-cut floor): 20  (scientific: 0, presentation: 20)
+Df < 1.05 (below the first MATLAB grid interval [1,1.05]): 3
+quality of the Df<1.10 rows: {"converged": 20}
+
+D. Mini-corpus: engine native vs dimfrac2012.m/buscafractal2012.m transcription
+===============================================================================
+cases=992 (clusters skipped: 0), analysis delta=1.1, dpo=25 nm (true), fixed segmentation 10-240
+Rg2D range over the mini-corpus: 23.06 .. 850.79 nm
+D1 engine native (corr off) vs MATLAB transcription        n=992   both ok=992   status differ=0    max|dDf|=1.221e-5 mean|dDf|=1.083e-6 max|dkf|=5.253e-6
+D2 MATLAB start npo=1e6 vs start npo=50 (arranque, D10)    n=992   both ok=992   status differ=0    max|dDf|=1.221e-5 mean|dDf|=1.120e-6 max|dkf|=5.253e-6
+D3 MATLAB full sweep vs pre-cut floor 1.10 (S9)            n=992   both ok=992   status differ=0    max|dDf|=8.882e-16 mean|dDf|=7.207e-17 max|dkf|=1.045e-7
+  D3 worst |dkf| = 1.045e-7: np0=10 df=1.5 az=0 el=30: full df=1.173651123046875 kf=1.946698183 npo=8.745765703 calls=5 | pre-cut df=1.173651123046875 kf=1.946698287 npo=8.745766172 calls=5
+  D3 cases where the outer-loop call count differs: 0; max relative |dnpo| = 5.368e-8
+D4 engine corr on (sqrt1.5, m) vs MATLAB corr on (:40, m)  n=992   both ok=844   status differ=148  max|dDf|=6.053e-1 mean|dDf|=2.112e-1 max|dkf|=1.855e-1
+D5 engine fixed 10-240 vs engine Otsu (synthetic render)   n=992   both ok=992   status differ=0    max|dDf|=0.000e0 mean|dDf|=0.000e0 max|dkf|=0.000e0
+MATLAB fallo, corr off, d=1.10: {"-": 992}
+MATLAB fallo, corr on,  d=1.10: {"-": 844, "Df fuera rango": 148}
+MATLAB fallo, corr on,  d=1.15: {"-": 124, "Df fuera rango": 21, "No hay convergencia": 179, "Rg<=0": 668}
+§2.6 warnings: factor>2 at d=1.10: 278/992; at d=1.15: 0/992; Rg<=0 at d=1.15: 668/992
+MATLAB converged (corr off) with Df < 1.10: 0
+MATLAB outer loop hit contaux=50 without |dDf|<=1e-4: 0
+MATLAB npo in [4.5,5) (engine would accept by rounding): 0
+per-case CSV: docs/validation/523/phase0_cases.csv
