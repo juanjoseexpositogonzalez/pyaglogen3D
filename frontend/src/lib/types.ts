@@ -691,7 +691,27 @@ export interface StudyFractalAnalysisConfig {
     rg: StudyEstimatorStats
     bc_legacy: StudyEstimatorStats
     bc_windowed: StudyEstimatorStats
-  }
+  } & Partial<Record<StoredEstimatorKey, StudyEstimatorStats>>
+}
+
+/**
+ * #511: the stored fractal estimators the summary adds — each key appears
+ * only when some completed simulation of the study stores that estimator.
+ */
+export type StoredEstimatorKey =
+  | 'ph0'
+  | 'ahlfors_Q'
+  | 'ahlfors_regularity_ratio'
+  | 'correlation'
+  | 'sandbox'
+  | 'lacunarity_mean'
+
+/** GET .../run-fractal-estimators/status/ (#511): the BC payload plus the run id. */
+export interface FractalEstimatorsJobStatus extends BoxCountingJobStatus {
+  task_id?: string
+  processed?: number
+  skipped?: number
+  failed?: number
 }
 
 /** GET .../fractal-analysis/ envelope (R5). Distinct from FraktalAnalysisSummary. */
