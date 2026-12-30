@@ -109,7 +109,9 @@ class Command(BaseCommand):
         batches = batches.order_by("created_at")
 
         mode = "WRITE" if write else "DRY-RUN (no writes; pass --write to persist)"
-        self.stdout.write(f"#506 recalculation — engine {aglogen_core.version()} — {mode}")
+        self.stdout.write(
+            f"#506 recalculation — engine {aglogen_core.version()} — {mode}"
+        )
         if not write:
             self.stdout.write(
                 "Dry run: recomputed values are reported but NOT persisted."
@@ -125,9 +127,7 @@ class Command(BaseCommand):
         total_lost = 0
 
         for batch in batches:
-            rows = list(
-                FraktalBatchImage.objects.filter(batch=batch).order_by("index")
-            )
+            rows = list(FraktalBatchImage.objects.filter(batch=batch).order_by("index"))
             if not rows:
                 continue
 
@@ -173,7 +173,8 @@ class Command(BaseCommand):
                 for row, result in zip(rows, results, strict=True):
                     old_df = row.fractal_dimension
                     new_df = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("fractal_dimension"))
+                        result.get("fractal_dimension")
+                    )
                     new_quality = (
                         "failed"
                         if result.get("error")
@@ -204,20 +205,24 @@ class Command(BaseCommand):
                     if write:
                         row.fractal_dimension = new_df
                         row.prefactor = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("prefactor"))
+                            result.get("prefactor")
+                        )
                         row.r_squared = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("r_squared"))
+                            result.get("r_squared")
+                        )
                         row.n_particles_counted = result.get("n_particles_counted")
                         row.rg_nm = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("rg_nm"))
+                            result.get("rg_nm")
+                        )
                         row.quality = new_quality
                         row.df_estimate = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("df_estimate"))
+                            result.get("df_estimate")
+                        )
                         row.npo_corrected = json_safe_float(  # type: ignore[no-untyped-call]
-                        result.get("npo_corrected"))
+                            result.get("npo_corrected")
+                        )
                         row.bisection_iterations = result.get("bisection_iterations")
                         row.bisection_residual = json_safe_float(  # type: ignore[no-untyped-call]
-                        
                             result.get("bisection_residual")
                         )
                         row.failure_reason = result.get("failure_reason")
@@ -228,9 +233,7 @@ class Command(BaseCommand):
                 if write:
                     # Recompute the 7 aggregate columns over the full row set
                     # (same populations as persist_batch_results).
-                    all_rows = list(
-                        FraktalBatchImage.objects.filter(batch=batch)
-                    )
+                    all_rows = list(FraktalBatchImage.objects.filter(batch=batch))
                     df_values = [
                         r.fractal_dimension
                         for r in all_rows
