@@ -35,7 +35,7 @@ def expand_distribution_kwargs(prefix: str, dist_config: dict | None) -> dict:
     """Expand a distribution config dict into engine keyword arguments.
 
     Args:
-        prefix: Parameter prefix — "dpo" or "kf"
+        prefix: Parameter prefix — "dpo", "kf" or "df"
         dist_config: Distribution config dict from parameters JSONField,
             or None for legacy scalar fallback.
 
@@ -2322,15 +2322,21 @@ def run_simulation_task(self, simulation_id: str) -> dict:
             # `run_fracval` and `run_gcca` validate both.
             # `isinstance` first and bools refused: a list would raise inside the
             # comparison and `true` would pass as 1.0 (#231's class).
+            # #517: expanded first, like kf below. When a Df distribution is
+            # present the engine reads it, so the scalar check is skipped.
+            df_kwargs = expand_distribution_kwargs(
+                "df", params.get("target_df_distribution")
+            )
             target_df = params.get("target_df", 1.8)
-            if isinstance(target_df, bool) or not isinstance(
-                target_df, (int, float)
-            ):
-                raise ValueError(
-                    f"target_df must be a number, got {type(target_df).__name__}"
-                )
-            if not (1.0 <= target_df <= 3.0):
-                raise ValueError("target_df must be between 1.0 and 3.0")
+            if not df_kwargs:
+                if isinstance(target_df, bool) or not isinstance(
+                    target_df, (int, float)
+                ):
+                    raise ValueError(
+                        f"target_df must be a number, got {type(target_df).__name__}"
+                    )
+                if not (1.0 <= target_df <= 3.0):
+                    raise ValueError("target_df must be between 1.0 and 3.0")
 
             # PYA-15: expand distribution configs first. When a distribution is
             # present it is what the engine reads, so the scalar checks below have
@@ -2390,6 +2396,7 @@ def run_simulation_task(self, simulation_id: str) -> dict:
                 primary_size=primary_size_engine,
                 **dpo_kwargs,
                 **kf_kwargs,
+                **df_kwargs,
             )
         elif algorithm == "fracval":
             # FracVAL algorithm (Morán et al. 2019) - polydisperse cluster-cluster
@@ -2744,6 +2751,13 @@ def run_simulation_task(self, simulation_id: str) -> dict:
         merge_trace = getattr(result, "merge_trace", None)
         if merge_trace is not None:
             simulation.metrics["merge_trace"] = list(merge_trace)
+
+        # #517: the Df the run actually aimed at (sampled from
+        # `target_df_distribution`, or `target_df` itself). Read defensively: a
+        # wheel built before #517 has no such attribute.
+        target_df_used = getattr(result, "target_df_used", None)
+        if target_df_used is not None:
+            simulation.metrics["target_df_used"] = float(target_df_used)
 
         # #460 S3 — distribution audit: what was INTRODUCED (the nm
         # distribution, verbatim) and what the simulation GENERATED
