@@ -317,6 +317,12 @@ class FraktalBatch(models.Model):
 
     original_zip_filename = models.CharField(max_length=255, blank=True)
 
+    # #512: the projection set a simulation batch was rendered with, so a
+    # later run can tell "same configuration". Empty / null on batches made
+    # before #512 and on uploaded (external) batches.
+    projection_mode = models.CharField(max_length=16, blank=True, default="")
+    projection_config = models.JSONField(null=True, blank=True)
+
     class Meta:
         db_table = "fraktal_batches"
         ordering = ["-created_at"]
