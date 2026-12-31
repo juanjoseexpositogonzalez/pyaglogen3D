@@ -7,14 +7,17 @@
 //! module `m`), not from the engine. There is no MATLAB/Octave available.
 
 use aglogen_engine::fractal::fraktal::matlab_compat::{
+    analyze_granulated_2012_with_mode, analyze_voxel_2018_with_mode,
     apply_3d_correction_granulated_matlab, buscafractal2012_matlab, correct_rg_granulated_matlab,
     dimfrac2012_granulated_matlab, matlab_m_exponent, matlab_segment, Granulado,
     FALLO_DF_OUT_OF_RANGE, FALLO_NONE, FALLO_NO_CONVERGENCE, FALLO_NPO_BELOW_LIMIT,
     FALLO_RG_NOT_POSITIVE, NPO_START, WARN_FACTOR_ABOVE_TWO, WARN_NEGATIVE_COEFFICIENT,
+    WARN_VOXEL_CORRECTION,
 };
 use aglogen_engine::fractal::fraktal::result::FraktalStatus;
 use aglogen_engine::fractal::fraktal::{
-    analyze_granulated_2012, AnalysisMode, Granulated2012Params,
+    analyze_granulated_2012, analyze_voxel_2018, AnalysisMode, Granulated2012Params,
+    Voxel2018Params,
 };
 use aglogen_engine::fractal::fraktal::{AnalysisQuality, FraktalResult};
 use ndarray::Array2;
@@ -112,6 +115,28 @@ fn assert_native_pins(r: &FraktalResult) {
         Some(4556855703777968128)
     );
     assert_eq!(r.quality, AnalysisQuality::Converged);
+}
+
+#[test]
+fn native_mode_through_the_mode_entry_point_is_the_same_analysis() {
+    let (img, params) = fixture();
+    let r = analyze_granulated_2012_with_mode(img.view(), &params, AnalysisMode::Native);
+    assert_native_pins(&r);
+    assert_eq!(r.analysis_mode, AnalysisMode::Native);
+    assert_eq!(r.matlab_fallo, None);
+    assert!(r.warnings.is_empty());
+
+    let vp = Voxel2018Params {
+        npix: 48.0,
+        ..Voxel2018Params::default()
+    };
+    let a = analyze_voxel_2018(img.view(), &vp);
+    let b = analyze_voxel_2018_with_mode(img.view(), &vp, AnalysisMode::Native);
+    assert_eq!(a.status, b.status);
+    assert_eq!(a.df.to_bits(), b.df.to_bits());
+    assert_eq!(a.kf.to_bits(), b.kf.to_bits());
+    assert_eq!(a.npo, b.npo);
+    assert_eq!(b.analysis_mode, AnalysisMode::Native);
 }
 
 // ---------------------------------------------------------------------------
@@ -235,6 +260,28 @@ fn warning_correction_factor_above_two() {
     );
 }
 
+#[test]
+fn voxel_model_is_rejected_in_matlab_compat() {
+    let (img, _) = fixture();
+    let vp = Voxel2018Params {
+        npix: 48.0,
+        correction_3d: true,
+        ..Voxel2018Params::default()
+    };
+    let r = analyze_voxel_2018_with_mode(img.view(), &vp, AnalysisMode::MatlabCompat);
+    assert!(
+        matches!(&r.status, FraktalStatus::Error(m) if m.contains("matlab_compat") && m.contains("voxel")),
+        "{:?}",
+        r.status
+    );
+    assert_eq!(r.analysis_mode, AnalysisMode::MatlabCompat);
+    assert_eq!(r.warnings, vec![WARN_VOXEL_CORRECTION.to_string()]);
+    assert_eq!(
+        WARN_VOXEL_CORRECTION,
+        "FRAKTAL declara esta corrección no implementada para vóxeles"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // D14 failure texts and the single start (dimfrac2012.m:66-82, :100-182)
 // ---------------------------------------------------------------------------
@@ -299,10 +346,142 @@ fn failure_text_npo_below_5_compares_unrounded() {
 }
 
 // ---------------------------------------------------------------------------
+// Image entry point in matlab_compat
+// ---------------------------------------------------------------------------
+
+#[test]
+fn matlab_compat_image_analysis_reports_mode_m_rg2d_and_rounded_npo() {
+    let (img, _) = fixture();
+    let params = Granulated2012Params::matlab_compat(48.0, 25.0, 1.1, false);
+    assert!(!params.auto_threshold);
+    assert_eq!(
+        (params.pixel_min, params.pixel_max, params.npo_limit),
+        (10, 240, 5)
+    );
+    let r = analyze_granulated_2012_with_mode(img.view(), &params, AnalysisMode::MatlabCompat);
+    assert_eq!(r.status, FraktalStatus::Success, "{:?}", r.status);
+    assert_eq!(r.analysis_mode, AnalysisMode::MatlabCompat);
+    assert_eq!(r.matlab_fallo.as_deref(), Some(FALLO_NONE));
+    assert_eq!(r.m_exponent, Some(1.95));
+    assert!(r.rg2d > 0.0 && r.rg == r.rg2d);
+    let core = dimfrac2012_granulated_matlab(r.rg2d, r.ap, 25.0, 1.1, false);
+    assert_eq!(r.df, core.df);
+    assert_eq!(r.npo, core.npo.round() as u64);
+    assert!(r.jf.is_some() && r.volume > 0.0 && r.mass > 0.0 && r.surface_area > 0.0);
+}
+
+#[test]
+fn matlab_compat_rg_not_positive_fails_before_the_search() {
+    // 5 nm/px: Rg2D well above 74.84 nm, so δ = 1.15 makes Rg3D negative.
+    let (img, _) = fixture();
+    let params = Granulated2012Params::matlab_compat(20.0, 60.0, 1.15, true);
+    let r = analyze_granulated_2012_with_mode(img.view(), &params, AnalysisMode::MatlabCompat);
+    assert!(r.rg2d > 74.84, "rg2d={}", r.rg2d);
+    assert!(
+        matches!(r.status, FraktalStatus::Error(_)),
+        "{:?}",
+        r.status
+    );
+    assert_eq!(r.matlab_fallo.as_deref(), Some(FALLO_RG_NOT_POSITIVE));
+    assert_eq!(r.bisection_iterations, None);
+    assert!(r.warnings.iter().any(|w| w == WARN_NEGATIVE_COEFFICIENT));
+}
+
+#[test]
+fn matlab_compat_rejects_options_it_does_not_honour() {
+    let (img, _) = fixture();
+    let ok = Granulated2012Params::matlab_compat(48.0, 25.0, 1.1, false);
+    for (label, p) in [
+        (
+            "auto_threshold",
+            Granulated2012Params {
+                auto_threshold: true,
+                ..ok.clone()
+            },
+        ),
+        (
+            "pixel_min",
+            Granulated2012Params {
+                pixel_min: 20,
+                ..ok.clone()
+            },
+        ),
+        (
+            "pixel_max",
+            Granulated2012Params {
+                pixel_max: 200,
+                ..ok.clone()
+            },
+        ),
+        (
+            "npo_limit",
+            Granulated2012Params {
+                npo_limit: 3,
+                ..ok.clone()
+            },
+        ),
+        (
+            "delta",
+            Granulated2012Params {
+                delta: 0.99,
+                ..ok.clone()
+            },
+        ),
+        (
+            "delta",
+            Granulated2012Params {
+                delta: 1.16,
+                ..ok.clone()
+            },
+        ),
+    ] {
+        let r = analyze_granulated_2012_with_mode(img.view(), &p, AnalysisMode::MatlabCompat);
+        assert!(
+            matches!(&r.status, FraktalStatus::Error(m) if m.contains(label)),
+            "{label}: {:?}",
+            r.status
+        );
+        assert_eq!(r.analysis_mode, AnalysisMode::MatlabCompat);
+    }
+    // 2/sqrt(3) is MATLAB's real upper bound (salida_build.m:1709).
+    let edge = Granulated2012Params {
+        delta: 2.0 / 3f64.sqrt(),
+        ..ok
+    };
+    let r = analyze_granulated_2012_with_mode(img.view(), &edge, AnalysisMode::MatlabCompat);
+    assert!(
+        !matches!(&r.status, FraktalStatus::Error(m) if m.contains("delta")),
+        "{:?}",
+        r.status
+    );
+}
+
+// ---------------------------------------------------------------------------
 // §6.7 (S10: tolerance 1e-4) native vs matlab_compat, correction off, fixed
 // segmentation, same δ, fixed dpo
 // ---------------------------------------------------------------------------
 
+#[test]
+fn both_modes_agree_within_1e_4_with_correction_off() {
+    let (img, _) = fixture();
+    let m = Granulated2012Params::matlab_compat(48.0, 25.0, 1.1, false);
+    let native = analyze_granulated_2012_with_mode(img.view(), &m.clone(), AnalysisMode::Native);
+    let compat = analyze_granulated_2012_with_mode(img.view(), &m, AnalysisMode::MatlabCompat);
+    assert_eq!(native.status, FraktalStatus::Success);
+    assert_eq!(compat.status, FraktalStatus::Success);
+    assert!(
+        (native.df - compat.df).abs() < 1e-4,
+        "{} vs {}",
+        native.df,
+        compat.df
+    );
+    assert!(
+        (native.kf - compat.kf).abs() < 1e-4,
+        "{} vs {}",
+        native.kf,
+        compat.kf
+    );
+}
 #[test]
 fn fallback_fun_aprox_uses_the_swapped_zpc_of_line_92() {
     // First call of the «No hay convergencia» case above: no sign change,

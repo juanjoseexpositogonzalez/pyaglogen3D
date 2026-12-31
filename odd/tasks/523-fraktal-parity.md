@@ -250,3 +250,4 @@ Requisitos previos: #507 (búsqueda de Df) y #508 (`engine_version`).
   - Engine 515 passed.
 - **L5 — Decisions after Phase 0 (2026-12-30):** «Barrido desde 1,0 (Recomendado)», «Comparar a 1e-4 (Recomendado)», «Reproducirlo (Recomendado)». Issue body updated (point 1 rewritten, new section «Decisiones tras la Fase 0»).
 - **L6 — PR 1 delivered.** #548 merged (b43fa7c). JD: 8 findings fixed in db88052, re-judgment APPROVED by both judges; W1 (D3 mechanism is a hypothesis) left as info. CI green. T2 delegated (engine `matlab_compat`).
+- **L7 — T2 done (fca963c, 5d91794, 831940c; +1143/−7).** Engine 534 passed (parent re-ran). JD on T2: both judges APPROVE, no severe findings. Persona decision 2026-12-30: «Al código MATLAB (Recomendado)» — δ ∈ [1, 2/√3] (salida_build.m:1709) and the negative-coefficient warning at δ > 1.112089. Warnings kept as info: golden-section stand-in for fminbnd; `contaux<50` untested; NaN npodf falls through as MATLAB does.
